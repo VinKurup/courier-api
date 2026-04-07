@@ -1,0 +1,121 @@
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Patch,
+  Param,
+  Delete,
+  Req,
+  NotFoundException,
+} from '@nestjs/common';
+import type { Request } from 'express';
+import { Public } from 'src/auth/public.decorator';
+import { RestaurantsService } from './restaurants.service';
+import { CreateRestaurantDto } from './dto/create-restaurant.dto';
+import { UpdateRestaurantDto } from './dto/update-restaurant.dto';
+
+@Controller('restaurants')
+export class RestaurantsController {
+  constructor(private readonly restaurantsService: RestaurantsService) {}
+
+  /** Public: list all active restaurants */
+  @Get('public')
+  @Public()
+  findAllPublic() {
+    return this.restaurantsService.findAllActive();
+  }
+
+  /** Public: get a single restaurant */
+  @Get('public/:id')
+  @Public()
+  async findOnePublic(@Param('id') id: string) {
+    const restaurant = await this.restaurantsService.findByIdPublic(id);
+    if (!restaurant) throw new NotFoundException();
+    return restaurant;
+  }
+
+  /** Public: get menu categories + items for a restaurant */
+  @Get('public/:id/menu')
+  @Public()
+  async getPublicMenu(@Param('id') id: string) {
+    const restaurant = await this.restaurantsService.findByIdPublic(id);
+    if (!restaurant) throw new NotFoundException();
+    return this.restaurantsService.getMenuCategories(id);
+  }
+
+  /** Public: get a restaurant by slug (includes storefront/brand data) */
+  @Get('public/by-slug/:slug')
+  @Public()
+  async findBySlug(@Param('slug') slug: string) {
+    const restaurant = await this.restaurantsService.findBySlugPublic(slug);
+    if (!restaurant) throw new NotFoundException();
+    return restaurant;
+  }
+
+  /** Public: get menu for a restaurant by slug */
+  @Get('public/by-slug/:slug/menu')
+  @Public()
+  async getMenuBySlug(@Param('slug') slug: string) {
+    const restaurant = await this.restaurantsService.findBySlugPublic(slug);
+    if (!restaurant) throw new NotFoundException();
+    return this.restaurantsService.getMenuCategories(restaurant.id);
+  }
+
+  @Post()
+  create(@Req() req: Request, @Body() dto: CreateRestaurantDto) {
+    return this.restaurantsService.create({
+      ...dto,
+      organizationId: req.organization!.id,
+    });
+  }
+
+  @Get()
+  findAll(@Req() req: Request) {
+    return this.restaurantsService.findAll(req.organization!.id);
+  }
+
+  @Get(':id')
+  async findOne(@Req() req: Request, @Param('id') id: string) {
+    const restaurant = await this.restaurantsService.findOne(id, req.organization!.id);
+    if (!restaurant) throw new NotFoundException();
+    return restaurant;
+  }
+
+  @Patch(':id/categories/reorder')
+  reorderCategories(
+    @Req() req: Request,
+    @Param('id') restaurantId: string,
+    @Body() dto: { categoryIds: string[] },
+  ) {
+    return this.restaurantsService.reorderCategories(restaurantId, req.organization!.id, dto.categoryIds);
+  }
+
+  @Patch('categories/:categoryId/items/reorder')
+  reorderCategoryItems(
+    @Req() req: Request,
+    @Param('categoryId') categoryId: string,
+    @Body() dto: { itemIds: string[] },
+  ) {
+    return this.restaurantsService.reorderCategoryItems(categoryId, req.organization!.id, dto.itemIds);
+  }
+
+  @Patch('menu-items/:itemId/status')
+  updateMenuItemStatus(
+    @Req() req: Request,
+    @Param('itemId') itemId: string,
+    @Body() dto: { status: 'ACTIVE' | 'OUT_OF_STOCK' },
+  ) {
+    return this.restaurantsService.updateMenuItemStatus(itemId, req.organization!.id, dto.status);
+  }
+
+  @Patch(':id')
+  update(@Req() req: Request, @Param('id') id: string, @Body() dto: UpdateRestaurantDto) {
+    return this.restaurantsService.update(id, req.organization!.id, dto);
+  }
+
+  @Delete(':id')
+  remove(@Req() req: Request, @Param('id') id: string) {
+    return this.restaurantsService.remove(id, req.organization!.id);
+  }
+}

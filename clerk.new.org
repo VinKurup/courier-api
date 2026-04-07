@@ -1,0 +1,435 @@
+FREE:
+
+[billing-debug] raw subscription for org org_3AJliE3RZx0RYM9LVhme8cyz7pw {
+  "id": "csub_3AJliKzWgdYPBBftdt6mx9Vpc2J",
+  "status": "active",
+  "payerId": "cpayer_3AJliMt5a7KHga9EHtoENLakX5r",
+  "createdAt": 1772318679397,
+  "updatedAt": 1772318679425,
+  "activeAt": 1772318679395,
+  "pastDueAt": null,
+  "subscriptionItems": [
+    {
+      "id": "csub_item_3AJliKdMHD7VdorZUiL1eDHqa36",
+      "status": "active",
+      "planPeriod": "month",
+      "periodStart": 1772318679395,
+      "plan": {
+        "id": "cplan_39HQvzK4154uh10XcEA5jJZ3Dea",
+        "name": "Free",
+        "slug": "free_org",
+        "description": null,
+        "isDefault": true,
+        "isRecurring": true,
+        "hasBaseFee": false,
+        "publiclyVisible": true,
+        "fee": {
+          "amount": 0,
+          "amountFormatted": "0.00",
+          "currency": "",
+          "currencySymbol": "$"
+        },
+        "annualFee": null,
+        "annualMonthlyFee": null,
+        "forPayerType": "org",
+        "features": []
+      },
+      "planId": "cplan_39HQvzK4154uh10XcEA5jJZ3Dea",
+      "createdAt": 1772318679404,
+      "updatedAt": 1772318679404,
+      "periodEnd": null,
+      "canceledAt": null,
+      "pastDueAt": null,
+      "endedAt": null,
+      "payerId": "cpayer_3AJliMt5a7KHga9EHtoENLakX5r",
+      "isFreeTrial": false
+    }
+  ],
+  "nextPayment": null,
+  "eligibleForFreeTrial": true
+}
+
+
+PRO
+
+[billing-debug] raw subscription for org org_3AJliE3RZx0RYM9LVhme8cyz7pw {
+  "id": "csub_3AJliKzWgdYPBBftdt6mx9Vpc2J",
+  "status": "active",
+  "payerId": "cpayer_3AJliMt5a7KHga9EHtoENLakX5r",
+  "createdAt": 1772318679397,
+  "updatedAt": 1772318703652,
+  "activeAt": 1772318703642,
+  "pastDueAt": null,
+  "subscriptionItems": [
+    {
+      "id": "csub_item_3AJllBMBuoADshKRQtNosCfnRyN",
+      "status": "active",
+      "planPeriod": "month",
+      "periodStart": 1772318702829,
+      "plan": {
+        "id": "cplan_39HTn7kqTmNCiQ6lLNTXbBf5JWb",
+        "name": "Pro",
+        "slug": "pro_org",
+        "description": "",
+        "isDefault": false,
+        "isRecurring": true,
+        "hasBaseFee": true,
+        "publiclyVisible": true,
+        "fee": {
+          "amount": 2000,
+          "amountFormatted": "20.00",
+          "currency": "USD",
+          "currencySymbol": "$"
+        },
+        "annualFee": null,
+        "annualMonthlyFee": null,
+        "forPayerType": "org",
+        "features": []
+      },
+      "planId": "cplan_39HTn7kqTmNCiQ6lLNTXbBf5JWb",
+      "createdAt": 1772318702830,
+      "updatedAt": 1772318703645,
+      "periodEnd": 1774737902829,
+      "canceledAt": null,
+      "pastDueAt": null,
+      "endedAt": null,
+      "payerId": "cpayer_3AJliMt5a7KHga9EHtoENLakX5r",
+      "isFreeTrial": false
+    }
+  ],
+  "nextPayment": {
+    "date": 1774737902829,
+    "amount": {
+      "amount": 2000,
+      "amountFormatted": "20.00",
+      "currency": "USD",
+      "currencySymbol": "$"
+    }
+  },
+  "eligibleForFreeTrial": false
+}
+
+PRO PLUS
+
+[billing-debug] raw subscription for org org_3AJliE3RZx0RYM9LVhme8cyz7pw {
+  "id": "csub_3AJliKzWgdYPBBftdt6mx9Vpc2J",
+  "status": "active",
+  "payerId": "cpayer_3AJliMt5a7KHga9EHtoENLakX5r",
+  "createdAt": 1772318679397,
+  "updatedAt": 1772318755833,
+  "activeAt": 1772318755813,
+  "pastDueAt": null,
+  "subscriptionItems": [
+    {
+      "id": "csub_item_3AJlrmoS9N6sdTPfvsVlCuIVP7P",
+      "status": "active",
+      "planPeriod": "month",
+      "periodStart": 1772318754735,
+      "plan": {
+        "id": "cplan_3AJP6B6HOn0MpKB7TSNQ5gEvHri",
+        "name": "Pro Plus",
+        "slug": "pro_plus_org",
+        "description": "",
+        "isDefault": false,
+        "isRecurring": true,
+        "hasBaseFee": true,
+        "publiclyVisible": true,
+        "fee": {
+          "amount": 5000,
+          "amountFormatted": "50.00",
+          "currency": "USD",
+          "currencySymbol": "$"
+        },
+        "annualFee": null,
+        "annualMonthlyFee": null,
+        "forPayerType": "org",
+        "features": []
+      },
+      "planId": "cplan_3AJP6B6HOn0MpKB7TSNQ5gEvHri",
+      "createdAt": 1772318754737,
+      "updatedAt": 1772318755820,
+      "periodEnd": 1774737954735,
+      "canceledAt": null,
+      "pastDueAt": null,
+      "endedAt": null,
+      "payerId": "cpayer_3AJliMt5a7KHga9EHtoENLakX5r",
+      "isFreeTrial": false
+    }
+  ],
+  "nextPayment": {
+    "date": 1774737954735,
+    "amount": {
+      "amount": 5000,
+      "amountFormatted": "50.00",
+      "currency": "USD",
+      "currencySymbol": "$"
+    }
+  },
+  "eligibleForFreeTrial": false
+}
+
+PRO PLUS WAIITNG FOR DOWNGRADE TO FREE
+
+[billing-debug] raw subscription for org org_3AJliE3RZx0RYM9LVhme8cyz7pw {
+  "id": "csub_3AJliKzWgdYPBBftdt6mx9Vpc2J",
+  "status": "active",
+  "payerId": "cpayer_3AJliMt5a7KHga9EHtoENLakX5r",
+  "createdAt": 1772318679397,
+  "updatedAt": 1772318799485,
+  "activeAt": 1772318755813,
+  "pastDueAt": null,
+  "subscriptionItems": [
+    {
+      "id": "csub_item_3AJlrmoS9N6sdTPfvsVlCuIVP7P",
+      "status": "active",
+      "planPeriod": "month",
+      "periodStart": 1772318754735,
+      "plan": {
+        "id": "cplan_3AJP6B6HOn0MpKB7TSNQ5gEvHri",
+        "name": "Pro Plus",
+        "slug": "pro_plus_org",
+        "description": "",
+        "isDefault": false,
+        "isRecurring": true,
+        "hasBaseFee": true,
+        "publiclyVisible": true,
+        "fee": {
+          "amount": 5000,
+          "amountFormatted": "50.00",
+          "currency": "USD",
+          "currencySymbol": "$"
+        },
+        "annualFee": null,
+        "annualMonthlyFee": null,
+        "forPayerType": "org",
+        "features": []
+      },
+      "planId": "cplan_3AJP6B6HOn0MpKB7TSNQ5gEvHri",
+      "createdAt": 1772318754737,
+      "updatedAt": 1772318799476,
+      "periodEnd": 1774737954735,
+      "canceledAt": 1772318799474,
+      "pastDueAt": null,
+      "endedAt": null,
+      "payerId": "cpayer_3AJliMt5a7KHga9EHtoENLakX5r",
+      "isFreeTrial": false
+    },
+    {
+      "id": "csub_item_3AJliKdMHD7VdorZUiL1eDHqa36",
+      "status": "upcoming",
+      "planPeriod": "month",
+      "periodStart": 1774737954735,
+      "plan": {
+        "id": "cplan_39HQvzK4154uh10XcEA5jJZ3Dea",
+        "name": "Free",
+        "slug": "free_org",
+        "description": null,
+        "isDefault": true,
+        "isRecurring": true,
+        "hasBaseFee": false,
+        "publiclyVisible": true,
+        "fee": {
+          "amount": 0,
+          "amountFormatted": "0.00",
+          "currency": "",
+          "currencySymbol": "$"
+        },
+        "annualFee": null,
+        "annualMonthlyFee": null,
+        "forPayerType": "org",
+        "features": []
+      },
+      "planId": "cplan_39HQvzK4154uh10XcEA5jJZ3Dea",
+      "createdAt": 1772318679404,
+      "updatedAt": 1772318799482,
+      "periodEnd": null,
+      "canceledAt": null,
+      "pastDueAt": null,
+      "endedAt": null,
+      "payerId": "cpayer_3AJliMt5a7KHga9EHtoENLakX5r",
+      "isFreeTrial": false
+    }
+  ],
+  "nextPayment": null,
+  "eligibleForFreeTrial": false
+}
+
+PRO PLUS WAIITNG FOR DOWNGRADE TO PRO
+
+[billing-debug] raw subscription for org org_3AJliE3RZx0RYM9LVhme8cyz7pw {
+  "id": "csub_3AJliKzWgdYPBBftdt6mx9Vpc2J",
+  "status": "active",
+  "payerId": "cpayer_3AJliMt5a7KHga9EHtoENLakX5r",
+  "createdAt": 1772318679397,
+  "updatedAt": 1772318827553,
+  "activeAt": 1772318755813,
+  "pastDueAt": null,
+  "subscriptionItems": [
+    {
+      "id": "csub_item_3AJlrmoS9N6sdTPfvsVlCuIVP7P",
+      "status": "active",
+      "planPeriod": "month",
+      "periodStart": 1772318754735,
+      "plan": {
+        "id": "cplan_3AJP6B6HOn0MpKB7TSNQ5gEvHri",
+        "name": "Pro Plus",
+        "slug": "pro_plus_org",
+        "description": "",
+        "isDefault": false,
+        "isRecurring": true,
+        "hasBaseFee": true,
+        "publiclyVisible": true,
+        "fee": {
+          "amount": 5000,
+          "amountFormatted": "50.00",
+          "currency": "USD",
+          "currencySymbol": "$"
+        },
+        "annualFee": null,
+        "annualMonthlyFee": null,
+        "forPayerType": "org",
+        "features": []
+      },
+      "planId": "cplan_3AJP6B6HOn0MpKB7TSNQ5gEvHri",
+      "createdAt": 1772318754737,
+      "updatedAt": 1772318799476,
+      "periodEnd": 1774737954735,
+      "canceledAt": 1772318799474,
+      "pastDueAt": null,
+      "endedAt": null,
+      "payerId": "cpayer_3AJliMt5a7KHga9EHtoENLakX5r",
+      "isFreeTrial": false
+    },
+    {
+      "id": "csub_item_3AJm0wjXgTubBkShL1vcoZ3zf29",
+      "status": "upcoming",
+      "planPeriod": "month",
+      "periodStart": 1774737954735,
+      "plan": {
+        "id": "cplan_39HTn7kqTmNCiQ6lLNTXbBf5JWb",
+        "name": "Pro",
+        "slug": "pro_org",
+        "description": "",
+        "isDefault": false,
+        "isRecurring": true,
+        "hasBaseFee": true,
+        "publiclyVisible": true,
+        "fee": {
+          "amount": 2000,
+          "amountFormatted": "20.00",
+          "currency": "USD",
+          "currencySymbol": "$"
+        },
+        "annualFee": null,
+        "annualMonthlyFee": null,
+        "forPayerType": "org",
+        "features": []
+      },
+      "planId": "cplan_39HTn7kqTmNCiQ6lLNTXbBf5JWb",
+      "createdAt": 1772318827544,
+      "updatedAt": 1772318827546,
+      "periodEnd": 1777416354735,
+      "canceledAt": null,
+      "pastDueAt": null,
+      "endedAt": null,
+      "payerId": "cpayer_3AJliMt5a7KHga9EHtoENLakX5r",
+      "isFreeTrial": false
+    }
+  ],
+  "nextPayment": {
+    "date": 1774737954735,
+    "amount": {
+      "amount": 2000,
+      "amountFormatted": "20.00",
+      "currency": "USD",
+      "currencySymbol": "$"
+    }
+  },
+  "eligibleForFreeTrial": false
+}
+
+CNACEL PAID: 
+
+[Nest] 79726  - 02/28/2026, 5:27:55 PM   DEBUG [BillingService] [billing-debug] raw subscription for org org_3AJxfW1tQ1QEYLtsEMMQOpxgmD6 {
+  "id": "csub_3AJxff6oOqxcGNZo48X2bYbyflL",
+  "status": "active",
+  "payerId": "cpayer_3AJxfgHJ4ffOhV7HtxsRbHQ7aQS",
+  "createdAt": 1772324578162,
+  "updatedAt": 1772324796518,
+  "activeAt": 1772324662447,
+  "pastDueAt": null,
+  "subscriptionItems": [
+    {
+      "id": "csub_item_3AJxfb5eQ8K6JIiE3lKmFyrGEXY",
+      "status": "upcoming",
+      "planPeriod": "month",
+      "periodStart": 1775003061345,
+      "plan": {
+        "id": "cplan_39HQvzK4154uh10XcEA5jJZ3Dea",
+        "name": "Free",
+        "slug": "free_org",
+        "description": null,
+        "isDefault": true,
+        "isRecurring": true,
+        "hasBaseFee": false,
+        "publiclyVisible": true,
+        "fee": {
+          "amount": 0,
+          "amountFormatted": "0.00",
+          "currency": "",
+          "currencySymbol": "$"
+        },
+        "annualFee": null,
+        "annualMonthlyFee": null,
+        "forPayerType": "org",
+        "features": []
+      },
+      "planId": "cplan_39HQvzK4154uh10XcEA5jJZ3Dea",
+      "createdAt": 1772324578164,
+      "updatedAt": 1772324796515,
+      "periodEnd": null,
+      "canceledAt": null,
+      "pastDueAt": null,
+      "endedAt": null,
+      "payerId": "cpayer_3AJxfgHJ4ffOhV7HtxsRbHQ7aQS",
+      "isFreeTrial": false
+    },
+    {
+      "id": "csub_item_3AJxq3bWKleHprSmu2hPHhd2yCo",
+      "status": "active",
+      "planPeriod": "month",
+      "periodStart": 1772324661345,
+      "plan": {
+        "id": "cplan_3AJP6B6HOn0MpKB7TSNQ5gEvHri",
+        "name": "Pro Plus",
+        "slug": "pro_plus_org",
+        "description": "",
+        "isDefault": false,
+        "isRecurring": true,
+        "hasBaseFee": true,
+        "publiclyVisible": true,
+        "fee": {
+          "amount": 5000,
+          "amountFormatted": "50.00",
+          "currency": "USD",
+          "currencySymbol": "$"
+        },
+        "annualFee": null,
+        "annualMonthlyFee": null,
+        "forPayerType": "org",
+        "features": []
+      },
+      "planId": "cplan_3AJP6B6HOn0MpKB7TSNQ5gEvHri",
+      "createdAt": 1772324661348,
+      "updatedAt": 1772324796511,
+      "periodEnd": 1775003061345,
+      "canceledAt": 1772324796509,
+      "pastDueAt": null,
+      "endedAt": null,
+      "payerId": "cpayer_3AJxfgHJ4ffOhV7HtxsRbHQ7aQS",
+      "isFreeTrial": false
+    }
+  ],
+  "nextPayment": null,
+  "eligibleForFreeTrial": false
+}

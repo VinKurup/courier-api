@@ -1,0 +1,49 @@
+import { Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { BullModule } from '@nestjs/bullmq';
+import { BullBoardModule } from '@bull-board/nestjs';
+import { BullMQAdapter } from '@bull-board/api/bullMQAdapter';
+import { ExpressAdapter } from '@bull-board/express';
+import basicAuth from 'express-basic-auth';
+
+export const DISPATCH_QUEUE = 'dispatch';
+export const SYNC_QUEUE = 'sync-engine';
+
+@Module({
+  imports: [
+    BullModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => ({
+        connection: { url: configService.get<string>('QUEUE_URL') },
+      }),
+    }),
+    BullBoardModule.forRoot({
+      route: '/queues',
+      adapter: ExpressAdapter,
+      middleware: basicAuth({
+        challenge: true,
+        users: { admin: 'VolatilityLabs2026' },
+      }),
+    }),
+    BullModule.registerQueue({
+      name: DISPATCH_QUEUE,
+      defaultJobOptions: {
+        attempts: 1,
+        removeOnComplete: { count: 500 },
+        removeOnFail: { count: 500 },
+      },
+    }),
+    BullBoardModule.forFeature({ name: DISPATCH_QUEUE, adapter: BullMQAdapter }),
+    BullModule.registerQueue({
+      name: SYNC_QUEUE,
+      defaultJobOptions: {
+        attempts: 1,
+        removeOnComplete: { count: 500 },
+        removeOnFail: { count: 500 },
+      },
+    }),
+    BullBoardModule.forFeature({ name: SYNC_QUEUE, adapter: BullMQAdapter }),
+  ],
+  exports: [BullModule],
+})
+export class QueuesModule {}

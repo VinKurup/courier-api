@@ -1,0 +1,898 @@
+import { Injectable, Logger, OnModuleInit, HttpException } from '@nestjs/common';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import {
+  ListToolsRequestSchema,
+  CallToolRequestSchema,
+  type Tool,
+  type CallToolResult,
+} from '@modelcontextprotocol/sdk/types.js';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Organization } from 'src/generated/prisma/client';
+import { PrismaService } from 'src/prisma/prisma.service';
+import { FeedbackService } from '../feedback/feedback.service';
+
+export interface McpRequestContext {
+  organization: Organization;
+  userId?: string;
+  sessionId?: string;
+  lastUserMessage?: string;
+}
+
+type ToolHandler = (args: Record<string, unknown>, ctx: McpRequestContext) => Promise<CallToolResult>;
+
+@Injectable()
+export class McpService implements OnModuleInit {
+  private readonly logger = new Logger(McpService.name);
+  private toolDefs: Tool[] = [];
+  private toolHandlers = new Map<string, ToolHandler>();
+
+  constructor(
+    private readonly feedbackService: FeedbackService,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  onModuleInit(): void {
+    this.registerTools();
+    this.logger.log(`Registered ${this.toolDefs.length} MCP tools`);
+  }
+
+  async handleRequest(req: IncomingMessage, res: ServerResponse, body: unknown, ctx: McpRequestContext): Promise<void> {
+    const server = this.createServer(ctx);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    await server.connect(transport);
+    try {
+      await transport.handleRequest(req, res, body);
+    } finally {
+      await transport.close();
+      await server.close();
+    }
+  }
+
+  createServer(ctx: McpRequestContext): Server {
+    const server = new Server(
+      { name: 'runyourtable', version: '1.0.0' },
+      { capabilities: { tools: {} } },
+    );
+
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: this.toolDefs,
+    }));
+
+    server.setRequestHandler(CallToolRequestSchema, async (request) => {
+      const name = request.params.name;
+      const handler = this.toolHandlers.get(name);
+      if (!handler) {
+        return { content: [{ type: 'text' as const, text: `Unknown tool: ${name}` }], isError: true };
+      }
+      try {
+        return await handler(request.params.arguments ?? {}, ctx);
+      } catch (e) {
+        let message: string;
+        if (e instanceof HttpException) {
+          const res = e.getResponse();
+          message = typeof res === 'string' ? res : JSON.stringify(res, null, 2);
+        } else {
+          message = e instanceof Error ? e.message : 'Unknown error';
+        }
+        return { content: [{ type: 'text' as const, text: message }], isError: true };
+      }
+    });
+
+    return server;
+  }
+
+  private register(name: string, description: string, inputSchema: Tool['inputSchema'], handler: ToolHandler): void {
+    this.toolDefs.push({ name, description, inputSchema });
+    this.toolHandlers.set(name, handler);
+  }
+
+  private json(data: unknown): CallToolResult {
+    return { content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] };
+  }
+
+  private ok(message: string): CallToolResult {
+    return { content: [{ type: 'text' as const, text: message }] };
+  }
+
+  private err(message: string): CallToolResult {
+    return { content: [{ type: 'text' as const, text: message }], isError: true };
+  }
+
+  /** Verify a restaurant belongs to the org. Returns restaurant or throws. */
+  private async verifyRestaurant(restaurantId: string, orgId: string) {
+    const restaurant = await this.prisma.restaurant.findFirst({
+      where: { id: restaurantId, organizationId: orgId },
+    });
+    if (!restaurant) throw new Error('Restaurant not found');
+    return restaurant;
+  }
+
+  private registerTools(): void {
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    //  MENU CATEGORIES — Read & Write
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+    this.register(
+      'ListMenuCategories',
+      'List all menu categories for a restaurant, including item counts.',
+      {
+        type: 'object' as const,
+        properties: {
+          restaurant_id: { type: 'string', description: 'Restaurant ID' },
+        },
+        required: ['restaurant_id'],
+      },
+      async (args, ctx) => {
+        await this.verifyRestaurant(args.restaurant_id as string, ctx.organization.id);
+        const categories = await this.prisma.menuCategory.findMany({
+          where: { restaurantId: args.restaurant_id as string },
+          include: { _count: { select: { items: true } } },
+          orderBy: { sortOrder: 'asc' },
+        });
+        return this.json(categories);
+      },
+    );
+
+    this.register(
+      'CreateMenuCategory',
+      'Create a new menu category for a restaurant (e.g., Appetizers, Entrees, Drinks).',
+      {
+        type: 'object' as const,
+        properties: {
+          restaurant_id: { type: 'string', description: 'Restaurant ID' },
+          name: { type: 'string', description: 'Category name (e.g., "Appetizers")' },
+          description: { type: 'string', description: 'Optional description' },
+          sort_order: { type: 'number', description: 'Display order (lower = first). Default 0.' },
+          image_url: { type: 'string', description: 'Optional category image URL' },
+        },
+        required: ['restaurant_id', 'name'],
+      },
+      async (args, ctx) => {
+        await this.verifyRestaurant(args.restaurant_id as string, ctx.organization.id);
+        const category = await this.prisma.menuCategory.create({
+          data: {
+            restaurantId: args.restaurant_id as string,
+            name: args.name as string,
+            description: (args.description as string) ?? null,
+            sortOrder: Number(args.sort_order) || 0,
+            imageUrl: (args.image_url as string) ?? null,
+          },
+        });
+        return this.ok(`Category "${category.name}" created (id: ${category.id})`);
+      },
+    );
+
+    this.register(
+      'UpdateMenuCategory',
+      'Update an existing menu category.',
+      {
+        type: 'object' as const,
+        properties: {
+          category_id: { type: 'string', description: 'Category ID to update' },
+          name: { type: 'string', description: 'New name' },
+          description: { type: 'string', description: 'New description' },
+          sort_order: { type: 'number', description: 'New display order' },
+          image_url: { type: 'string', description: 'New image URL' },
+          is_active: { type: 'boolean', description: 'Show/hide category' },
+        },
+        required: ['category_id'],
+      },
+      async (args, ctx) => {
+        const category = await this.prisma.menuCategory.findFirst({
+          where: { id: args.category_id as string, restaurant: { organizationId: ctx.organization.id } },
+        });
+        if (!category) return this.err('Category not found');
+        const data: Record<string, unknown> = {};
+        if (args.name !== undefined) data.name = args.name;
+        if (args.description !== undefined) data.description = args.description;
+        if (args.sort_order !== undefined) data.sortOrder = Number(args.sort_order);
+        if (args.image_url !== undefined) data.imageUrl = args.image_url;
+        if (args.is_active !== undefined) data.isActive = args.is_active;
+        const updated = await this.prisma.menuCategory.update({ where: { id: category.id }, data });
+        return this.ok(`Category "${updated.name}" updated`);
+      },
+    );
+
+    this.register(
+      'DeleteMenuCategory',
+      'Delete a menu category. Items in this category are NOT deleted — just unlinked.',
+      {
+        type: 'object' as const,
+        properties: {
+          category_id: { type: 'string', description: 'Category ID to delete' },
+        },
+        required: ['category_id'],
+      },
+      async (args, ctx) => {
+        const category = await this.prisma.menuCategory.findFirst({
+          where: { id: args.category_id as string, restaurant: { organizationId: ctx.organization.id } },
+        });
+        if (!category) return this.err('Category not found');
+        await this.prisma.menuCategory.delete({ where: { id: category.id } });
+        return this.ok(`Category "${category.name}" deleted`);
+      },
+    );
+
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    //  MENU ITEMS — Read & Write
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+    this.register(
+      'ListMenuItems',
+      'List menu items for the organization. Optionally filter by category or status.',
+      {
+        type: 'object' as const,
+        properties: {
+          category_id: { type: 'string', description: 'Filter by category ID (optional)' },
+          status: { type: 'string', enum: ['ACTIVE', 'ARCHIVED', 'OUT_OF_STOCK'], description: 'Filter by status (optional)' },
+          limit: { type: 'number', description: 'Max items to return (default 50)' },
+        },
+      },
+      async (args, ctx) => {
+        const where: Record<string, unknown> = { organizationId: ctx.organization.id };
+        if (args.status) where.status = args.status;
+        if (args.category_id) {
+          where.categories = { some: { categoryId: args.category_id } };
+        }
+        const items = await this.prisma.menuItem.findMany({
+          where,
+          include: {
+            categories: { include: { category: { select: { id: true, name: true } } } },
+            modifierGroups: { include: { group: { include: { modifiers: true } } } },
+          },
+          orderBy: { name: 'asc' },
+          take: Number(args.limit) || 50,
+        });
+        return this.json(items);
+      },
+    );
+
+    this.register(
+      'CreateMenuItem',
+      'Create a new menu item (food/drink). Optionally assign to categories and modifier groups in the same call.',
+      {
+        type: 'object' as const,
+        properties: {
+          name: { type: 'string', description: 'Item name (e.g., "Margherita Pizza")' },
+          description: { type: 'string', description: 'Item description' },
+          price_in_cents: { type: 'number', description: 'Price in cents (1299 = $12.99)' },
+          image_url: { type: 'string', description: 'Product image URL' },
+          tags: { type: 'array', items: { type: 'string' }, description: 'Tags like "vegetarian", "gluten-free", "spicy"' },
+          calories: { type: 'number', description: 'Calorie count' },
+          prep_time_min: { type: 'number', description: 'Estimated prep time in minutes' },
+          tax_rate_percent: { type: 'number', description: 'Tax rate (5.0 = 5% GST). Default 0.' },
+          category_ids: { type: 'array', items: { type: 'string' }, description: 'Category IDs to assign this item to' },
+          modifier_group_ids: { type: 'array', items: { type: 'string' }, description: 'Modifier group IDs to attach' },
+        },
+        required: ['name', 'price_in_cents'],
+      },
+      async (args, ctx) => {
+        const categoryIds = (args.category_ids as string[]) ?? [];
+        const modifierGroupIds = (args.modifier_group_ids as string[]) ?? [];
+        const item = await this.prisma.menuItem.create({
+          data: {
+            organizationId: ctx.organization.id,
+            name: args.name as string,
+            description: (args.description as string) ?? null,
+            priceInCents: Number(args.price_in_cents),
+            imageUrl: (args.image_url as string) ?? null,
+            tags: (args.tags as string[]) ?? [],
+            calories: args.calories != null ? Number(args.calories) : null,
+            prepTimeMin: args.prep_time_min != null ? Number(args.prep_time_min) : null,
+            taxRatePercent: Number(args.tax_rate_percent) || 0,
+            categories: {
+              create: categoryIds.map((cid, i) => ({ categoryId: cid, sortOrder: i })),
+            },
+            modifierGroups: {
+              create: modifierGroupIds.map((gid, i) => ({ groupId: gid, sortOrder: i })),
+            },
+          },
+        });
+        return this.ok(`Item "${item.name}" created (id: ${item.id}, $${(item.priceInCents / 100).toFixed(2)})`);
+      },
+    );
+
+    this.register(
+      'UpdateMenuItem',
+      'Update an existing menu item.',
+      {
+        type: 'object' as const,
+        properties: {
+          item_id: { type: 'string', description: 'Menu item ID' },
+          name: { type: 'string' },
+          description: { type: 'string' },
+          price_in_cents: { type: 'number' },
+          image_url: { type: 'string' },
+          status: { type: 'string', enum: ['ACTIVE', 'ARCHIVED', 'OUT_OF_STOCK'] },
+          tags: { type: 'array', items: { type: 'string' } },
+          calories: { type: 'number' },
+          prep_time_min: { type: 'number' },
+          tax_rate_percent: { type: 'number' },
+        },
+        required: ['item_id'],
+      },
+      async (args, ctx) => {
+        const item = await this.prisma.menuItem.findFirst({
+          where: { id: args.item_id as string, organizationId: ctx.organization.id },
+        });
+        if (!item) return this.err('Item not found');
+        const data: Record<string, unknown> = {};
+        if (args.name !== undefined) data.name = args.name;
+        if (args.description !== undefined) data.description = args.description;
+        if (args.price_in_cents !== undefined) data.priceInCents = Number(args.price_in_cents);
+        if (args.image_url !== undefined) data.imageUrl = args.image_url;
+        if (args.status !== undefined) {
+          data.status = args.status;
+          if (args.status === 'ARCHIVED') data.archivedAt = new Date();
+          if (args.status === 'ACTIVE') data.archivedAt = null;
+        }
+        if (args.tags !== undefined) data.tags = args.tags;
+        if (args.calories !== undefined) data.calories = Number(args.calories);
+        if (args.prep_time_min !== undefined) data.prepTimeMin = Number(args.prep_time_min);
+        if (args.tax_rate_percent !== undefined) data.taxRatePercent = Number(args.tax_rate_percent);
+        const updated = await this.prisma.menuItem.update({ where: { id: item.id }, data });
+        return this.ok(`Item "${updated.name}" updated`);
+      },
+    );
+
+    this.register(
+      'AssignItemToCategories',
+      'Set which categories a menu item belongs to. Replaces existing assignments.',
+      {
+        type: 'object' as const,
+        properties: {
+          item_id: { type: 'string', description: 'Menu item ID' },
+          category_ids: { type: 'array', items: { type: 'string' }, description: 'Category IDs to assign (replaces current)' },
+        },
+        required: ['item_id', 'category_ids'],
+      },
+      async (args, ctx) => {
+        const item = await this.prisma.menuItem.findFirst({
+          where: { id: args.item_id as string, organizationId: ctx.organization.id },
+        });
+        if (!item) return this.err('Item not found');
+        const categoryIds = args.category_ids as string[];
+        await this.prisma.$transaction([
+          this.prisma.menuCategoryItem.deleteMany({ where: { itemId: item.id } }),
+          ...categoryIds.map((cid, i) =>
+            this.prisma.menuCategoryItem.create({
+              data: { categoryId: cid, itemId: item.id, sortOrder: i },
+            }),
+          ),
+        ]);
+        return this.ok(`Item "${item.name}" assigned to ${categoryIds.length} categories`);
+      },
+    );
+
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    //  MODIFIER GROUPS & MODIFIERS — Read & Write
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+    this.register(
+      'ListModifierGroups',
+      'List all modifier groups for the organization with their modifiers.',
+      {
+        type: 'object' as const,
+        properties: {},
+      },
+      async (_args, ctx) => {
+        const groups = await this.prisma.modifierGroup.findMany({
+          where: { organizationId: ctx.organization.id },
+          include: { modifiers: { orderBy: { sortOrder: 'asc' } } },
+          orderBy: { name: 'asc' },
+        });
+        return this.json(groups);
+      },
+    );
+
+    this.register(
+      'CreateModifierGroup',
+      'Create a modifier group (e.g., "Size", "Toppings") with its modifiers in one call.',
+      {
+        type: 'object' as const,
+        properties: {
+          name: { type: 'string', description: 'Group name (e.g., "Pizza Size")' },
+          description: { type: 'string', description: 'Optional description' },
+          min_selections: { type: 'number', description: '0 = optional, 1 = must pick at least one. Default 0.' },
+          max_selections: { type: 'number', description: '1 = radio/single choice, >1 = multi-select. Default 1.' },
+          modifiers: {
+            type: 'array',
+            description: 'Modifiers to create with this group',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string', description: 'Modifier name (e.g., "Large")' },
+                price_in_cents: { type: 'number', description: 'Additional cost in cents. 0 = no upcharge.' },
+                is_default: { type: 'boolean', description: 'Pre-selected by default?' },
+              },
+              required: ['name'],
+            },
+          },
+          item_ids: { type: 'array', items: { type: 'string' }, description: 'Menu item IDs to attach this group to' },
+        },
+        required: ['name'],
+      },
+      async (args, ctx) => {
+        const modifiers = (args.modifiers as Array<{ name: string; price_in_cents?: number; is_default?: boolean }>) ?? [];
+        const itemIds = (args.item_ids as string[]) ?? [];
+        const group = await this.prisma.modifierGroup.create({
+          data: {
+            organizationId: ctx.organization.id,
+            name: args.name as string,
+            description: (args.description as string) ?? null,
+            minSelections: Number(args.min_selections) || 0,
+            maxSelections: Number(args.max_selections) || 1,
+            modifiers: {
+              create: modifiers.map((m, i) => ({
+                name: m.name,
+                priceInCents: Number(m.price_in_cents) || 0,
+                isDefault: m.is_default ?? false,
+                sortOrder: i,
+              })),
+            },
+            items: {
+              create: itemIds.map((id, i) => ({ itemId: id, sortOrder: i })),
+            },
+          },
+          include: { modifiers: true },
+        });
+        return this.ok(
+          `Modifier group "${group.name}" created (id: ${group.id}) with ${group.modifiers.length} modifiers, attached to ${itemIds.length} items`,
+        );
+      },
+    );
+
+    this.register(
+      'UpdateModifierGroup',
+      'Update a modifier group (name, selection rules). Use AddModifier/UpdateModifier for individual modifiers.',
+      {
+        type: 'object' as const,
+        properties: {
+          group_id: { type: 'string', description: 'Modifier group ID' },
+          name: { type: 'string' },
+          description: { type: 'string' },
+          min_selections: { type: 'number' },
+          max_selections: { type: 'number' },
+        },
+        required: ['group_id'],
+      },
+      async (args, ctx) => {
+        const group = await this.prisma.modifierGroup.findFirst({
+          where: { id: args.group_id as string, organizationId: ctx.organization.id },
+        });
+        if (!group) return this.err('Modifier group not found');
+        const data: Record<string, unknown> = {};
+        if (args.name !== undefined) data.name = args.name;
+        if (args.description !== undefined) data.description = args.description;
+        if (args.min_selections !== undefined) data.minSelections = Number(args.min_selections);
+        if (args.max_selections !== undefined) data.maxSelections = Number(args.max_selections);
+        const updated = await this.prisma.modifierGroup.update({ where: { id: group.id }, data });
+        return this.ok(`Modifier group "${updated.name}" updated`);
+      },
+    );
+
+    this.register(
+      'AddModifier',
+      'Add a modifier option to an existing group (e.g., add "Extra Large" to the "Size" group).',
+      {
+        type: 'object' as const,
+        properties: {
+          group_id: { type: 'string', description: 'Modifier group ID' },
+          name: { type: 'string', description: 'Modifier name (e.g., "Extra Cheese")' },
+          price_in_cents: { type: 'number', description: 'Additional cost in cents. Default 0.' },
+          is_default: { type: 'boolean', description: 'Pre-selected? Default false.' },
+        },
+        required: ['group_id', 'name'],
+      },
+      async (args, ctx) => {
+        const group = await this.prisma.modifierGroup.findFirst({
+          where: { id: args.group_id as string, organizationId: ctx.organization.id },
+        });
+        if (!group) return this.err('Modifier group not found');
+        const maxSort = await this.prisma.modifier.aggregate({
+          where: { groupId: group.id },
+          _max: { sortOrder: true },
+        });
+        const modifier = await this.prisma.modifier.create({
+          data: {
+            groupId: group.id,
+            name: args.name as string,
+            priceInCents: Number(args.price_in_cents) || 0,
+            isDefault: (args.is_default as boolean) ?? false,
+            sortOrder: (maxSort._max.sortOrder ?? -1) + 1,
+          },
+        });
+        return this.ok(`Modifier "${modifier.name}" added to "${group.name}" (id: ${modifier.id})`);
+      },
+    );
+
+    this.register(
+      'UpdateModifier',
+      'Update a modifier option (name, price, availability).',
+      {
+        type: 'object' as const,
+        properties: {
+          modifier_id: { type: 'string', description: 'Modifier ID' },
+          name: { type: 'string' },
+          price_in_cents: { type: 'number' },
+          is_default: { type: 'boolean' },
+          is_available: { type: 'boolean', description: 'Set to false to mark temporarily unavailable' },
+        },
+        required: ['modifier_id'],
+      },
+      async (args, ctx) => {
+        const modifier = await this.prisma.modifier.findFirst({
+          where: { id: args.modifier_id as string, group: { organizationId: ctx.organization.id } },
+        });
+        if (!modifier) return this.err('Modifier not found');
+        const data: Record<string, unknown> = {};
+        if (args.name !== undefined) data.name = args.name;
+        if (args.price_in_cents !== undefined) data.priceInCents = Number(args.price_in_cents);
+        if (args.is_default !== undefined) data.isDefault = args.is_default;
+        if (args.is_available !== undefined) data.isAvailable = args.is_available;
+        const updated = await this.prisma.modifier.update({ where: { id: modifier.id }, data });
+        return this.ok(`Modifier "${updated.name}" updated`);
+      },
+    );
+
+    this.register(
+      'AttachModifierGroupToItems',
+      'Attach a modifier group to one or more menu items.',
+      {
+        type: 'object' as const,
+        properties: {
+          group_id: { type: 'string', description: 'Modifier group ID' },
+          item_ids: { type: 'array', items: { type: 'string' }, description: 'Menu item IDs to attach to' },
+        },
+        required: ['group_id', 'item_ids'],
+      },
+      async (args, ctx) => {
+        const group = await this.prisma.modifierGroup.findFirst({
+          where: { id: args.group_id as string, organizationId: ctx.organization.id },
+        });
+        if (!group) return this.err('Modifier group not found');
+        const itemIds = args.item_ids as string[];
+        let attached = 0;
+        for (const itemId of itemIds) {
+          const exists = await this.prisma.menuItemModifierGroup.findUnique({
+            where: { itemId_groupId: { itemId, groupId: group.id } },
+          });
+          if (!exists) {
+            await this.prisma.menuItemModifierGroup.create({
+              data: { itemId, groupId: group.id, sortOrder: 0 },
+            });
+            attached++;
+          }
+        }
+        return this.ok(`Modifier group "${group.name}" attached to ${attached} new items (${itemIds.length - attached} already had it)`);
+      },
+    );
+
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    //  RESTAURANT — Read & Write
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+    this.register(
+      'ListRestaurants',
+      'List all restaurants/locations for the organization.',
+      {
+        type: 'object' as const,
+        properties: {},
+      },
+      async (_args, ctx) => {
+        const restaurants = await this.prisma.restaurant.findMany({
+          where: { organizationId: ctx.organization.id },
+          include: {
+            _count: { select: { orders: true, menuCategories: true } },
+          },
+          orderBy: { name: 'asc' },
+        });
+        return this.json(restaurants);
+      },
+    );
+
+    this.register(
+      'UpdateRestaurant',
+      'Update restaurant details — name, contact info, address, delivery settings.',
+      {
+        type: 'object' as const,
+        properties: {
+          restaurant_id: { type: 'string', description: 'Restaurant ID' },
+          name: { type: 'string' },
+          phone: { type: 'string' },
+          email: { type: 'string' },
+          address: { type: 'string' },
+          city: { type: 'string' },
+          province: { type: 'string' },
+          postal_code: { type: 'string' },
+          timezone: { type: 'string' },
+          is_active: { type: 'boolean' },
+          delivery_enabled: { type: 'boolean' },
+          max_delivery_radius_km: { type: 'number', description: 'Max delivery distance in km. Null = platform default.' },
+          free_delivery_threshold_in_cents: { type: 'number', description: 'Order total above which delivery is free. Null = no free delivery.' },
+        },
+        required: ['restaurant_id'],
+      },
+      async (args, ctx) => {
+        await this.verifyRestaurant(args.restaurant_id as string, ctx.organization.id);
+        const data: Record<string, unknown> = {};
+        if (args.name !== undefined) data.name = args.name;
+        if (args.phone !== undefined) data.phone = args.phone;
+        if (args.email !== undefined) data.email = args.email;
+        if (args.address !== undefined) data.address = args.address;
+        if (args.city !== undefined) data.city = args.city;
+        if (args.province !== undefined) data.province = args.province;
+        if (args.postal_code !== undefined) data.postalCode = args.postal_code;
+        if (args.timezone !== undefined) data.timezone = args.timezone;
+        if (args.is_active !== undefined) data.isActive = args.is_active;
+        if (args.delivery_enabled !== undefined) data.deliveryEnabled = args.delivery_enabled;
+        if (args.max_delivery_radius_km !== undefined) data.maxDeliveryRadiusKm = args.max_delivery_radius_km;
+        if (args.free_delivery_threshold_in_cents !== undefined) data.freeDeliveryThresholdInCents = args.free_delivery_threshold_in_cents;
+        const updated = await this.prisma.restaurant.update({ where: { id: args.restaurant_id as string }, data });
+        return this.ok(`Restaurant "${updated.name}" updated`);
+      },
+    );
+
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    //  OPERATING HOURS
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+    this.register(
+      'ListOperatingHours',
+      'List operating hours for a restaurant.',
+      {
+        type: 'object' as const,
+        properties: {
+          restaurant_id: { type: 'string', description: 'Restaurant ID' },
+        },
+        required: ['restaurant_id'],
+      },
+      async (args, ctx) => {
+        await this.verifyRestaurant(args.restaurant_id as string, ctx.organization.id);
+        const hours = await this.prisma.operatingHour.findMany({
+          where: { restaurantId: args.restaurant_id as string },
+          orderBy: { dayOfWeek: 'asc' },
+        });
+        return this.json(hours);
+      },
+    );
+
+    this.register(
+      'SetOperatingHours',
+      'Set operating hours for a restaurant. Provide all days — this replaces existing hours.',
+      {
+        type: 'object' as const,
+        properties: {
+          restaurant_id: { type: 'string', description: 'Restaurant ID' },
+          hours: {
+            type: 'array',
+            description: 'Operating hours per day',
+            items: {
+              type: 'object',
+              properties: {
+                day: { type: 'string', enum: ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'] },
+                open_time: { type: 'string', description: 'Opening time in 24h format (e.g., "09:00")' },
+                close_time: { type: 'string', description: 'Closing time in 24h format (e.g., "22:00")' },
+                is_delivery: { type: 'boolean', description: 'Delivery available? Default true.' },
+                is_pickup: { type: 'boolean', description: 'Pickup available? Default true.' },
+                is_dine_in: { type: 'boolean', description: 'Dine-in available? Default false.' },
+              },
+              required: ['day', 'open_time', 'close_time'],
+            },
+          },
+        },
+        required: ['restaurant_id', 'hours'],
+      },
+      async (args, ctx) => {
+        await this.verifyRestaurant(args.restaurant_id as string, ctx.organization.id);
+        const hours = args.hours as Array<{
+          day: string; open_time: string; close_time: string;
+          is_delivery?: boolean; is_pickup?: boolean; is_dine_in?: boolean;
+        }>;
+        await this.prisma.$transaction([
+          this.prisma.operatingHour.deleteMany({ where: { restaurantId: args.restaurant_id as string } }),
+          ...hours.map((h) =>
+            this.prisma.operatingHour.create({
+              data: {
+                restaurantId: args.restaurant_id as string,
+                dayOfWeek: h.day as any,
+                openTime: h.open_time,
+                closeTime: h.close_time,
+                isDelivery: h.is_delivery ?? true,
+                isPickup: h.is_pickup ?? true,
+                isDineIn: h.is_dine_in ?? false,
+              },
+            }),
+          ),
+        ]);
+        return this.ok(`Operating hours set for ${hours.length} days`);
+      },
+    );
+
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    //  STOREFRONT
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+    this.register(
+      'GetStorefront',
+      'Get the storefront configuration for the organization.',
+      {
+        type: 'object' as const,
+        properties: {},
+      },
+      async (_args, ctx) => {
+        const storefront = await this.prisma.storefront.findUnique({
+          where: { organizationId: ctx.organization.id },
+        });
+        if (!storefront) return this.ok('No storefront configured yet. Use UpdateStorefront to create one.');
+        return this.json(storefront);
+      },
+    );
+
+    this.register(
+      'UpdateStorefront',
+      'Create or update the storefront configuration — subdomain, domain, theme, sections, SEO, live status. Sections define the page layout (hero, about, menu, etc.).',
+      {
+        type: 'object' as const,
+        properties: {
+          subdomain: { type: 'string', description: 'URL-friendly subdomain (e.g., "joes-burgers" → joes-burgers.courier.ca)' },
+          custom_domain: { type: 'string', description: 'Custom domain (e.g., "order.joesburgers.ca")' },
+          theme: {
+            type: 'object',
+            description: 'Global theme settings applied across all sections.',
+            properties: {
+              primaryColor: { type: 'string', description: 'Main brand color (hex). Used for headings, buttons, accents.' },
+              secondaryColor: { type: 'string', description: 'Secondary brand color (hex).' },
+              backgroundColor: { type: 'string', description: 'Page background color (hex).' },
+              textColor: { type: 'string', description: 'Body text color (hex).' },
+              accentColor: { type: 'string', description: 'Accent color for highlights, badges, CTAs (hex).' },
+              headingFont: { type: 'string', description: 'Google Fonts name for headings (e.g., "Playfair Display").' },
+              bodyFont: { type: 'string', description: 'Google Fonts name for body text (e.g., "Inter").' },
+              heroImageUrl: { type: 'string', description: 'URL for the hero background image.' },
+              borderRadius: { type: 'string', enum: ['none', 'sm', 'md', 'lg', 'full'], description: 'Border radius style for cards and buttons.' },
+              spacing: { type: 'string', enum: ['compact', 'normal', 'spacious'], description: 'Overall spacing density.' },
+            },
+          },
+          sections: {
+            type: 'array',
+            description: 'Page sections in display order. Must include exactly one section with type "menu". Each section has a type, unique id, and props object.',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', description: 'Unique section ID (e.g., "hero-1", "about-1").' },
+                type: {
+                  type: 'string',
+                  enum: ['hero', 'about', 'featured', 'menu', 'cta', 'gallery', 'hours', 'footer'],
+                  description: 'Section type.',
+                },
+                props: {
+                  type: 'object',
+                  description: 'Section-specific configuration. Props vary by type: hero(headline,subtitle,backgroundImage,overlayColor,layout), about(heading,text,image,layout), featured(heading,subtitle,itemIds,layout), menu(layout,showImages,columns), cta(heading,text,buttonText,backgroundColor), gallery(images,columns), hours(heading), footer(text,showPoweredBy).',
+                },
+              },
+              required: ['id', 'type', 'props'],
+            },
+          },
+          seo_title: { type: 'string', description: 'Page title for SEO' },
+          seo_description: { type: 'string', description: 'Meta description for SEO' },
+          favicon_url: { type: 'string' },
+          is_live: { type: 'boolean', description: 'Set to true to make the storefront publicly accessible' },
+        },
+      },
+      async (args, ctx) => {
+        const data: Record<string, unknown> = {};
+        if (args.subdomain !== undefined) data.subdomain = args.subdomain;
+        if (args.custom_domain !== undefined) data.customDomain = args.custom_domain;
+        if (args.theme !== undefined) data.theme = args.theme;
+        if (args.sections !== undefined) data.sections = args.sections;
+        if (args.seo_title !== undefined) data.seoTitle = args.seo_title;
+        if (args.seo_description !== undefined) data.seoDescription = args.seo_description;
+        if (args.favicon_url !== undefined) data.faviconUrl = args.favicon_url;
+        if (args.is_live !== undefined) data.isLive = args.is_live;
+
+        const storefront = await this.prisma.storefront.upsert({
+          where: { organizationId: ctx.organization.id },
+          create: {
+            organizationId: ctx.organization.id,
+            subdomain: (args.subdomain as string) ?? ctx.organization.id,
+            ...data,
+          },
+          update: data,
+        });
+        return this.ok(`Storefront updated (subdomain: ${storefront.subdomain}, live: ${storefront.isLive}, sections: ${Array.isArray(args.sections) ? args.sections.length : 'unchanged'})`);
+      },
+    );
+
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    //  ORDERS — Read
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+    this.register(
+      'ListOrders',
+      'List orders for a restaurant. Optionally filter by status.',
+      {
+        type: 'object' as const,
+        properties: {
+          restaurant_id: { type: 'string', description: 'Restaurant ID' },
+          status: { type: 'string', description: 'Filter by order status (optional)' },
+          limit: { type: 'number', description: 'Max orders to return (default 20)' },
+        },
+        required: ['restaurant_id'],
+      },
+      async (args, ctx) => {
+        await this.verifyRestaurant(args.restaurant_id as string, ctx.organization.id);
+        const where: Record<string, unknown> = { restaurantId: args.restaurant_id };
+        if (args.status) where.status = args.status;
+        const orders = await this.prisma.order.findMany({
+          where,
+          include: {
+            items: { include: { modifiers: true } },
+            assignments: { include: { driver: true } },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: Number(args.limit) || 20,
+        });
+        return this.json(orders);
+      },
+    );
+
+    this.register(
+      'GetOrder',
+      'Get a single order by ID with full details.',
+      {
+        type: 'object' as const,
+        properties: {
+          order_id: { type: 'string', description: 'Order ID' },
+        },
+        required: ['order_id'],
+      },
+      async (args, ctx) => {
+        const order = await this.prisma.order.findFirst({
+          where: {
+            id: args.order_id as string,
+            restaurant: { organizationId: ctx.organization.id },
+          },
+          include: {
+            items: { include: { modifiers: true } },
+            assignments: { include: { driver: true } },
+            restaurant: true,
+            customer: true,
+            couponUsages: { include: { coupon: true } },
+          },
+        });
+        if (!order) return this.err('Order not found');
+        return this.json(order);
+      },
+    );
+
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    //  UTILITY
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+    this.register(
+      'SubmitFeedback',
+      'Submit a bug report or feature request about the platform.',
+      {
+        type: 'object' as const,
+        properties: {
+          type: { type: 'string', enum: ['bug', 'feature_request'], description: 'Type of feedback' },
+          title: { type: 'string', description: 'Short summary' },
+          description: { type: 'string', description: 'Detailed explanation' },
+          context: { type: 'string', description: 'What you were doing when this came up' },
+        },
+        required: ['type', 'title', 'description'],
+      },
+      async (args, ctx) => {
+        const feedback = await this.feedbackService.create(ctx.organization.id, ctx.userId ?? null, {
+          type: args.type as 'bug' | 'feature_request',
+          title: args.title as string,
+          description: args.description as string,
+          context: (args.context as string) ?? undefined,
+          sessionId: ctx.sessionId,
+        });
+        return this.ok(`Feedback submitted (id: ${feedback.id}). Thank you!`);
+      },
+    );
+  }
+}

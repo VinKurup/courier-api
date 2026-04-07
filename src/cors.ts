@@ -1,0 +1,91 @@
+import { Logger } from '@nestjs/common';
+import type { PrismaService } from './prisma/prisma.service';
+
+const logger = new Logger('CORS');
+
+/**
+ * Build a dynamic CORS origin checker.
+ *
+ * Allowed origins:
+ *  1. Any subdomain of STOREFRONT_BASE_DOMAIN (e.g. *.runyourtable.com)
+ *  2. Any customDomain registered in the Storefront table
+ *  3. Explicit extra origins from CORS_ALLOWED_ORIGINS env var (comma-separated)
+ *  4. In non-production, localhost on any port
+ *
+ * Custom domains are cached and refreshed every 60 seconds so the
+ * per-request check is a Set lookup, not a DB query.
+ */
+export function buildCorsOriginChecker(prisma: PrismaService) {
+  const baseDomain = process.env.STOREFRONT_BASE_DOMAIN ?? 'runyourtable.com';
+  const subdomainPattern = new RegExp(
+    `^https?://[\\w-]+\\.${baseDomain.replace(/\./g, '\\.')}$`,
+  );
+
+  const extraOrigins = new Set(
+    (process.env.CORS_ALLOWED_ORIGINS ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+
+  let customDomains = new Set<string>();
+  let lastRefresh = 0;
+  const REFRESH_INTERVAL_MS = 60_000;
+
+  async function refreshCustomDomains() {
+    const now = Date.now();
+    if (now - lastRefresh < REFRESH_INTERVAL_MS) return;
+    lastRefresh = now;
+    try {
+      const storefronts = await prisma.storefront.findMany({
+        where: { customDomain: { not: null } },
+        select: { customDomain: true },
+      });
+      customDomains = new Set(
+        storefronts
+          .map((s) => s.customDomain!)
+          .flatMap((d) => [`https://${d}`, `http://${d}`]),
+      );
+    } catch (err) {
+      logger.warn(`Failed to refresh custom domains: ${err}`);
+    }
+  }
+
+  // Warm the cache at startup
+  void refreshCustomDomains();
+
+  return async (
+    origin: string | undefined,
+    callback: (err: Error | null, allow?: boolean) => void,
+  ) => {
+    // Non-browser requests (curl, mobile apps, server-to-server)
+    if (!origin) return callback(null, true);
+
+    // Localhost in development
+    if (
+      process.env.NODE_ENV !== 'production' &&
+      /^https?:\/\/localhost(:\d+)?$/.test(origin)
+    ) {
+      return callback(null, true);
+    }
+
+    // Subdomain of our base domain
+    if (subdomainPattern.test(origin)) {
+      return callback(null, true);
+    }
+
+    // Explicit extra origins (e.g. relay-web dashboard URL)
+    if (extraOrigins.has(origin)) {
+      return callback(null, true);
+    }
+
+    // Custom restaurant domains from the DB
+    await refreshCustomDomains();
+    if (customDomains.has(origin)) {
+      return callback(null, true);
+    }
+
+    logger.warn(`Blocked CORS request from origin: ${origin}`);
+    callback(new Error('Not allowed by CORS'));
+  };
+}
