@@ -63,7 +63,7 @@ export function buildCorsOriginChecker(prisma: PrismaService) {
 
     // Localhost in development
     if (
-      process.env.NODE_ENV !== 'production' &&
+      process.env.ALLOW_LOCALHOST_CORS === 'true' &&
       /^https?:\/\/localhost(:\d+)?$/.test(origin)
     ) {
       return callback(null, true);

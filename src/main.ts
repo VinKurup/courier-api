@@ -46,19 +46,19 @@ async function bootstrap() {
     .addSecurityRequirements('bearer')
     .build();
 
-  if (process.env.NODE_ENV !== 'production') {
+  if (process.env.ENABLE_DOCS === 'true') {
     const internalDoc = () => SwaggerModule.createDocument(app, config);
     SwaggerModule.setup('internal', app, internalDoc);
-  }
 
-  app.use(
-    '/docs',
-    apiReference({
-      pageTitle: 'RunYourTable API Reference',
-      theme: 'default',
-      url: '/internal-json',
-    }),
-  );
+    app.use(
+      '/docs',
+      apiReference({
+        pageTitle: 'RunYourTable API Reference',
+        theme: 'default',
+        url: '/internal-json',
+      }),
+    );
+  }
 
   await app.listen(process.env.PORT ?? 4000);
 }
