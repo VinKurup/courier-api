@@ -24,6 +24,7 @@ model User {
 enum UserTag {
   default
   power
+  driver
 }
 
 model Organization {
@@ -474,6 +475,12 @@ model CourierPartner {
   finderFeeInCents Int @default(100) // $1.00/order — our cut
 
   updatedAt DateTime @updatedAt @db.Timestamptz
+  createdAt DateTime @default(now()) @db.Timestamptz
+}
+
+model AllowedDriver {
+  id        String   @id @default(cuid())
+  email     String   @unique
   createdAt DateTime @default(now()) @db.Timestamptz
 }
 

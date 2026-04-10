@@ -1,12 +1,4 @@
-import {
-  Controller,
-  Get,
-  Post,
-  Body,
-  Req,
-  NotFoundException,
-  ConflictException,
-} from '@nestjs/common';
+import { Controller, Get, Post, Body, Req, NotFoundException, ConflictException } from '@nestjs/common';
 import type { Request } from 'express';
 import { Tags } from 'src/auth/tags.decorator';
 import { DriversService } from './drivers.service';
@@ -20,7 +12,7 @@ export class DriversController {
 
   /** Register the current user as a driver (power users only) */
   @Post('register')
-  @Tags('power')
+  @Tags('driver')
   async register(@Req() req: Request, @Body() dto: RegisterDriverDto) {
     const existing = await this.driversService.findByUserId(req.user!.id);
     if (existing) throw new ConflictException('Driver profile already exists');

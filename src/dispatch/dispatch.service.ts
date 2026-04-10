@@ -3,14 +3,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { DriversService } from 'src/drivers/drivers.service';
-import {
-  Order,
-  OrderStatus,
-  OrderType,
-  DriverStatus,
-  AssignmentStatus,
-  Assignment,
-} from 'src/generated/prisma/client';
+import { Order, OrderStatus, OrderType, DriverStatus, AssignmentStatus, Assignment } from 'src/generated/prisma/client';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { DISPATCH_QUEUE } from 'src/queues/queues.module';
 
@@ -64,7 +57,7 @@ export class DispatchService {
   }
 
   /** Create a new order with relational items and kick off dispatch */
-  async createOrder(dto: CreateOrderDto): Promise<Order> {
+  async createOrder(dto: CreateOrderDto, opts?: { skipDispatch?: boolean }): Promise<Order> {
     return this.prisma.$transaction(async (tx) => {
       // Generate sequential order number per restaurant
       const lastOrder = await tx.order.findFirst({
@@ -127,13 +120,22 @@ export class DispatchService {
         },
       });
 
-      // Queue dispatch job for delivery orders
-      if (order.type === OrderType.DELIVERY) {
+      // Queue dispatch job for delivery orders (unless payment is pending)
+      if (order.type === OrderType.DELIVERY && !opts?.skipDispatch) {
         await this.dispatchQueue.add('assign', { orderId: order.id });
       }
 
       return order;
     });
+  }
+
+  /** Queue dispatch for an order (called after payment confirmation) */
+  async dispatchOrder(orderId: string): Promise<void> {
+    const order = await this.prisma.order.findUnique({ where: { id: orderId } });
+    if (!order) return;
+    if (order.type === OrderType.DELIVERY) {
+      await this.dispatchQueue.add('assign', { orderId });
+    }
   }
 
   /** Find the nearest online driver and offer them the order */
@@ -191,11 +193,7 @@ export class DispatchService {
     this.logger.log(`Offered order ${orderId} to driver ${nearest.id}`);
 
     // Schedule timeout check
-    await this.dispatchQueue.add(
-      'timeout',
-      { assignmentId: assignment.id, orderId },
-      { delay: ASSIGNMENT_TIMEOUT_MS },
-    );
+    await this.dispatchQueue.add('timeout', { assignmentId: assignment.id, orderId }, { delay: ASSIGNMENT_TIMEOUT_MS });
   }
 
   /** Driver accepts an assignment */
@@ -348,9 +346,7 @@ function haversine(lat1: number, lng1: number, lat2: number, lng2: number): numb
   const R = 6371;
   const dLat = toRad(lat2 - lat1);
   const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 

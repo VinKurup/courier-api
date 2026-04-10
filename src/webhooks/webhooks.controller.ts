@@ -7,6 +7,7 @@ import { Webhook } from 'svix';
 import { Public } from 'src/auth/public.decorator';
 import { UsersService } from 'src/users/users.service';
 import { OrganizationsService } from 'src/organizations/organizations.service';
+import { AllowedDriversService } from 'src/allowed-drivers/allowed-drivers.service';
 
 interface ClerkWebhookEvent {
   type: string;
@@ -23,6 +24,7 @@ export class WebhooksController {
   constructor(
     private readonly usersService: UsersService,
     private readonly organizationsService: OrganizationsService,
+    private readonly allowedDriversService: AllowedDriversService,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {}
 
@@ -60,9 +62,12 @@ export class WebhooksController {
     this.logger.log(`Clerk webhook: ${event.type} (${event.data.id})`);
 
     switch (event.type) {
-      case 'user.created':
-        await this.handleUserCreated(event.data.id);
+      case 'user.created': {
+        const raw = event.data.email_addresses as { email_address: string }[] | undefined;
+        const emails = raw?.map((e) => e.email_address) ?? [];
+        await this.handleUserCreated(event.data.id, emails);
         break;
+      }
       case 'user.deleted':
         await this.handleUserDeleted(event.data.id);
         break;
@@ -79,11 +84,27 @@ export class WebhooksController {
     return { received: true };
   }
 
-  private async handleUserCreated(userId: string): Promise<void> {
+  private async handleUserCreated(userId: string, emails: string[]): Promise<void> {
     const existing = await this.usersService.findOne({ id: userId });
     if (existing) return;
-    await this.usersService.create({ id: userId });
-    this.logger.log(`Created user ${userId} via webhook`);
+
+    // Check if any of the user's emails are in the driver allowlist
+    let isAllowedDriver = false;
+    for (const email of emails) {
+      const allowed = await this.allowedDriversService.findByEmail(email);
+      if (allowed) {
+        isAllowedDriver = true;
+        break;
+      }
+    }
+
+    await this.usersService.create({
+      id: userId,
+      tags: isAllowedDriver ? ['default', 'driver'] : ['default'],
+    });
+
+    const suffix = isAllowedDriver ? ' (auto-tagged as driver)' : '';
+    this.logger.log(`Created user ${userId} via webhook${suffix}`);
   }
 
   private async handleUserDeleted(userId: string): Promise<void> {

@@ -11,5 +11,6 @@ import { RestaurantsModule } from 'src/restaurants/restaurants.module';
   imports: [PrismaModule, DriversModule, QueuesModule, RestaurantsModule],
   controllers: [DispatchController],
   providers: [DispatchService, DispatchProcessor],
+  exports: [DispatchService],
 })
 export class DispatchModule {}

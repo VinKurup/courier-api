@@ -15,7 +15,9 @@ import { QueuesModule } from './queues/queues.module';
 import { BillingModule } from './billing/billing.module';
 import { RestaurantsModule } from './restaurants/restaurants.module';
 import { DriversModule } from './drivers/drivers.module';
+import { AllowedDriversModule } from './allowed-drivers/allowed-drivers.module';
 import { DispatchModule } from './dispatch/dispatch.module';
+import { PaymentsModule } from './payments/payments.module';
 import { ApiKeysModule } from './api-keys/api-keys.module';
 import { ConnectionsModule } from './connections/connections.module';
 import { AgentModule } from './agent/agent.module';
@@ -44,7 +46,9 @@ import { FeedbackModule } from './feedback/feedback.module';
     BillingModule,
     RestaurantsModule,
     DriversModule,
+    AllowedDriversModule,
     DispatchModule,
+    PaymentsModule,
     ApiKeysModule,
     ConnectionsModule,
     AgentModule,

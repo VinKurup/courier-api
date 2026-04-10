@@ -1,10 +1,11 @@
 import { Module } from '@nestjs/common';
 import { UsersModule } from 'src/users/users.module';
 import { OrganizationsModule } from 'src/organizations/organizations.module';
+import { AllowedDriversModule } from 'src/allowed-drivers/allowed-drivers.module';
 import { WebhooksController } from './webhooks.controller';
 
 @Module({
-  imports: [UsersModule, OrganizationsModule],
+  imports: [UsersModule, OrganizationsModule, AllowedDriversModule],
   controllers: [WebhooksController],
 })
 export class WebhooksModule {}
