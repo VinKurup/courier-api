@@ -3,12 +3,25 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { DriversService } from 'src/drivers/drivers.service';
-import { Order, OrderStatus, OrderType, DriverStatus, AssignmentStatus, Assignment } from 'src/generated/prisma/client';
+import { Order, OrderStatus, OrderType, DriverStatus, AssignmentStatus, Assignment, DeliveryOffsetMode, Restaurant } from 'src/generated/prisma/client';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { DISPATCH_QUEUE } from 'src/queues/queues.module';
+import { DoorDashService } from 'src/doordash/doordash.service';
 
 const ASSIGNMENT_TIMEOUT_MS = 30_000; // 30 seconds
 const DEFAULT_MAX_DELIVERY_RADIUS_KM = 10;
+
+export interface DeliveryQuoteResult {
+  available: boolean;
+  /** What we owe DoorDash for this delivery. */
+  courierCostInCents: number;
+  /** What the customer pays at checkout, after the restaurant's offset policy. */
+  customerDeliveryLineInCents: number;
+  etaMinutes: number;
+  distanceKm: number;
+  /** Returned only when not available, to render a UX message. */
+  reason?: 'delivery_disabled' | 'out_of_range' | 'courier_unavailable';
+}
 
 @Injectable()
 export class DispatchService {
@@ -17,43 +30,80 @@ export class DispatchService {
   constructor(
     private prisma: PrismaService,
     private driversService: DriversService,
+    private doorDashService: DoorDashService,
     @InjectQueue(DISPATCH_QUEUE) private dispatchQueue: Queue,
   ) {}
 
-  /** Get a delivery fee quote based on distance from restaurant to delivery address */
+  /**
+   * Get a delivery fee quote from DoorDash and apply the restaurant's offset policy
+   * to compute the customer-facing delivery line.
+   */
   async getDeliveryQuote(
     restaurantId: string,
+    deliveryAddress: string,
     deliveryLat: number,
     deliveryLng: number,
-  ): Promise<{ feeInCents: number; available: boolean; distanceKm: number }> {
+    subtotalInCents: number,
+    dropoffPhoneNumber: string,
+  ): Promise<DeliveryQuoteResult> {
     const restaurant = await this.prisma.restaurant.findUnique({ where: { id: restaurantId } });
     if (!restaurant) throw new NotFoundException('Restaurant not found');
+
+    const distanceKm = Math.round(haversine(restaurant.lat, restaurant.lng, deliveryLat, deliveryLng) * 10) / 10;
+
     if (!restaurant.deliveryEnabled) {
-      return { feeInCents: 0, available: false, distanceKm: 0 };
+      return this.unavailable('delivery_disabled', distanceKm);
     }
 
-    const distanceKm = haversine(restaurant.lat, restaurant.lng, deliveryLat, deliveryLng);
     const maxRadius = restaurant.maxDeliveryRadiusKm ?? DEFAULT_MAX_DELIVERY_RADIUS_KM;
-
     if (distanceKm > maxRadius) {
-      return { feeInCents: 0, available: false, distanceKm: Math.round(distanceKm * 10) / 10 };
+      return this.unavailable('out_of_range', distanceKm);
     }
 
-    // Get courier partner pricing (use first active partner, or fall back to defaults)
-    const partner = await this.prisma.courierPartner.findFirst({ where: { isActive: true } });
-    const baseFee = partner?.baseFeeInCents ?? 250;
-    const perKmFee = partner?.perKmFeeInCents ?? 80;
-    const minFee = partner?.minFeeInCents ?? 350;
-    const maxFee = partner?.maxFeeInCents ?? 1200;
+    let quote;
+    try {
+      quote = await this.doorDashService.getQuote({
+        externalDeliveryId: `quote_${restaurantId}_${Date.now()}`,
+        pickupAddress: this.buildAddress(restaurant),
+        dropoffAddress: deliveryAddress,
+        pickupPhoneNumber: restaurant.phone,
+        dropoffPhoneNumber,
+        orderValueInCents: subtotalInCents,
+      });
+    } catch (err) {
+      this.logger.warn(`DoorDash quote failed for restaurant ${restaurantId}: ${(err as Error).message}`);
+      return this.unavailable('courier_unavailable', distanceKm);
+    }
 
-    const calculatedFee = baseFee + Math.round(perKmFee * distanceKm);
-    const feeInCents = Math.min(maxFee, Math.max(minFee, calculatedFee));
+    const customerDeliveryLineInCents = applyOffsetPolicy(
+      quote.feeInCents,
+      subtotalInCents,
+      restaurant.deliveryOffsetMode,
+      restaurant.deliveryOffsetAmountInCents,
+    );
 
     return {
-      feeInCents,
       available: true,
-      distanceKm: Math.round(distanceKm * 10) / 10,
+      courierCostInCents: quote.feeInCents,
+      customerDeliveryLineInCents,
+      etaMinutes: quote.etaMinutes,
+      distanceKm,
     };
+  }
+
+  private unavailable(reason: NonNullable<DeliveryQuoteResult['reason']>, distanceKm: number): DeliveryQuoteResult {
+    return {
+      available: false,
+      courierCostInCents: 0,
+      customerDeliveryLineInCents: 0,
+      etaMinutes: 0,
+      distanceKm,
+      reason,
+    };
+  }
+
+  private buildAddress(r: Restaurant): string {
+    return [r.address, r.address2, r.city, r.province, r.postalCode, r.country].filter(Boolean).join(', ');
   }
 
   /** Create a new order with relational items and kick off dispatch */
@@ -85,6 +135,7 @@ export class DispatchService {
           subtotalInCents: dto.subtotalInCents,
           taxInCents: dto.taxInCents,
           deliveryFeeInCents: dto.deliveryFeeInCents ?? 0,
+          courierCostInCents: dto.courierCostInCents ?? 0,
           tipInCents: dto.tipInCents ?? 0,
           discountInCents: dto.discountInCents ?? 0,
           totalInCents: dto.totalInCents,
@@ -134,7 +185,80 @@ export class DispatchService {
     const order = await this.prisma.order.findUnique({ where: { id: orderId } });
     if (!order) return;
     if (order.type === OrderType.DELIVERY) {
-      await this.dispatchQueue.add('assign', { orderId });
+      await this.dispatchQueue.add(
+        'create-delivery',
+        { orderId },
+        { attempts: 3, backoff: { type: 'exponential', delay: 5_000 } },
+      );
+    }
+  }
+
+  /**
+   * Create a DoorDash Drive delivery for a paid order. Called from the dispatch
+   * BullMQ worker. On 5xx errors throws to trigger BullMQ retry; on 4xx errors
+   * marks the order CANCELLED (caller should refund).
+   */
+  async createDoorDashDelivery(orderId: string): Promise<void> {
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: { restaurant: true, items: true },
+    });
+    if (!order) {
+      this.logger.warn(`createDoorDashDelivery: order ${orderId} not found`);
+      return;
+    }
+    if (order.type !== OrderType.DELIVERY) return;
+    if (order.courierExternalId) {
+      // Already dispatched to DoorDash — idempotent skip.
+      return;
+    }
+    if (!order.deliveryAddress) {
+      this.logger.error(`Order ${orderId} has no deliveryAddress; cannot dispatch`);
+      return;
+    }
+
+    try {
+      const result = await this.doorDashService.createDelivery({
+        externalDeliveryId: order.id,
+        pickupAddress: this.buildAddress(order.restaurant),
+        pickupBusinessName: order.restaurant.name,
+        pickupPhoneNumber: order.restaurant.phone,
+        dropoffAddress: order.deliveryAddress,
+        dropoffPhoneNumber: order.customerPhone,
+        dropoffInstructions: order.deliveryNotes ?? undefined,
+        dropoffContactGivenName: order.customerName.split(' ')[0],
+        dropoffContactFamilyName: order.customerName.split(' ').slice(1).join(' ') || undefined,
+        orderValueInCents: order.subtotalInCents,
+        tipInCents: order.tipInCents,
+      });
+
+      await this.prisma.order.update({
+        where: { id: order.id },
+        data: {
+          courierExternalId: result.externalDeliveryId,
+          courierTrackingUrl: result.trackingUrl,
+          courierCostInCents: result.feeInCents > 0 ? result.feeInCents : order.courierCostInCents,
+          status: OrderStatus.CONFIRMED,
+          confirmedAt: new Date(),
+        },
+      });
+      this.logger.log(`Order ${order.id} dispatched to DoorDash (${result.externalDeliveryId})`);
+    } catch (err) {
+      // BadRequestException = 4xx (permanent) — give up and cancel; ServiceUnavailableException = 5xx — rethrow for BullMQ retry.
+      const status = (err as { status?: number }).status;
+      if (status && status >= 400 && status < 500) {
+        await this.prisma.order.update({
+          where: { id: order.id },
+          data: {
+            status: OrderStatus.CANCELLED,
+            cancelledAt: new Date(),
+            cancellationReason: `Courier unavailable: ${(err as Error).message}`,
+          },
+        });
+        this.logger.error(`Order ${order.id} cancelled — DoorDash rejected delivery: ${(err as Error).message}`);
+        return;
+      }
+      throw err;
     }
   }
 
@@ -352,4 +476,27 @@ function haversine(lat1: number, lng1: number, lat2: number, lng2: number): numb
 
 function toRad(deg: number): number {
   return deg * (Math.PI / 180);
+}
+
+/**
+ * Apply the restaurant's delivery-offset policy to DoorDash's quote
+ * to compute what the customer pays at checkout.
+ */
+function applyOffsetPolicy(
+  courierCostInCents: number,
+  subtotalInCents: number,
+  mode: DeliveryOffsetMode,
+  amountInCents: number | null,
+): number {
+  switch (mode) {
+    case DeliveryOffsetMode.ABSORB_ALL:
+      return 0;
+    case DeliveryOffsetMode.FIXED_OFFSET:
+      return Math.max(0, courierCostInCents - (amountInCents ?? 0));
+    case DeliveryOffsetMode.FREE_OVER_THRESHOLD:
+      return amountInCents != null && subtotalInCents >= amountInCents ? 0 : courierCostInCents;
+    case DeliveryOffsetMode.PASSTHROUGH:
+    default:
+      return courierCostInCents;
+  }
 }

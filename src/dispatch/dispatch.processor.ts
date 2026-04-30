@@ -14,10 +14,13 @@ export class DispatchProcessor extends WorkerHost {
 
   async process(job: Job): Promise<void> {
     switch (job.name) {
-      case 'assign':
+      case 'create-delivery':
+        await this.dispatchService.createDoorDashDelivery(job.data.orderId);
+        break;
+      case 'assign': // legacy in-house dispatch — kept for backward-compat, not enqueued in v1
         await this.dispatchService.assignOrder(job.data.orderId);
         break;
-      case 'timeout':
+      case 'timeout': // legacy in-house dispatch
         await this.dispatchService.handleTimeout(job.data.assignmentId, job.data.orderId);
         break;
       default:

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
 import Stripe from 'stripe';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { DispatchService } from 'src/dispatch/dispatch.service';
@@ -18,16 +18,116 @@ export class PaymentsService {
   }
 
   /**
+   * Create a Stripe Connect Account Link for restaurant onboarding.
+   * If the org doesn't yet have a Connect account, one is created.
+   * Returns a hosted Stripe URL that the restaurant follows to complete KYC.
+   */
+  async createConnectOnboardingLink(
+    organizationId: string,
+    refreshUrl: string,
+    returnUrl: string,
+  ): Promise<{ url: string }> {
+    const org = await this.prisma.organization.findUnique({ where: { id: organizationId } });
+    if (!org) throw new NotFoundException('Organization not found');
+
+    let accountId = org.stripeConnectAccountId;
+    if (!accountId) {
+      const account = await this.stripe.accounts.create({
+        type: 'express',
+        capabilities: {
+          card_payments: { requested: true },
+          transfers: { requested: true },
+        },
+        metadata: { organizationId },
+      });
+      accountId = account.id;
+      await this.prisma.organization.update({
+        where: { id: organizationId },
+        data: { stripeConnectAccountId: accountId },
+      });
+    }
+
+    const link = await this.stripe.accountLinks.create({
+      account: accountId,
+      refresh_url: refreshUrl,
+      return_url: returnUrl,
+      type: 'account_onboarding',
+    });
+
+    return { url: link.url };
+  }
+
+  /**
+   * Get the current Connect onboarding status for an organization.
+   */
+  async getConnectStatus(organizationId: string): Promise<{
+    connected: boolean;
+    onboardingComplete: boolean;
+    chargesEnabled: boolean;
+    payoutsEnabled: boolean;
+    detailsSubmitted: boolean;
+    requirements?: string[];
+  }> {
+    const org = await this.prisma.organization.findUnique({ where: { id: organizationId } });
+    if (!org) throw new NotFoundException('Organization not found');
+
+    if (!org.stripeConnectAccountId) {
+      return {
+        connected: false,
+        onboardingComplete: false,
+        chargesEnabled: false,
+        payoutsEnabled: false,
+        detailsSubmitted: false,
+      };
+    }
+
+    const account = await this.stripe.accounts.retrieve(org.stripeConnectAccountId);
+    const onboardingComplete = !!account.charges_enabled && !!account.details_submitted;
+
+    // Persist onboarded timestamp the first time we see it complete
+    if (onboardingComplete && !org.stripeConnectOnboardedAt) {
+      await this.prisma.organization.update({
+        where: { id: organizationId },
+        data: { stripeConnectOnboardedAt: new Date() },
+      });
+    }
+
+    return {
+      connected: true,
+      onboardingComplete,
+      chargesEnabled: !!account.charges_enabled,
+      payoutsEnabled: !!account.payouts_enabled,
+      detailsSubmitted: !!account.details_submitted,
+      requirements: account.requirements?.currently_due ?? [],
+    };
+  }
+
+  /**
    * Create a Stripe Checkout Session for an order.
    * The order is created immediately (paymentStatus=PENDING, dispatch deferred).
    * On successful payment, the webhook marks it paid and kicks off dispatch.
+   *
+   * Uses Stripe Connect destination charges: the restaurant's connected account
+   * receives the funds, the platform takes its fee via application_fee_amount,
+   * and Stripe processing fees are deducted from the connected account's balance.
    */
   async createCheckoutSession(
     dto: CreateOrderDto,
     successUrl: string,
     cancelUrl: string,
   ): Promise<{ checkoutUrl: string; orderId: string }> {
-    // Create the order without dispatching
+    // Look up the restaurant's org to get the Connect account
+    const restaurant = await this.prisma.restaurant.findUnique({
+      where: { id: dto.restaurantId },
+      include: { organization: true },
+    });
+    if (!restaurant) throw new NotFoundException('Restaurant not found');
+    if (!restaurant.organization.stripeConnectAccountId) {
+      throw new BadRequestException('Restaurant has not completed Stripe Connect onboarding — cannot accept payments');
+    }
+
+    // V1: zero platform fee. Restaurant gets 100% of the customer's payment minus Stripe processing.
+    // Revenue comes from monthly subscription billing on the platform's own Stripe account.
     const order = await this.dispatchService.createOrder(dto, { skipDispatch: true });
 
     // Build line items from the order for Stripe
@@ -86,6 +186,12 @@ export class PaymentsService {
       customer_email: dto.customerEmail ?? undefined,
       success_url: successUrl,
       cancel_url: cancelUrl,
+      payment_intent_data: {
+        // No application_fee_amount in v1 — restaurant gets the full charge.
+        transfer_data: {
+          destination: restaurant.organization.stripeConnectAccountId,
+        },
+      },
     });
 
     // Store the checkout session reference on the order

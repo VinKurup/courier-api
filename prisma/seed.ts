@@ -68,20 +68,7 @@ async function main() {
     },
   });
 
-  // ── Courier Partner (default pricing) ──
-  await prisma.courierPartner.upsert({
-    where: { id: 'default-courier' },
-    update: {},
-    create: {
-      id: 'default-courier',
-      name: 'Edmonton Express Couriers',
-      baseFeeInCents: 250,
-      perKmFeeInCents: 80,
-      minFeeInCents: 350,
-      maxFeeInCents: 1200,
-      finderFeeInCents: 100,
-    },
-  });
+  // Courier config moved to env vars (DoorDash Drive). No CourierPartner row needed.
 
   // ── Menu Categories ──
   const appetizers = await prisma.menuCategory.create({

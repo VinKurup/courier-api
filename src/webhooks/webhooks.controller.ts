@@ -8,6 +8,8 @@ import { Public } from 'src/auth/public.decorator';
 import { UsersService } from 'src/users/users.service';
 import { OrganizationsService } from 'src/organizations/organizations.service';
 import { AllowedDriversService } from 'src/allowed-drivers/allowed-drivers.service';
+import { DoorDashService } from 'src/doordash/doordash.service';
+import type { DoorDashWebhookEvent } from 'src/doordash/doordash.types';
 
 interface ClerkWebhookEvent {
   type: string;
@@ -25,8 +27,48 @@ export class WebhooksController {
     private readonly usersService: UsersService,
     private readonly organizationsService: OrganizationsService,
     private readonly allowedDriversService: AllowedDriversService,
+    private readonly doorDashService: DoorDashService,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {}
+
+  /** DoorDash Drive sends delivery status updates here. Idempotent on event_id. */
+  @Post('doordash')
+  @Public()
+  async handleDoorDashWebhook(
+    @Req() req: RawBodyRequest<Request>,
+    @Headers('x-doordash-signature') signature: string,
+  ): Promise<{ received: true }> {
+    const rawBody = req.rawBody;
+    if (!rawBody) {
+      throw new BadRequestException('Missing raw body');
+    }
+
+    if (!this.doorDashService.verifyWebhookSignature(rawBody, signature)) {
+      throw new BadRequestException('Invalid DoorDash webhook signature');
+    }
+
+    let event: DoorDashWebhookEvent;
+    try {
+      event = JSON.parse(rawBody.toString('utf8')) as DoorDashWebhookEvent;
+    } catch {
+      throw new BadRequestException('Malformed DoorDash webhook payload');
+    }
+
+    // Idempotency: short-circuit if we've already processed this event_id.
+    if (event.event_id) {
+      const cacheKey = `doordash_event:${event.event_id}`;
+      const seen = await this.cache.get<boolean>(cacheKey);
+      if (seen) {
+        this.logger.debug(`Duplicate DoorDash event ${event.event_id} ignored`);
+        return { received: true };
+      }
+      await this.cache.set(cacheKey, true, 24 * 60 * 60 * 1000);
+    }
+
+    this.logger.log(`DoorDash webhook: ${event.event_name} (${event.external_delivery_id})`);
+    await this.doorDashService.handleEvent(event);
+    return { received: true };
+  }
 
   @Post('clerk')
   @Public()

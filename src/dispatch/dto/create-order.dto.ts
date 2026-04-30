@@ -116,6 +116,11 @@ export class CreateOrderDto {
   @IsOptional()
   deliveryFeeInCents?: number;
 
+  /** What we owe DoorDash for this delivery (from the quote endpoint). */
+  @IsNumber()
+  @IsOptional()
+  courierCostInCents?: number;
+
   @IsNumber()
   @IsOptional()
   tipInCents?: number;

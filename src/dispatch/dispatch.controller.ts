@@ -1,14 +1,4 @@
-import {
-  Controller,
-  Get,
-  Post,
-  Body,
-  Param,
-  Req,
-  Query,
-  BadRequestException,
-  NotFoundException,
-} from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Req, Query, BadRequestException, NotFoundException } from '@nestjs/common';
 import type { Request } from 'express';
 import { DispatchService } from './dispatch.service';
 import { CreateOrderDto } from './dto/create-order.dto';
@@ -28,13 +18,23 @@ export class DispatchController {
   @Public()
   async getDeliveryQuote(
     @Query('restaurantId') restaurantId: string,
+    @Query('address') address: string,
     @Query('lat') lat: string,
     @Query('lng') lng: string,
+    @Query('subtotalInCents') subtotalInCents: string,
+    @Query('phone') phone: string,
   ) {
-    if (!restaurantId || !lat || !lng) {
-      throw new BadRequestException('restaurantId, lat, and lng are required');
+    if (!restaurantId || !address || !lat || !lng || !subtotalInCents || !phone) {
+      throw new BadRequestException('restaurantId, address, lat, lng, subtotalInCents, and phone are required');
     }
-    return this.dispatchService.getDeliveryQuote(restaurantId, Number(lat), Number(lng));
+    return this.dispatchService.getDeliveryQuote(
+      restaurantId,
+      address,
+      Number(lat),
+      Number(lng),
+      Number(subtotalInCents),
+      phone,
+    );
   }
 
   /** Create a new order (called from customer ordering page — no auth) */

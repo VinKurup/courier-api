@@ -28,13 +28,15 @@ enum UserTag {
 }
 
 model Organization {
-  id               String   @id
-  stripeCustomerId String?  @unique
-  brandProfile     Json? // { theme, colors: { primary, background, text }, font }
-  assets           Json? // { logoUrl }
-  agentRules       String? // free-text instructions for the agent
-  updatedAt        DateTime @updatedAt @db.Timestamptz
-  createdAt        DateTime @default(now()) @db.Timestamptz
+  id                       String   @id
+  stripeCustomerId         String?  @unique // for billing the org (subscription)
+  stripeConnectAccountId   String?  @unique // for receiving order payments via Connect
+  stripeConnectOnboardedAt DateTime? @db.Timestamptz
+  brandProfile             Json? // { theme, colors: { primary, background, text }, font }
+  assets                   Json? // { logoUrl }
+  agentRules               String? // free-text instructions for the agent
+  updatedAt                DateTime @updatedAt @db.Timestamptz
+  createdAt                DateTime @default(now()) @db.Timestamptz
 
   apiKeys          ApiKey[]
   chatSessions     ChatSession[]
@@ -150,9 +152,10 @@ model Restaurant {
   isActive       Boolean      @default(true)
 
   // Delivery config
-  deliveryEnabled              Boolean @default(false)
-  maxDeliveryRadiusKm          Float? // null = use platform default
-  freeDeliveryThresholdInCents Int? // null = no free delivery promo
+  deliveryEnabled             Boolean            @default(false)
+  maxDeliveryRadiusKm         Float? // null = use platform default
+  deliveryOffsetMode          DeliveryOffsetMode @default(PASSTHROUGH)
+  deliveryOffsetAmountInCents Int? // semantics depend on mode (offset amount or threshold)
 
   updatedAt DateTime @updatedAt @db.Timestamptz
   createdAt DateTime @default(now()) @db.Timestamptz
@@ -165,6 +168,13 @@ model Restaurant {
 
   @@unique([organizationId, slug])
   @@index([organizationId])
+}
+
+enum DeliveryOffsetMode {
+  PASSTHROUGH // customer pays full DoorDash quote
+  ABSORB_ALL // restaurant pays full quote; customer sees $0
+  FIXED_OFFSET // customer pays max(0, quote - amount); restaurant absorbs `amount`
+  FREE_OVER_THRESHOLD // free delivery if subtotal >= amount; else passthrough
 }
 
 // ─── Menu Domain ────────────────────────────────────────────────────────────
@@ -327,7 +337,8 @@ model Order {
   // Pricing (all in cents)
   subtotalInCents    Int
   taxInCents         Int
-  deliveryFeeInCents Int @default(0)
+  deliveryFeeInCents Int @default(0) // customer-facing delivery line, after restaurant offset
+  courierCostInCents Int @default(0) // DoorDash's actual quote — what we owe DoorDash
   tipInCents         Int @default(0)
   discountInCents    Int @default(0)
   totalInCents       Int
@@ -458,25 +469,6 @@ model CustomerAddress {
 }
 
 // ─── Delivery / Courier ─────────────────────────────────────────────────────
-
-model CourierPartner {
-  id            String  @id @default(cuid())
-  name          String
-  apiBaseUrl    String?
-  apiKey        String? // encrypted
-  webhookSecret String?
-  isActive      Boolean @default(true)
-
-  // Delivery pricing formula: max(minFee, baseFee + perKmFee * distance) capped at maxFee
-  baseFeeInCents   Int @default(250) // $2.50
-  perKmFeeInCents  Int @default(80) // $0.80/km
-  minFeeInCents    Int @default(350) // $3.50 floor
-  maxFeeInCents    Int @default(1200) // $12.00 cap
-  finderFeeInCents Int @default(100) // $1.00/order — our cut
-
-  updatedAt DateTime @updatedAt @db.Timestamptz
-  createdAt DateTime @default(now()) @db.Timestamptz
-}
 
 model AllowedDriver {
   id        String   @id @default(cuid())

@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Organization } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { FeedbackService } from '../feedback/feedback.service';
+import { DispatchService } from '../dispatch/dispatch.service';
 
 export interface McpRequestContext {
   organization: Organization;
@@ -30,6 +31,7 @@ export class McpService implements OnModuleInit {
   constructor(
     private readonly feedbackService: FeedbackService,
     private readonly prisma: PrismaService,
+    private readonly dispatchService: DispatchService,
   ) {}
 
   onModuleInit(): void {
@@ -610,7 +612,15 @@ export class McpService implements OnModuleInit {
           is_active: { type: 'boolean' },
           delivery_enabled: { type: 'boolean' },
           max_delivery_radius_km: { type: 'number', description: 'Max delivery distance in km. Null = platform default.' },
-          free_delivery_threshold_in_cents: { type: 'number', description: 'Order total above which delivery is free. Null = no free delivery.' },
+          delivery_offset_mode: {
+            type: 'string',
+            enum: ['PASSTHROUGH', 'ABSORB_ALL', 'FIXED_OFFSET', 'FREE_OVER_THRESHOLD'],
+            description: 'How to apply restaurant offset to DoorDash delivery quote.',
+          },
+          delivery_offset_amount_in_cents: {
+            type: 'number',
+            description: 'For FIXED_OFFSET: amount restaurant absorbs. For FREE_OVER_THRESHOLD: subtotal threshold for free delivery.',
+          },
         },
         required: ['restaurant_id'],
       },
@@ -628,7 +638,8 @@ export class McpService implements OnModuleInit {
         if (args.is_active !== undefined) data.isActive = args.is_active;
         if (args.delivery_enabled !== undefined) data.deliveryEnabled = args.delivery_enabled;
         if (args.max_delivery_radius_km !== undefined) data.maxDeliveryRadiusKm = args.max_delivery_radius_km;
-        if (args.free_delivery_threshold_in_cents !== undefined) data.freeDeliveryThresholdInCents = args.free_delivery_threshold_in_cents;
+        if (args.delivery_offset_mode !== undefined) data.deliveryOffsetMode = args.delivery_offset_mode;
+        if (args.delivery_offset_amount_in_cents !== undefined) data.deliveryOffsetAmountInCents = args.delivery_offset_amount_in_cents;
         const updated = await this.prisma.restaurant.update({ where: { id: args.restaurant_id as string }, data });
         return this.ok(`Restaurant "${updated.name}" updated`);
       },
@@ -859,6 +870,69 @@ export class McpService implements OnModuleInit {
             restaurant: true,
             customer: true,
             couponUsages: { include: { coupon: true } },
+          },
+        });
+        if (!order) return this.err('Order not found');
+        return this.json(order);
+      },
+    );
+
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    //  COURIER — Read-only (DoorDash). Agent does NOT autonomously create or
+    //  cancel deliveries; those have customer-facing side effects.
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+    this.register(
+      'GetDeliveryQuote',
+      'Get a DoorDash delivery quote (courier cost + customer-facing fee after restaurant offset). Read-only.',
+      {
+        type: 'object' as const,
+        properties: {
+          restaurant_id: { type: 'string' },
+          delivery_address: { type: 'string', description: 'Single-line dropoff address' },
+          delivery_lat: { type: 'number' },
+          delivery_lng: { type: 'number' },
+          subtotal_in_cents: { type: 'number' },
+          dropoff_phone: { type: 'string' },
+        },
+        required: ['restaurant_id', 'delivery_address', 'delivery_lat', 'delivery_lng', 'subtotal_in_cents', 'dropoff_phone'],
+      },
+      async (args, ctx) => {
+        await this.verifyRestaurant(args.restaurant_id as string, ctx.organization.id);
+        const quote = await this.dispatchService.getDeliveryQuote(
+          args.restaurant_id as string,
+          args.delivery_address as string,
+          args.delivery_lat as number,
+          args.delivery_lng as number,
+          args.subtotal_in_cents as number,
+          args.dropoff_phone as string,
+        );
+        return this.json(quote);
+      },
+    );
+
+    this.register(
+      'GetDelivery',
+      "Get the courier delivery status and tracking URL for an order. Returns null if the order hasn't been dispatched yet.",
+      {
+        type: 'object' as const,
+        properties: {
+          order_id: { type: 'string' },
+        },
+        required: ['order_id'],
+      },
+      async (args, ctx) => {
+        const order = await this.prisma.order.findFirst({
+          where: { id: args.order_id as string, restaurant: { organizationId: ctx.organization.id } },
+          select: {
+            id: true,
+            status: true,
+            courierExternalId: true,
+            courierTrackingUrl: true,
+            courierCostInCents: true,
+            deliveryFeeInCents: true,
+            pickedUpAt: true,
+            deliveredAt: true,
           },
         });
         if (!order) return this.err('Order not found');

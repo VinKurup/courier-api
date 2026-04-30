@@ -16,6 +16,8 @@ import { FindOrganizationsDto } from './dto/find-organizations.dto';
 import { Organization, PaginatedOrganizations } from './entities/organization.entity';
 import { Tags } from 'src/auth/tags.decorator';
 import { Prisma } from 'src/generated/prisma/client';
+import { RestaurantsService } from 'src/restaurants/restaurants.service';
+import { CreateRestaurantDto } from 'src/restaurants/dto/create-restaurant.dto';
 
 const SORT_FIELDS = new Set(['createdAt', 'updatedAt']);
 
@@ -39,7 +41,10 @@ function buildOrganizationsOrderBy(
 @Controller('organizations')
 @Tags('power')
 export class OrganizationsController {
-  constructor(private readonly organizationsService: OrganizationsService) {}
+  constructor(
+    private readonly organizationsService: OrganizationsService,
+    private readonly restaurantsService: RestaurantsService,
+  ) {}
 
   /**
    * Create a new organization
@@ -92,5 +97,21 @@ export class OrganizationsController {
   @Delete(':id')
   remove(@Param('id') id: string): Promise<Organization> {
     return this.organizationsService.remove({ id });
+  }
+
+  /** List restaurants for an organization (power-only — bypasses org-context check) */
+  @Get(':id/restaurants')
+  async findRestaurants(@Param('id') id: string) {
+    const org = await this.organizationsService.findOne({ id });
+    if (!org) throw new NotFoundException(`Organization with id ${id} not found`);
+    return this.restaurantsService.findAll(id);
+  }
+
+  /** Provision a restaurant for an organization (power-only — bypasses org-context check) */
+  @Post(':id/restaurants')
+  async createRestaurant(@Param('id') id: string, @Body() dto: CreateRestaurantDto) {
+    const org = await this.organizationsService.findOne({ id });
+    if (!org) throw new NotFoundException(`Organization with id ${id} not found`);
+    return this.restaurantsService.create({ ...dto, organizationId: id });
   }
 }

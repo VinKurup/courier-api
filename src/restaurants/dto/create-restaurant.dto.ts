@@ -1,4 +1,5 @@
-import { IsString, IsNotEmpty, IsNumber, IsOptional, IsBoolean } from 'class-validator';
+import { IsString, IsNotEmpty, IsNumber, IsOptional, IsBoolean, IsEnum } from 'class-validator';
+import { DeliveryOffsetMode } from 'src/generated/prisma/client';
 
 export class CreateRestaurantDto {
   @IsString()
@@ -59,7 +60,11 @@ export class CreateRestaurantDto {
   @IsOptional()
   maxDeliveryRadiusKm?: number;
 
+  @IsEnum(DeliveryOffsetMode)
+  @IsOptional()
+  deliveryOffsetMode?: DeliveryOffsetMode;
+
   @IsNumber()
   @IsOptional()
-  freeDeliveryThresholdInCents?: number;
+  deliveryOffsetAmountInCents?: number;
 }

@@ -24,6 +24,7 @@ import { AgentModule } from './agent/agent.module';
 import { McpModule } from './mcp/mcp.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
 import { FeedbackModule } from './feedback/feedback.module';
+import { DoorDashModule } from './doordash/doordash.module';
 
 @Module({
   imports: [
@@ -48,6 +49,7 @@ import { FeedbackModule } from './feedback/feedback.module';
     DriversModule,
     AllowedDriversModule,
     DispatchModule,
+    DoorDashModule,
     PaymentsModule,
     ApiKeysModule,
     ConnectionsModule,
