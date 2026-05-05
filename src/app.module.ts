@@ -4,7 +4,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import KeyvRedis from '@keyv/redis';
 import { PrismaModule } from './prisma/prisma.module';
-import { UsersModule } from './users/users.module';
+import { OperatorsModule } from './operators/operators.module';
 import { OrganizationsModule } from './organizations/organizations.module';
 import { HealthModule } from './health/health.module';
 import { AuthModule } from './auth/auth.module';
@@ -14,12 +14,9 @@ import { SentryGlobalFilter } from '@sentry/nestjs/setup';
 import { QueuesModule } from './queues/queues.module';
 import { BillingModule } from './billing/billing.module';
 import { RestaurantsModule } from './restaurants/restaurants.module';
-import { DriversModule } from './drivers/drivers.module';
-import { AllowedDriversModule } from './allowed-drivers/allowed-drivers.module';
 import { DispatchModule } from './dispatch/dispatch.module';
 import { PaymentsModule } from './payments/payments.module';
 import { ApiKeysModule } from './api-keys/api-keys.module';
-import { ConnectionsModule } from './connections/connections.module';
 import { AgentModule } from './agent/agent.module';
 import { McpModule } from './mcp/mcp.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
@@ -39,20 +36,17 @@ import { DoorDashModule } from './doordash/doordash.module';
       }),
     }),
     PrismaModule,
-    UsersModule,
+    OperatorsModule,
     OrganizationsModule,
     HealthModule,
     AuthModule,
     QueuesModule,
     BillingModule,
     RestaurantsModule,
-    DriversModule,
-    AllowedDriversModule,
     DispatchModule,
     DoorDashModule,
     PaymentsModule,
     ApiKeysModule,
-    ConnectionsModule,
     AgentModule,
     McpModule,
     WebhooksModule,

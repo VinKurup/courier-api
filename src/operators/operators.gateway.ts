@@ -1,19 +1,19 @@
 import { WebSocketGateway, SubscribeMessage, MessageBody } from '@nestjs/websockets';
-import { UsersService } from './users.service';
-import { CreateUserDto } from './dto/create-user.dto';
-import { UpdateUserDto } from './dto/update-user.dto';
-import { UserTag } from 'src/generated/prisma/enums';
+import { OperatorsService } from './operators.service';
+import { CreateOperatorDto } from './dto/create-operator.dto';
+import { UpdateOperatorDto } from './dto/update-operator.dto';
+import { OperatorTag } from 'src/generated/prisma/enums';
 
 @WebSocketGateway()
-export class UsersGateway {
-  constructor(private readonly usersService: UsersService) {}
+export class OperatorsGateway {
+  constructor(private readonly operatorsService: OperatorsService) {}
 
-  @SubscribeMessage('createUser')
-  create(@MessageBody() createUserDto: CreateUserDto) {
-    return this.usersService.create(createUserDto);
+  @SubscribeMessage('createOperator')
+  create(@MessageBody() createOperatorDto: CreateOperatorDto) {
+    return this.operatorsService.create(createOperatorDto);
   }
 
-  @SubscribeMessage('findAllUsers')
+  @SubscribeMessage('findAllOperators')
   findAll(
     @MessageBody()
     params: {
@@ -26,7 +26,7 @@ export class UsersGateway {
     },
   ) {
     const { skip, take, cursor, search, tags, sort } = params ?? {};
-    return this.usersService.findAll({
+    return this.operatorsService.findAll({
       skip,
       take,
       cursor: cursor ? { id: cursor } : undefined,
@@ -35,23 +35,23 @@ export class UsersGateway {
     });
   }
 
-  @SubscribeMessage('findOneUser')
+  @SubscribeMessage('findOneOperator')
   async findOne(@MessageBody() data: { id: string }) {
-    return this.usersService.findOne({ id: data.id });
+    return this.operatorsService.findOne({ id: data.id });
   }
 
-  @SubscribeMessage('updateUser')
-  update(@MessageBody() data: { id: string } & UpdateUserDto) {
+  @SubscribeMessage('updateOperator')
+  update(@MessageBody() data: { id: string } & UpdateOperatorDto) {
     const { id, ...updateData } = data;
-    return this.usersService.update({
+    return this.operatorsService.update({
       where: { id },
       data: updateData,
     });
   }
 
-  @SubscribeMessage('removeUser')
+  @SubscribeMessage('removeOperator')
   remove(@MessageBody() data: { id: string }) {
-    return this.usersService.remove({ id: data.id });
+    return this.operatorsService.remove({ id: data.id });
   }
 
   private buildWhere(_search?: string, tagsParam?: string) {
@@ -59,7 +59,7 @@ export class UsersGateway {
     const tags = tagsParam
       .split(',')
       .map((t) => t.trim())
-      .filter((t): t is UserTag => Object.values(UserTag).includes(t as UserTag));
+      .filter((t): t is OperatorTag => Object.values(OperatorTag).includes(t as OperatorTag));
     return tags.length ? { tags: { hasSome: tags } } : undefined;
   }
 }

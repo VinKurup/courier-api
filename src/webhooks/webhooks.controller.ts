@@ -5,9 +5,8 @@ import type { Cache } from 'cache-manager';
 import type { Request } from 'express';
 import { Webhook } from 'svix';
 import { Public } from 'src/auth/public.decorator';
-import { UsersService } from 'src/users/users.service';
+import { OperatorsService } from 'src/operators/operators.service';
 import { OrganizationsService } from 'src/organizations/organizations.service';
-import { AllowedDriversService } from 'src/allowed-drivers/allowed-drivers.service';
 import { DoorDashService } from 'src/doordash/doordash.service';
 import type { DoorDashWebhookEvent } from 'src/doordash/doordash.types';
 
@@ -24,9 +23,8 @@ export class WebhooksController {
   private readonly logger = new Logger(WebhooksController.name);
 
   constructor(
-    private readonly usersService: UsersService,
+    private readonly operatorsService: OperatorsService,
     private readonly organizationsService: OrganizationsService,
-    private readonly allowedDriversService: AllowedDriversService,
     private readonly doorDashService: DoorDashService,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {}
@@ -104,14 +102,11 @@ export class WebhooksController {
     this.logger.log(`Clerk webhook: ${event.type} (${event.data.id})`);
 
     switch (event.type) {
-      case 'user.created': {
-        const raw = event.data.email_addresses as { email_address: string }[] | undefined;
-        const emails = raw?.map((e) => e.email_address) ?? [];
-        await this.handleUserCreated(event.data.id, emails);
+      case 'user.created':
+        await this.handleOperatorCreated(event.data.id);
         break;
-      }
       case 'user.deleted':
-        await this.handleUserDeleted(event.data.id);
+        await this.handleOperatorDeleted(event.data.id);
         break;
       case 'organization.created':
         await this.handleOrgCreated(event.data.id);
@@ -126,35 +121,24 @@ export class WebhooksController {
     return { received: true };
   }
 
-  private async handleUserCreated(userId: string, emails: string[]): Promise<void> {
-    const existing = await this.usersService.findOne({ id: userId });
+  private async handleOperatorCreated(operatorId: string): Promise<void> {
+    const existing = await this.operatorsService.findOne({ id: operatorId });
     if (existing) return;
 
-    // Check if any of the user's emails are in the driver allowlist
-    let isAllowedDriver = false;
-    for (const email of emails) {
-      const allowed = await this.allowedDriversService.findByEmail(email);
-      if (allowed) {
-        isAllowedDriver = true;
-        break;
-      }
-    }
-
-    await this.usersService.create({
-      id: userId,
-      tags: isAllowedDriver ? ['default', 'driver'] : ['default'],
+    await this.operatorsService.create({
+      id: operatorId,
+      tags: ['default'],
     });
 
-    const suffix = isAllowedDriver ? ' (auto-tagged as driver)' : '';
-    this.logger.log(`Created user ${userId} via webhook${suffix}`);
+    this.logger.log(`Created operator ${operatorId} via webhook`);
   }
 
-  private async handleUserDeleted(userId: string): Promise<void> {
-    const existing = await this.usersService.findOne({ id: userId });
+  private async handleOperatorDeleted(operatorId: string): Promise<void> {
+    const existing = await this.operatorsService.findOne({ id: operatorId });
     if (!existing) return;
-    await this.usersService.remove({ id: userId });
+    await this.operatorsService.remove({ id: operatorId });
     await this.clearAuthCache();
-    this.logger.log(`Deleted user ${userId} via webhook`);
+    this.logger.log(`Deleted operator ${operatorId} via webhook`);
   }
 
   private async handleOrgCreated(orgId: string): Promise<void> {

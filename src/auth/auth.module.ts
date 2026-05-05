@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { UsersModule } from 'src/users/users.module';
+import { OperatorsModule } from 'src/operators/operators.module';
 import { OrganizationsModule } from 'src/organizations/organizations.module';
 import { ApiKeysModule } from 'src/api-keys/api-keys.module';
 import { BillingModule } from 'src/billing/billing.module';
@@ -13,7 +13,7 @@ import { PlansGuard } from './plans.guard';
 import { AuthService } from './auth.service';
 
 @Module({
-  imports: [UsersModule, OrganizationsModule, ApiKeysModule, BillingModule],
+  imports: [OperatorsModule, OrganizationsModule, ApiKeysModule, BillingModule],
   providers: [
     ClerkProvider,
     AuthService,

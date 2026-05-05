@@ -1,11 +1,11 @@
-export class FindUsersDto {
+export class FindOperatorsDto {
   /** Number of records to skip */
   skip?: string;
 
   /** Number of records to take */
   take?: string;
 
-  /** Cursor for pagination (user ID) */
+  /** Cursor for pagination (operator ID) */
   cursor?: string;
 
   /** Search by name or email */

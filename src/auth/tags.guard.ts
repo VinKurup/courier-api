@@ -2,7 +2,7 @@ import { Injectable, CanActivate, ExecutionContext, ForbiddenException } from '@
 import { Reflector } from '@nestjs/core';
 import { TAGS_KEY } from './tags.decorator';
 import type { Request } from 'express';
-import { User } from 'src/generated/prisma/client';
+import { Operator } from 'src/generated/prisma/client';
 import { Socket } from 'socket.io';
 
 @Injectable()
@@ -18,7 +18,7 @@ export class TagsGuard implements CanActivate {
     if (!requiredTags) return true;
 
     // get the user from request or socket data (set by AuthGuard)
-    let user: User | undefined;
+    let user: Operator | undefined;
     if (context.getType() === 'ws') {
       user = context.switchToWs().getClient<Socket>().data?.user;
     } else {

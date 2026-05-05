@@ -3,11 +3,11 @@ import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { verifyToken } from '@clerk/backend';
-import { UsersService } from 'src/users/users.service';
+import { OperatorsService } from 'src/operators/operators.service';
 import { OrganizationsService } from 'src/organizations/organizations.service';
 import { ApiKeysService } from 'src/api-keys/api-keys.service';
 import { BillingService } from 'src/billing/billing.service';
-import { Organization, User } from 'src/generated/prisma/client';
+import { Organization, Operator } from 'src/generated/prisma/client';
 
 export enum AuthMethod {
   ApiKey = 'api_key',
@@ -15,7 +15,7 @@ export enum AuthMethod {
 }
 
 export interface AuthResult {
-  user: User;
+  user: Operator;
   organization: Organization;
   role: string;
   plan: string;
@@ -28,7 +28,7 @@ const AUTH_CACHE_TTL_MS = 60 * 1000;
 export class AuthService {
   constructor(
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
-    private readonly usersService: UsersService,
+    private readonly operatorsService: OperatorsService,
     private readonly organizationsService: OrganizationsService,
     private readonly apiKeysService: ApiKeysService,
     private readonly billingService: BillingService,
@@ -89,14 +89,14 @@ export class AuthService {
       throw new UnauthorizedException('No active role');
     }
 
-    const [user, org, plan] = await Promise.all([
-      this.ensureUser(payload.sub),
+    const [operator, org, plan] = await Promise.all([
+      this.ensureOperator(payload.sub),
       this.ensureOrganization(orgClaim.id),
       this.resolvePlan(orgClaim.id),
     ]);
 
     return {
-      user,
+      user: operator,
       organization: org,
       role: `org:${orgClaim.rol}`,
       plan,
@@ -104,13 +104,13 @@ export class AuthService {
     };
   }
 
-  private async ensureUser(userId: string): Promise<User> {
-    const user = await this.usersService.findOne({ id: userId });
-    if (user) return user;
+  private async ensureOperator(operatorId: string): Promise<Operator> {
+    const operator = await this.operatorsService.findOne({ id: operatorId });
+    if (operator) return operator;
     try {
-      return await this.usersService.create({ id: userId });
+      return await this.operatorsService.create({ id: operatorId });
     } catch {
-      return (await this.usersService.findOne({ id: userId }))!;
+      return (await this.operatorsService.findOne({ id: operatorId }))!;
     }
   }
 

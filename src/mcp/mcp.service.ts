@@ -839,7 +839,6 @@ export class McpService implements OnModuleInit {
           where,
           include: {
             items: { include: { modifiers: true } },
-            assignments: { include: { driver: true } },
           },
           orderBy: { createdAt: 'desc' },
           take: Number(args.limit) || 20,
@@ -866,7 +865,6 @@ export class McpService implements OnModuleInit {
           },
           include: {
             items: { include: { modifiers: true } },
-            assignments: { include: { driver: true } },
             restaurant: true,
             customer: true,
             couponUsages: { include: { coupon: true } },

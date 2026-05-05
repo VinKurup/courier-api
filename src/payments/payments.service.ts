@@ -128,7 +128,7 @@ export class PaymentsService {
 
     // V1: zero platform fee. Restaurant gets 100% of the customer's payment minus Stripe processing.
     // Revenue comes from monthly subscription billing on the platform's own Stripe account.
-    const order = await this.dispatchService.createOrder(dto, { skipDispatch: true });
+    const order = await this.dispatchService.createOrder(dto);
 
     // Build line items from the order for Stripe
     const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = dto.items.map((item) => {

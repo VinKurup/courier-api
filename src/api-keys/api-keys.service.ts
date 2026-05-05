@@ -1,7 +1,7 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { createHash, randomBytes } from 'crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { ApiKey, Organization, Prisma, User } from 'src/generated/prisma/client';
+import { ApiKey, Organization, Prisma, Operator } from 'src/generated/prisma/client';
 
 const KEY_PREFIX = 'sk_';
 
@@ -49,7 +49,7 @@ export class ApiKeysService {
     return this.prisma.apiKey.delete({ where });
   }
 
-  async validate(rawKey: string): Promise<ApiKey & { organization: Organization; createdBy: User }> {
+  async validate(rawKey: string): Promise<ApiKey & { organization: Organization; createdBy: Operator }> {
     const hashedKey = hashKey(rawKey);
 
     const apiKey = await this.prisma.apiKey.findUnique({

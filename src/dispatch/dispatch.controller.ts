@@ -55,34 +55,4 @@ export class DispatchController {
     if (!restaurant) throw new NotFoundException('Restaurant not found');
     return this.dispatchService.getOrdersByRestaurant(restaurantId, status);
   }
-
-  /** Driver accepts an assignment */
-  @Post('assignments/:id/accept')
-  accept(@Req() req: Request, @Param('id') id: string) {
-    return this.dispatchService.acceptAssignment(id, req.user!.id);
-  }
-
-  /** Driver declines an assignment */
-  @Post('assignments/:id/decline')
-  decline(@Req() req: Request, @Param('id') id: string) {
-    return this.dispatchService.declineAssignment(id, req.user!.id);
-  }
-
-  /** Driver marks order picked up */
-  @Post('orders/:id/pickup')
-  pickup(@Req() req: Request, @Param('id') id: string) {
-    return this.dispatchService.markPickedUp(id, req.user!.id);
-  }
-
-  /** Driver marks order delivered */
-  @Post('orders/:id/deliver')
-  deliver(@Req() req: Request, @Param('id') id: string) {
-    return this.dispatchService.markDelivered(id, req.user!.id);
-  }
-
-  /** Driver gets their active assignments */
-  @Get('drivers/assignments')
-  driverAssignments(@Req() req: Request) {
-    return this.dispatchService.getDriverAssignments(req.user!.id);
-  }
 }

@@ -11,32 +11,30 @@ datasource db {
 
 // ─── Core Identity ──────────────────────────────────────────────────────────
 
-model User {
-  id        String    @id
-  tags      UserTag[] @default([default])
-  updatedAt DateTime  @updatedAt @db.Timestamptz
-  createdAt DateTime  @default(now()) @db.Timestamptz
+model Operator {
+  id        String        @id
+  tags      OperatorTag[] @default([default])
+  updatedAt DateTime      @updatedAt @db.Timestamptz
+  createdAt DateTime      @default(now()) @db.Timestamptz
 
   apiKeys ApiKey[]
-  driver  Driver?
 }
 
-enum UserTag {
+enum OperatorTag {
   default
   power
-  driver
 }
 
 model Organization {
-  id                       String   @id
-  stripeCustomerId         String?  @unique // for billing the org (subscription)
-  stripeConnectAccountId   String?  @unique // for receiving order payments via Connect
+  id                       String    @id
+  stripeCustomerId         String?   @unique // for billing the org (subscription)
+  stripeConnectAccountId   String?   @unique // for receiving order payments via Connect
   stripeConnectOnboardedAt DateTime? @db.Timestamptz
   brandProfile             Json? // { theme, colors: { primary, background, text }, font }
   assets                   Json? // { logoUrl }
   agentRules               String? // free-text instructions for the agent
-  updatedAt                DateTime @updatedAt @db.Timestamptz
-  createdAt                DateTime @default(now()) @db.Timestamptz
+  updatedAt                DateTime  @updatedAt @db.Timestamptz
+  createdAt                DateTime  @default(now()) @db.Timestamptz
 
   apiKeys          ApiKey[]
   chatSessions     ChatSession[]
@@ -58,7 +56,7 @@ model ApiKey {
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   createdById    String
-  createdBy      User         @relation(fields: [createdById], references: [id])
+  createdBy      Operator     @relation(fields: [createdById], references: [id])
   updatedAt      DateTime     @updatedAt @db.Timestamptz
   createdAt      DateTime     @default(now()) @db.Timestamptz
 
@@ -164,7 +162,6 @@ model Restaurant {
   menuCategories      MenuCategory[]
   operatingHours      OperatingHour[]
   operatingExceptions OperatingException[]
-  connections         Connection[]
 
   @@unique([organizationId, slug])
   @@index([organizationId])
@@ -306,7 +303,6 @@ enum OrderStatus {
   CONFIRMED
   PREPARING
   READY
-  ASSIGNED
   PICKED_UP
   DELIVERED
   COMPLETED
@@ -364,8 +360,8 @@ model Order {
   scheduledFor DateTime? @db.Timestamptz // null = ASAP
 
   // External
-  externalId        String? // POS order ID if synced from POS
-  courierExternalId String? // Courier service delivery ID
+  externalId         String? // POS order ID if synced from POS
+  courierExternalId  String? // Courier service delivery ID
   courierTrackingUrl String? // Customer-facing tracking link
 
   // Lifecycle timestamps
@@ -381,7 +377,6 @@ model Order {
   updatedAt          DateTime  @updatedAt @db.Timestamptz
 
   items        OrderItem[]
-  assignments  Assignment[]
   couponUsages CouponUsage[]
 
   @@unique([restaurantId, orderNumber])
@@ -430,6 +425,7 @@ model Customer {
   id                String       @id @default(cuid())
   organizationId    String
   organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  accountId         String? // shopper Clerk user ID; null for guest orders
   email             String?
   phone             String
   firstName         String
@@ -446,6 +442,7 @@ model Customer {
 
   @@unique([organizationId, phone])
   @@index([organizationId])
+  @@index([accountId])
   @@index([email])
 }
 
@@ -466,57 +463,6 @@ model CustomerAddress {
   createdAt  DateTime @default(now()) @db.Timestamptz
 
   @@index([customerId])
-}
-
-// ─── Delivery / Courier ─────────────────────────────────────────────────────
-
-model AllowedDriver {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  createdAt DateTime @default(now()) @db.Timestamptz
-}
-
-model Driver {
-  id             String       @id @default(cuid())
-  userId         String       @unique
-  user           User         @relation(fields: [userId], references: [id])
-  phone          String
-  status         DriverStatus @default(OFFLINE)
-  lastLat        Float?
-  lastLng        Float?
-  lastLocationAt DateTime?    @db.Timestamptz
-  updatedAt      DateTime     @updatedAt @db.Timestamptz
-  createdAt      DateTime     @default(now()) @db.Timestamptz
-
-  assignments Assignment[]
-}
-
-model Assignment {
-  id          String           @id @default(cuid())
-  orderId     String
-  order       Order            @relation(fields: [orderId], references: [id])
-  driverId    String?
-  driver      Driver?          @relation(fields: [driverId], references: [id])
-  status      AssignmentStatus @default(OFFERED)
-  offeredAt   DateTime         @default(now()) @db.Timestamptz
-  respondedAt DateTime?        @db.Timestamptz
-  expiresAt   DateTime         @db.Timestamptz
-
-  @@index([orderId])
-  @@index([driverId])
-}
-
-enum DriverStatus {
-  OFFLINE
-  ONLINE
-  DELIVERING
-}
-
-enum AssignmentStatus {
-  OFFERED
-  ACCEPTED
-  DECLINED
-  EXPIRED
 }
 
 // ─── Operating Hours ────────────────────────────────────────────────────────
@@ -559,35 +505,6 @@ model OperatingException {
   createdAt    DateTime   @default(now()) @db.Timestamptz
 
   @@unique([restaurantId, date])
-  @@index([restaurantId])
-}
-
-// ─── Connections (POS + Courier) ────────────────────────────────────────────
-
-enum ConnectionType {
-  // POS
-  square
-  toast
-  clover
-  lightspeed
-  manual
-  // Courier
-  courier
-}
-
-model Connection {
-  id            String         @id @default(cuid())
-  restaurantId  String
-  restaurant    Restaurant     @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  name          String
-  type          ConnectionType
-  config        Json?
-  isActive      Boolean        @default(true)
-  lastSyncAt    DateTime?      @db.Timestamptz
-  lastSyncError String?
-  updatedAt     DateTime       @updatedAt @db.Timestamptz
-  createdAt     DateTime       @default(now()) @db.Timestamptz
-
   @@index([restaurantId])
 }
 

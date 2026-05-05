@@ -137,10 +137,9 @@ export class DoorDashService {
 
   private mapEventToOrderStatus(eventName: string): OrderStatus | null {
     // DoorDash event names: https://developer.doordash.com/en-US/docs/drive/tutorials/Webhooks
+    // Dasher-confirmed events (dasher assigned, en route to pickup) are intentionally
+    // unmapped — the customer-visible status only changes on pickup/delivery/cancel.
     switch (eventName) {
-      case 'dasher_confirmed':
-      case 'dasher_confirmed_pickup_arrival':
-        return OrderStatus.ASSIGNED;
       case 'dasher_picked_up':
       case 'picked_up':
         return OrderStatus.PICKED_UP;

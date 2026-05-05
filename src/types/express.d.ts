@@ -1,10 +1,10 @@
-import { Organization, User } from 'src/generated/prisma/client';
+import { Organization, Operator } from 'src/generated/prisma/client';
 import { AuthMethod } from 'src/auth/auth.service';
 
 declare global {
   namespace Express {
     export interface Request {
-      user?: User;
+      user?: Operator;
       organization?: Organization;
       role?: string;
       plan?: string;

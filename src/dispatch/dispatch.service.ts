@@ -2,13 +2,11 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { DriversService } from 'src/drivers/drivers.service';
-import { Order, OrderStatus, OrderType, DriverStatus, AssignmentStatus, Assignment, DeliveryOffsetMode, Restaurant } from 'src/generated/prisma/client';
+import { Order, OrderStatus, OrderType, DeliveryOffsetMode, Restaurant } from 'src/generated/prisma/client';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { DISPATCH_QUEUE } from 'src/queues/queues.module';
 import { DoorDashService } from 'src/doordash/doordash.service';
 
-const ASSIGNMENT_TIMEOUT_MS = 30_000; // 30 seconds
 const DEFAULT_MAX_DELIVERY_RADIUS_KM = 10;
 
 export interface DeliveryQuoteResult {
@@ -29,7 +27,6 @@ export class DispatchService {
 
   constructor(
     private prisma: PrismaService,
-    private driversService: DriversService,
     private doorDashService: DoorDashService,
     @InjectQueue(DISPATCH_QUEUE) private dispatchQueue: Queue,
   ) {}
@@ -106,8 +103,8 @@ export class DispatchService {
     return [r.address, r.address2, r.city, r.province, r.postalCode, r.country].filter(Boolean).join(', ');
   }
 
-  /** Create a new order with relational items and kick off dispatch */
-  async createOrder(dto: CreateOrderDto, opts?: { skipDispatch?: boolean }): Promise<Order> {
+  /** Create a new order with relational items. Dispatch is triggered separately by `dispatchOrder` after payment confirmation. */
+  async createOrder(dto: CreateOrderDto): Promise<Order> {
     return this.prisma.$transaction(async (tx) => {
       // Generate sequential order number per restaurant
       const lastOrder = await tx.order.findFirst({
@@ -170,11 +167,6 @@ export class DispatchService {
           items: { include: { modifiers: true } },
         },
       });
-
-      // Queue dispatch job for delivery orders (unless payment is pending)
-      if (order.type === OrderType.DELIVERY && !opts?.skipDispatch) {
-        await this.dispatchQueue.add('assign', { orderId: order.id });
-      }
 
       return order;
     });
@@ -262,171 +254,6 @@ export class DispatchService {
     }
   }
 
-  /** Find the nearest online driver and offer them the order */
-  async assignOrder(orderId: string): Promise<void> {
-    const order = await this.prisma.order.findUnique({
-      where: { id: orderId },
-      include: { restaurant: true },
-    });
-    if (!order || order.status !== OrderStatus.PENDING) return;
-
-    // Get IDs of drivers who already declined/expired this order
-    const previousAssignments = await this.prisma.assignment.findMany({
-      where: {
-        orderId,
-        status: { in: [AssignmentStatus.DECLINED, AssignmentStatus.EXPIRED] },
-      },
-      select: { driverId: true },
-    });
-    const excludeDriverIds = new Set(previousAssignments.map((a) => a.driverId));
-
-    const onlineDrivers = await this.driversService.findOnlineDrivers();
-    const available = onlineDrivers.filter((d) => !excludeDriverIds.has(d.id));
-
-    if (available.length === 0) {
-      this.logger.warn(`No available drivers for order ${orderId}`);
-      return;
-    }
-
-    // Sort by distance to restaurant (Haversine)
-    const sorted = available
-      .filter((d) => d.lastLat != null && d.lastLng != null)
-      .sort((a, b) => {
-        const distA = haversine(order.restaurant.lat, order.restaurant.lng, a.lastLat!, a.lastLng!);
-        const distB = haversine(order.restaurant.lat, order.restaurant.lng, b.lastLat!, b.lastLng!);
-        return distA - distB;
-      });
-
-    if (sorted.length === 0) {
-      this.logger.warn(`No drivers with location data for order ${orderId}`);
-      return;
-    }
-
-    const nearest = sorted[0];
-    const now = new Date();
-
-    const assignment = await this.prisma.assignment.create({
-      data: {
-        orderId,
-        driverId: nearest.id,
-        offeredAt: now,
-        expiresAt: new Date(now.getTime() + ASSIGNMENT_TIMEOUT_MS),
-      },
-    });
-
-    this.logger.log(`Offered order ${orderId} to driver ${nearest.id}`);
-
-    // Schedule timeout check
-    await this.dispatchQueue.add('timeout', { assignmentId: assignment.id, orderId }, { delay: ASSIGNMENT_TIMEOUT_MS });
-  }
-
-  /** Driver accepts an assignment */
-  async acceptAssignment(assignmentId: string, userId: string): Promise<Assignment> {
-    const driver = await this.driversService.findByUserId(userId);
-    if (!driver) throw new NotFoundException('No driver profile');
-
-    const assignment = await this.prisma.assignment.findFirst({
-      where: { id: assignmentId, driverId: driver.id, status: AssignmentStatus.OFFERED },
-    });
-    if (!assignment) throw new NotFoundException('Assignment not found or already responded');
-
-    const [updated] = await this.prisma.$transaction([
-      this.prisma.assignment.update({
-        where: { id: assignmentId },
-        data: { status: AssignmentStatus.ACCEPTED, respondedAt: new Date() },
-      }),
-      this.prisma.order.update({
-        where: { id: assignment.orderId },
-        data: { status: OrderStatus.ASSIGNED },
-      }),
-      this.prisma.driver.update({
-        where: { id: driver.id },
-        data: { status: DriverStatus.DELIVERING },
-      }),
-    ]);
-
-    return updated;
-  }
-
-  /** Driver declines an assignment — re-dispatch to next driver */
-  async declineAssignment(assignmentId: string, userId: string): Promise<Assignment> {
-    const driver = await this.driversService.findByUserId(userId);
-    if (!driver) throw new NotFoundException('No driver profile');
-
-    const assignment = await this.prisma.assignment.findFirst({
-      where: { id: assignmentId, driverId: driver.id, status: AssignmentStatus.OFFERED },
-    });
-    if (!assignment) throw new NotFoundException('Assignment not found or already responded');
-
-    const updated = await this.prisma.assignment.update({
-      where: { id: assignmentId },
-      data: { status: AssignmentStatus.DECLINED, respondedAt: new Date() },
-    });
-
-    // Re-dispatch to next driver
-    await this.dispatchQueue.add('assign', { orderId: assignment.orderId });
-
-    return updated;
-  }
-
-  /** Handle assignment timeout — expire and re-dispatch */
-  async handleTimeout(assignmentId: string, orderId: string): Promise<void> {
-    const assignment = await this.prisma.assignment.findUnique({
-      where: { id: assignmentId },
-    });
-    if (!assignment || assignment.status !== AssignmentStatus.OFFERED) return;
-
-    await this.prisma.assignment.update({
-      where: { id: assignmentId },
-      data: { status: AssignmentStatus.EXPIRED },
-    });
-
-    this.logger.log(`Assignment ${assignmentId} expired, re-dispatching order ${orderId}`);
-
-    // Re-dispatch to next driver
-    await this.dispatchQueue.add('assign', { orderId });
-  }
-
-  /** Driver marks order as picked up */
-  async markPickedUp(orderId: string, userId: string): Promise<Order> {
-    const driver = await this.driversService.findByUserId(userId);
-    if (!driver) throw new NotFoundException('No driver profile');
-
-    const assignment = await this.prisma.assignment.findFirst({
-      where: { orderId, driverId: driver.id, status: AssignmentStatus.ACCEPTED },
-    });
-    if (!assignment) throw new NotFoundException('No active assignment for this order');
-
-    return this.prisma.order.update({
-      where: { id: orderId },
-      data: { status: OrderStatus.PICKED_UP, pickedUpAt: new Date() },
-    });
-  }
-
-  /** Driver marks order as delivered */
-  async markDelivered(orderId: string, userId: string): Promise<Order> {
-    const driver = await this.driversService.findByUserId(userId);
-    if (!driver) throw new NotFoundException('No driver profile');
-
-    const assignment = await this.prisma.assignment.findFirst({
-      where: { orderId, driverId: driver.id, status: AssignmentStatus.ACCEPTED },
-    });
-    if (!assignment) throw new NotFoundException('No active assignment for this order');
-
-    const [order] = await this.prisma.$transaction([
-      this.prisma.order.update({
-        where: { id: orderId },
-        data: { status: OrderStatus.DELIVERED, deliveredAt: new Date() },
-      }),
-      this.prisma.driver.update({
-        where: { id: driver.id },
-        data: { status: DriverStatus.ONLINE },
-      }),
-    ]);
-
-    return order;
-  }
-
   /** Get orders for a restaurant */
   async getOrdersByRestaurant(restaurantId: string, status?: OrderStatus): Promise<Order[]> {
     return this.prisma.order.findMany({
@@ -436,31 +263,8 @@ export class DispatchService {
       },
       include: {
         items: { include: { modifiers: true } },
-        assignments: { include: { driver: true } },
       },
       orderBy: { createdAt: 'desc' },
-    });
-  }
-
-  /** Get active assignments for a driver */
-  async getDriverAssignments(userId: string): Promise<Assignment[]> {
-    const driver = await this.driversService.findByUserId(userId);
-    if (!driver) throw new NotFoundException('No driver profile');
-
-    return this.prisma.assignment.findMany({
-      where: {
-        driverId: driver.id,
-        status: { in: [AssignmentStatus.OFFERED, AssignmentStatus.ACCEPTED] },
-      },
-      include: {
-        order: {
-          include: {
-            restaurant: true,
-            items: { include: { modifiers: true } },
-          },
-        },
-      },
-      orderBy: { offeredAt: 'desc' },
     });
   }
 }
