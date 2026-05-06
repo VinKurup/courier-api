@@ -6,9 +6,10 @@ import { PrismaModule } from 'src/prisma/prisma.module';
 import { QueuesModule } from 'src/queues/queues.module';
 import { RestaurantsModule } from 'src/restaurants/restaurants.module';
 import { DoorDashModule } from 'src/doordash/doordash.module';
+import { AuthModule } from 'src/auth/auth.module';
 
 @Module({
-  imports: [PrismaModule, QueuesModule, RestaurantsModule, DoorDashModule],
+  imports: [PrismaModule, QueuesModule, RestaurantsModule, DoorDashModule, AuthModule],
   controllers: [DispatchController],
   providers: [DispatchService, DispatchProcessor],
   exports: [DispatchService],

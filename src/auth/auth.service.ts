@@ -114,6 +114,21 @@ export class AuthService {
     }
   }
 
+  /**
+   * Validate a JWT issued by the shopper Clerk app and return the Clerk user ID.
+   * Distinct from operator auth: shoppers have no Postgres User row — Clerk is
+   * the source of truth, and the ID is stored on `Customer.accountId`.
+   */
+  async verifyShopperToken(token: string): Promise<{ id: string }> {
+    const payload = await verifyToken(token, {
+      secretKey: process.env.SHOPPER_CLERK_SECRET_KEY,
+    });
+    if (!payload?.sub) {
+      throw new UnauthorizedException('Invalid shopper session');
+    }
+    return { id: payload.sub };
+  }
+
   private async ensureOrganization(orgId: string): Promise<Organization> {
     const org = await this.organizationsService.findOne({ id: orgId });
     if (org) return org;

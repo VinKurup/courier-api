@@ -9,6 +9,7 @@ declare global {
       role?: string;
       plan?: string;
       authMethod?: AuthMethod;
+      shopper?: { id: string };
     }
   }
 }

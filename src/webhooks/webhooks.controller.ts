@@ -9,6 +9,7 @@ import { OperatorsService } from 'src/operators/operators.service';
 import { OrganizationsService } from 'src/organizations/organizations.service';
 import { DoorDashService } from 'src/doordash/doordash.service';
 import type { DoorDashWebhookEvent } from 'src/doordash/doordash.types';
+import { PrismaService } from 'src/prisma/prisma.service';
 
 interface ClerkWebhookEvent {
   type: string;
@@ -26,6 +27,7 @@ export class WebhooksController {
     private readonly operatorsService: OperatorsService,
     private readonly organizationsService: OrganizationsService,
     private readonly doorDashService: DoorDashService,
+    private readonly prisma: PrismaService,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {}
 
@@ -116,6 +118,58 @@ export class WebhooksController {
         break;
       default:
         this.logger.debug(`Unhandled webhook type: ${event.type}`);
+    }
+
+    return { received: true };
+  }
+
+  /**
+   * Shopper Clerk webhook (separate Clerk app from operators).
+   * On `user.created`: no-op — `CustomerAccount` rows don't exist; Clerk is the
+   * source of truth for shopper identity. We only learn about a shopper once
+   * they actually order at a restaurant (which creates a `Customer` row).
+   * On `user.deleted`: detach all `Customer` rows from the deleted Clerk ID,
+   * preserving order history for the restaurant.
+   */
+  @Post('clerk-shopper')
+  @Public()
+  async handleShopperClerkWebhook(
+    @Req() req: RawBodyRequest<Request>,
+    @Headers('svix-id') svixId: string,
+    @Headers('svix-timestamp') svixTimestamp: string,
+    @Headers('svix-signature') svixSignature: string,
+  ): Promise<{ received: true }> {
+    const secret = process.env.SHOPPER_CLERK_WEBHOOK_SECRET;
+    if (!secret) {
+      this.logger.error('SHOPPER_CLERK_WEBHOOK_SECRET is not set');
+      throw new BadRequestException('Webhook secret not configured');
+    }
+
+    const rawBody = req.rawBody;
+    if (!rawBody) {
+      throw new BadRequestException('Missing raw body');
+    }
+
+    let event: ClerkWebhookEvent;
+    try {
+      const wh = new Webhook(secret);
+      event = wh.verify(rawBody.toString('utf8'), {
+        'svix-id': svixId,
+        'svix-timestamp': svixTimestamp,
+        'svix-signature': svixSignature,
+      }) as ClerkWebhookEvent;
+    } catch {
+      throw new BadRequestException('Invalid webhook signature');
+    }
+
+    this.logger.log(`Shopper Clerk webhook: ${event.type} (${event.data.id})`);
+
+    if (event.type === 'user.deleted') {
+      const result = await this.prisma.customer.updateMany({
+        where: { accountId: event.data.id },
+        data: { accountId: null },
+      });
+      this.logger.log(`Detached ${result.count} Customer row(s) from deleted shopper ${event.data.id}`);
     }
 
     return { received: true };

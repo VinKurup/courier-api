@@ -44,21 +44,21 @@ export class DoorDashService {
   // ─── Outbound API ──────────────────────────────────────────────────────────
 
   async getQuote(params: QuoteParams): Promise<QuoteResult> {
-    const body = this.buildDeliveryRequestBody(params);
-    const data = await this.request<Record<string, unknown>>('POST', '/drive/v2/quotes', body);
+    const body = this.buildEstimateBody(params);
+    const data = await this.request<Record<string, unknown>>('POST', '/drive/v1/estimates', body);
     return {
       feeInCents: this.numberOr(data.fee, 0),
-      etaMinutes: this.estimateMinutesFrom(data.dropoff_time_estimated as string | undefined),
-      externalDeliveryId: String(data.external_delivery_id ?? params.externalDeliveryId),
+      etaMinutes: this.estimateMinutesFrom(data.delivery_time as string | undefined),
+      externalDeliveryId: params.externalDeliveryId, // Drive Classic estimates have their own `id` we don't track
     };
   }
 
   async createDelivery(params: CreateDeliveryParams): Promise<CreateDeliveryResult> {
-    const body = this.buildDeliveryRequestBody(params);
-    const data = await this.request<Record<string, unknown>>('POST', '/drive/v2/deliveries', body);
+    const body = this.buildDeliveryBody(params);
+    const data = await this.request<Record<string, unknown>>('POST', '/drive/v1/deliveries', body);
     return {
       externalDeliveryId: String(data.external_delivery_id ?? params.externalDeliveryId),
-      trackingUrl: String(data.tracking_url ?? ''),
+      trackingUrl: String(data.delivery_tracking_url ?? ''),
       feeInCents: this.numberOr(data.fee, 0),
     };
   }
@@ -66,24 +66,20 @@ export class DoorDashService {
   async getDelivery(externalDeliveryId: string): Promise<DoorDashDelivery> {
     const data = await this.request<Record<string, unknown>>(
       'GET',
-      `/drive/v2/deliveries/${encodeURIComponent(externalDeliveryId)}`,
+      `/drive/v1/deliveries/${encodeURIComponent(externalDeliveryId)}`,
     );
     return {
       externalDeliveryId: String(data.external_delivery_id ?? externalDeliveryId),
-      deliveryStatus: String(data.delivery_status ?? 'unknown'),
-      trackingUrl: String(data.tracking_url ?? ''),
+      deliveryStatus: String(data.status ?? 'unknown'),
+      trackingUrl: String(data.delivery_tracking_url ?? ''),
       feeInCents: this.numberOr(data.fee, 0),
-      pickupTimeEstimated: data.pickup_time_estimated as string | undefined,
-      dropoffTimeEstimated: data.dropoff_time_estimated as string | undefined,
+      pickupTimeEstimated: data.estimated_pickup_time as string | undefined,
+      dropoffTimeEstimated: data.estimated_delivery_time as string | undefined,
     };
   }
 
   async cancelDelivery(externalDeliveryId: string): Promise<void> {
-    await this.request(
-      'PUT',
-      `/drive/v2/deliveries/${encodeURIComponent(externalDeliveryId)}/cancel`,
-      {},
-    );
+    await this.request('PUT', `/drive/v1/deliveries/${encodeURIComponent(externalDeliveryId)}/cancel`, {});
   }
 
   // ─── Inbound webhook ───────────────────────────────────────────────────────
@@ -131,6 +127,33 @@ export class DoorDashService {
 
     await this.prisma.order.update({ where: { id: order.id }, data });
     this.logger.log(`Order ${order.id} → ${orderStatus} (DoorDash event ${event.event_name})`);
+
+    if (orderStatus === OrderStatus.DELIVERED) {
+      await this.creditLoyaltyOnDelivery(order.id);
+    }
+  }
+
+  /**
+   * On DELIVERED: increment per-store loyalty for signed-in shoppers (1 point
+   * per dollar of subtotal). Guests have `Customer.accountId = null` and skip.
+   */
+  private async creditLoyaltyOnDelivery(orderId: string): Promise<void> {
+    const fresh = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      select: { subtotalInCents: true, customer: { select: { id: true, accountId: true } } },
+    });
+    if (!fresh?.customer?.accountId) return;
+
+    const points = Math.floor(fresh.subtotalInCents / 100);
+    await this.prisma.customer.update({
+      where: { id: fresh.customer.id },
+      data: {
+        loyaltyPoints: { increment: points },
+        totalOrders: { increment: 1 },
+        totalSpentInCents: { increment: fresh.subtotalInCents },
+      },
+    });
+    this.logger.log(`Credited ${points} loyalty point(s) to customer ${fresh.customer.id} for order ${orderId}`);
   }
 
   // ─── Helpers ───────────────────────────────────────────────────────────────
@@ -154,26 +177,48 @@ export class DoorDashService {
     }
   }
 
-  private buildDeliveryRequestBody(params: QuoteParams | CreateDeliveryParams): Record<string, unknown> {
+  /**
+   * Build a Drive Classic estimate request body. Drive Classic accepts either
+   * an inline `pickup_address` (object) or an `external_store_id` referencing
+   * a portal-registered store. We send inline pickup; long-term we'll register
+   * each Restaurant as a DoorDash store and pass its store ID instead.
+   */
+  private buildEstimateBody(params: QuoteParams): Record<string, unknown> {
+    const pickupTime = new Date(Date.now() + 30 * 60_000).toISOString();
+    return {
+      pickup_address: parseAddress(params.pickupAddress),
+      pickup_phone_number: toE164(params.pickupPhoneNumber),
+      dropoff_address: parseAddress(params.dropoffAddress),
+      order_value: params.orderValueInCents,
+      pickup_time: pickupTime,
+    };
+  }
+
+  /**
+   * Build a Drive Classic delivery creation body. `customer` replaces v2's
+   * flat dropoff_phone_number / dropoff_contact_* fields. Like estimates,
+   * Drive Classic requires `pickup_time` or `delivery_time` — we send pickup
+   * 30 min from now for ASAP orders.
+   */
+  private buildDeliveryBody(params: CreateDeliveryParams): Record<string, unknown> {
+    const pickupTime = new Date(Date.now() + 30 * 60_000).toISOString();
     const body: Record<string, unknown> = {
       external_delivery_id: params.externalDeliveryId,
-      pickup_address: params.pickupAddress,
-      pickup_phone_number: params.pickupPhoneNumber,
-      dropoff_address: params.dropoffAddress,
-      dropoff_phone_number: params.dropoffPhoneNumber,
+      pickup_address: parseAddress(params.pickupAddress),
+      pickup_phone_number: toE164(params.pickupPhoneNumber),
+      pickup_business_name: params.pickupBusinessName,
+      pickup_time: pickupTime,
+      dropoff_address: parseAddress(params.dropoffAddress),
+      customer: {
+        phone_number: toE164(params.dropoffPhoneNumber),
+        first_name: params.dropoffContactGivenName,
+        last_name: params.dropoffContactFamilyName,
+      },
       order_value: params.orderValueInCents,
-      currency: 'CAD',
     };
-
-    if ('pickupBusinessName' in params) {
-      body.pickup_business_name = params.pickupBusinessName;
-      if (params.pickupInstructions) body.pickup_instructions = params.pickupInstructions;
-      if (params.dropoffInstructions) body.dropoff_instructions = params.dropoffInstructions;
-      if (params.dropoffContactGivenName) body.dropoff_contact_given_name = params.dropoffContactGivenName;
-      if (params.dropoffContactFamilyName) body.dropoff_contact_family_name = params.dropoffContactFamilyName;
-      if (params.tipInCents) body.tip = params.tipInCents;
-    }
-
+    if (params.pickupInstructions) body.pickup_instructions = params.pickupInstructions;
+    if (params.dropoffInstructions) body.dropoff_instructions = params.dropoffInstructions;
+    if (params.tipInCents) body.tip = params.tipInCents;
     return body;
   }
 
@@ -208,10 +253,19 @@ export class DoorDashService {
       });
       return res.data;
     } catch (err) {
-      const ax = err as AxiosError<{ message?: string; field_errors?: unknown }>;
+      const ax = err as AxiosError<Record<string, unknown>>;
       const status = ax.response?.status;
-      const message = ax.response?.data?.message ?? ax.message;
-      this.logger.error(`DoorDash ${method} ${path} failed (${status}): ${message}`);
+      const data = ax.response?.data;
+      // Drive v2 uses { message, field_errors }; Drive Classic uses different
+      // shapes (e.g., { error, error_description } or just plain text). Dump
+      // the full body if we can't pull a known message.
+      const message =
+        (typeof data?.message === 'string' && data.message) ||
+        (typeof data?.error === 'string' && data.error) ||
+        (typeof data?.error_description === 'string' && data.error_description) ||
+        ax.message;
+      const detail = data ? ` body=${JSON.stringify(data)}` : '';
+      this.logger.error(`DoorDash ${method} ${path} failed (${status}): ${message}${detail}`);
       if (status && status >= 400 && status < 500) {
         // Likely permanent — out of range, malformed, etc. Don't retry.
         throw new BadRequestException(`DoorDash: ${message}`);
@@ -230,4 +284,37 @@ export class DoorDashService {
     if (isNaN(t)) return 0;
     return Math.max(0, Math.round((t - Date.now()) / 60_000));
   }
+}
+
+/**
+ * Parse a comma-separated address string into the structured object Drive
+ * Classic requires: { street, city, state, zip_code, country }. Naive — relies
+ * on the address being formatted "Street, City, State/Province, Postal, Country".
+ * Frontends should eventually collect structured fields and skip this entirely.
+ */
+function parseAddress(input: string): Record<string, string> {
+  const parts = input
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return {
+    street: parts[0] ?? '',
+    city: parts[1] ?? '',
+    state: parts[2] ?? '',
+    zip_code: parts[3] ?? '',
+    country: parts[4] ?? 'US',
+  };
+}
+
+/**
+ * Normalize a North American phone to E.164. DoorDash rejects anything else.
+ * Pass-through for already-E.164 inputs; assumes country code 1 for 10-digit
+ * inputs (matches our restaurant + shopper market).
+ */
+function toE164(input: string): string {
+  if (input.startsWith('+')) return input;
+  const digits = input.replace(/\D/g, '');
+  if (digits.length === 10) return `+1${digits}`;
+  if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`;
+  return input; // let DoorDash reject if still malformed; we don't want to corrupt unrecognized formats
 }

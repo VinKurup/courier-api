@@ -10,6 +10,7 @@ import { AuthGuard } from './auth.guard';
 import { RolesGuard } from './roles.guard';
 import { TagsGuard } from './tags.guard';
 import { PlansGuard } from './plans.guard';
+import { ShopperAuthGuard } from './shopper-auth.guard';
 import { AuthService } from './auth.service';
 
 @Module({
@@ -20,6 +21,10 @@ import { AuthService } from './auth.service';
     {
       provide: APP_GUARD,
       useClass: AuthGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: ShopperAuthGuard,
     },
     {
       provide: APP_GUARD,
@@ -35,5 +40,6 @@ import { AuthService } from './auth.service';
     },
   ],
   controllers: [AuthController],
+  exports: [AuthService],
 })
 export class AuthModule {}

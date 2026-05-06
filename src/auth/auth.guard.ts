@@ -2,6 +2,7 @@ import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from
 import { Request } from 'express';
 import { Reflector } from '@nestjs/core';
 import { IS_PUBLIC_KEY } from './public.decorator';
+import { IS_SHOPPER_AUTH_KEY } from './shopper-auth.decorator';
 import { AuthService } from './auth.service';
 import { Socket } from 'socket.io';
 
@@ -18,6 +19,13 @@ export class AuthGuard implements CanActivate {
       context.getClass(),
     ]);
     if (isPublic) return true;
+
+    // Shopper-auth routes are gated by ShopperAuthGuard, not the operator AuthGuard.
+    const isShopperAuth = this.reflector.getAllAndOverride<boolean>(IS_SHOPPER_AUTH_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (isShopperAuth) return true;
 
     if (context.getType() === 'ws') {
       return this.authenticateWs(context);

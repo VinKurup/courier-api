@@ -22,6 +22,7 @@ import { McpModule } from './mcp/mcp.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
 import { FeedbackModule } from './feedback/feedback.module';
 import { DoorDashModule } from './doordash/doordash.module';
+import { ShopperModule } from './shopper/shopper.module';
 
 @Module({
   imports: [
@@ -51,6 +52,7 @@ import { DoorDashModule } from './doordash/doordash.module';
     McpModule,
     WebhooksModule,
     FeedbackModule,
+    ShopperModule,
   ],
   providers: [
     {

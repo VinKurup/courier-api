@@ -64,10 +64,6 @@ export class CreateOrderDto {
   type?: OrderType;
 
   @IsString()
-  @IsOptional()
-  customerId?: string;
-
-  @IsString()
   @IsNotEmpty()
   customerName: string;
 

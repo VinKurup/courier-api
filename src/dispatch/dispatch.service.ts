@@ -103,9 +103,46 @@ export class DispatchService {
     return [r.address, r.address2, r.city, r.province, r.postalCode, r.country].filter(Boolean).join(', ');
   }
 
-  /** Create a new order with relational items. Dispatch is triggered separately by `dispatchOrder` after payment confirmation. */
-  async createOrder(dto: CreateOrderDto): Promise<Order> {
+  /**
+   * Create a new order with relational items. Dispatch is triggered separately
+   * by `dispatchOrder` after payment confirmation.
+   *
+   * Always upserts a `Customer` row keyed by `(organizationId, phone)`. For a
+   * signed-in shopper, `accountId` is set; if a guest row already exists for
+   * that phone, it's adopted (accountId set on first sign-in for that pair).
+   */
+  async createOrder(dto: CreateOrderDto, opts?: { accountId?: string }): Promise<Order> {
     return this.prisma.$transaction(async (tx) => {
+      const restaurant = await tx.restaurant.findUniqueOrThrow({
+        where: { id: dto.restaurantId },
+        select: { organizationId: true },
+      });
+
+      // Upsert Customer keyed by (organizationId, phone). Adopt onto signed-in
+      // shopper if the row was previously a guest record.
+      const [firstName, ...rest] = dto.customerName.trim().split(/\s+/);
+      const lastName = rest.join(' ') || null;
+      const existing = await tx.customer.findUnique({
+        where: { organizationId_phone: { organizationId: restaurant.organizationId, phone: dto.customerPhone } },
+      });
+      let customer;
+      if (existing) {
+        customer = opts?.accountId && !existing.accountId
+          ? await tx.customer.update({ where: { id: existing.id }, data: { accountId: opts.accountId } })
+          : existing;
+      } else {
+        customer = await tx.customer.create({
+          data: {
+            organizationId: restaurant.organizationId,
+            phone: dto.customerPhone,
+            email: dto.customerEmail,
+            firstName,
+            lastName,
+            accountId: opts?.accountId ?? null,
+          },
+        });
+      }
+
       // Generate sequential order number per restaurant
       const lastOrder = await tx.order.findFirst({
         where: { restaurantId: dto.restaurantId },
@@ -119,7 +156,7 @@ export class DispatchService {
           orderNumber,
           restaurantId: dto.restaurantId,
           type: dto.type ?? OrderType.DELIVERY,
-          customerId: dto.customerId,
+          customerId: customer.id,
           customerName: dto.customerName,
           customerPhone: dto.customerPhone,
           customerEmail: dto.customerEmail,

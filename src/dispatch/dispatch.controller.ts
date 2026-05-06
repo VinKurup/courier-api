@@ -1,16 +1,20 @@
-import { Controller, Get, Post, Body, Param, Req, Query, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Req, Query, BadRequestException, NotFoundException, Logger } from '@nestjs/common';
 import type { Request } from 'express';
 import { DispatchService } from './dispatch.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { Public } from 'src/auth/public.decorator';
+import { AuthService } from 'src/auth/auth.service';
 import { RestaurantsService } from 'src/restaurants/restaurants.service';
 import { OrderStatus } from 'src/generated/prisma/client';
 
 @Controller()
 export class DispatchController {
+  private readonly logger = new Logger(DispatchController.name);
+
   constructor(
     private readonly dispatchService: DispatchService,
     private readonly restaurantsService: RestaurantsService,
+    private readonly authService: AuthService,
   ) {}
 
   /** Get a delivery fee quote (called from storefront checkout — no auth) */
@@ -37,11 +41,32 @@ export class DispatchController {
     );
   }
 
-  /** Create a new order (called from customer ordering page — no auth) */
+  /**
+   * Create a new order (called from customer ordering page).
+   * Public endpoint, but optionally accepts a shopper Clerk JWT — if present
+   * and valid, links the order's `Customer` row to the shopper's `accountId`
+   * so loyalty accrues. Invalid/absent token = guest checkout.
+   *
+   * This path dispatches to DoorDash immediately — it's the cash-on-delivery /
+   * sandbox flow. The Stripe-gated path lives at `POST /v1/payments/checkout`
+   * and defers dispatch to the Stripe webhook.
+   */
   @Post('orders')
   @Public()
-  createOrder(@Body() dto: CreateOrderDto) {
-    return this.dispatchService.createOrder(dto);
+  async createOrder(@Req() req: Request, @Body() dto: CreateOrderDto) {
+    const auth = req.headers.authorization;
+    let accountId: string | undefined;
+    if (auth?.startsWith('Bearer ')) {
+      try {
+        const shopper = await this.authService.verifyShopperToken(auth.slice(7));
+        accountId = shopper.id;
+      } catch {
+        this.logger.debug('Bearer token on order create is not a valid shopper token; treating as guest');
+      }
+    }
+    const order = await this.dispatchService.createOrder(dto, { accountId });
+    await this.dispatchService.dispatchOrder(order.id);
+    return order;
   }
 
   /** Get orders for a restaurant (restaurant dashboard) */
