@@ -554,11 +554,40 @@ model CouponUsage {
 
 // ─── Storefront ─────────────────────────────────────────────────────────────
 
+// Site ingestion job — paste an existing restaurant URL, we crawl + extract a
+// proposed storefront draft. The job persists so the user can review and
+// explicitly apply (writes the proposal into Storefront).
+model IngestionJob {
+  id             String   @id @default(cuid())
+  organizationId String
+  sourceUrl      String
+  status         String   @default("pending") // 'pending' | 'crawling' | 'extracting' | 'ready' | 'applied' | 'failed'
+  errorMessage   String?
+  // Raw extracted shape from the crawl (brand/about/hours/contact/social/hero/gallery/menuItems).
+  extracted      Json?
+  // Mapped storefront proposal — what ApplyIngestedDraft would write.
+  proposedSections Json?
+  proposedTheme    Json?
+  // Menu items pulled from the source site. Surfaced for human review only —
+  // pricing/modifiers/categories aren't auto-applied.
+  proposedMenuItems Json?
+  appliedAt      DateTime? @db.Timestamptz
+  updatedAt      DateTime  @updatedAt @db.Timestamptz
+  createdAt      DateTime  @default(now()) @db.Timestamptz
+
+  @@index([organizationId, createdAt])
+}
+
 model Storefront {
   id             String       @id @default(cuid())
   organizationId String       @unique
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   customDomain   String?      @unique // "order.joesburgers.ca"
+  // Cloudflare for SaaS Custom Hostname state. Tracks the cert/DCV lifecycle
+  // so the dashboard can show clear status to the restaurant.
+  customDomainStatus       String? // 'pending_dns' | 'pending_ssl' | 'active' | 'error'
+  customDomainCfHostnameId String?
+  customDomainCheckedAt    DateTime? @db.Timestamptz
   subdomain      String       @unique // "joes-burgers" => joes-burgers.courier.ca
   theme          Json? // { primaryColor, secondaryColor, backgroundColor, textColor, accentColor, headingFont, bodyFont, heroImageUrl, borderRadius, spacing }
   sections       Json? // Array of section configs: [{ id, type, props }]
@@ -566,6 +595,11 @@ model Storefront {
   seoDescription String?
   faviconUrl     String?
   isLive         Boolean      @default(false)
+  // 'full': section-based marketing page at /; ordering at /menu.
+  // 'ordering_only': / redirects to /menu — restaurant keeps their existing
+  // marketing site and links here for ordering. Agent's UpdateStorefront tool
+  // is hidden in this mode.
+  storefrontMode String       @default("full")
   updatedAt      DateTime     @updatedAt @db.Timestamptz
   createdAt      DateTime     @default(now()) @db.Timestamptz
 }

@@ -81,7 +81,13 @@ export class AgentService {
     model: string,
     organization: Organization,
     contextMessages: ORMessage[],
-    opts?: { userId?: string; sessionId?: string; context?: string; agentType?: 'default' | 'storefront'; abortSignal?: AbortSignal },
+    opts?: {
+      userId?: string;
+      sessionId?: string;
+      context?: string;
+      agentType?: 'default' | 'storefront';
+      abortSignal?: AbortSignal;
+    },
   ): AsyncGenerator<AgentEvent> {
     const apiKey = process.env.OPENROUTER_API_KEY;
     if (!apiKey) {
@@ -109,9 +115,21 @@ export class AgentService {
       // 2. Get tool definitions from MCP and convert to OpenRouter format
       const { tools: mcpTools } = await client.listTools();
       const isStorefront = opts?.agentType === 'storefront';
-      const filteredTools = isStorefront
-        ? mcpTools.filter((t) => STOREFRONT_AGENT_TOOLS.has(t.name))
-        : mcpTools;
+      // ordering_only mode: the restaurant uses their own marketing site and
+      // only wants RYT for the checkout surface. Hide UpdateStorefront so the
+      // agent doesn't try to redesign a page they don't intend to use.
+      let storefrontTools = STOREFRONT_AGENT_TOOLS;
+      if (isStorefront) {
+        const sf = await this.prisma.storefront.findUnique({
+          where: { organizationId: organization.id },
+          select: { storefrontMode: true },
+        });
+        if (sf?.storefrontMode === 'ordering_only') {
+          storefrontTools = new Set(STOREFRONT_AGENT_TOOLS);
+          storefrontTools.delete('UpdateStorefront');
+        }
+      }
+      const filteredTools = isStorefront ? mcpTools.filter((t) => storefrontTools.has(t.name)) : mcpTools;
       const orTools: ORTool[] = filteredTools.map((tool) => ({
         type: 'function' as const,
         function: {
@@ -464,7 +482,9 @@ export class AgentService {
       for (const [variant, url] of Object.entries(logos)) {
         parts.push(`  - ${variant}: ${url}`);
       }
-      parts.push('Pick the logo that matches the menu background (dark/light) and available space (default/square/wide).');
+      parts.push(
+        'Pick the logo that matches the menu background (dark/light) and available space (default/square/wide).',
+      );
     } else if (assets?.logoUrl) {
       parts.push(`Logo URL: ${assets.logoUrl}`);
     }
@@ -534,41 +554,44 @@ export class AgentService {
       }
     }
 
-    return rows.reverse().filter((msg) => {
-      // Drop tool results whose tool_call is not in history
-      if (msg.role === 'tool' && msg.toolCallId && !toolCallIds.has(msg.toolCallId)) return false;
-      return true;
-    }).map((msg) => {
-      if (msg.role === 'tool') {
-        const shouldDedup = !KEEP_ALL_INSTANCES.has(msg.toolName!);
-        const isLatest = !shouldDedup || latestToolResult.get(msg.toolName!) === msg.id;
-        const content = isLatest ? msg.content : `[Previous ${msg.toolName} result — truncated]`;
-        return {
-          role: 'tool' as const,
-          tool_call_id: msg.toolCallId!,
-          content,
-        };
-      }
-      if (msg.role === 'assistant') {
-        const toolCalls = msg.toolCalls as ToolCallMeta[] | null;
-        if (toolCalls?.length) {
+    return rows
+      .reverse()
+      .filter((msg) => {
+        // Drop tool results whose tool_call is not in history
+        if (msg.role === 'tool' && msg.toolCallId && !toolCallIds.has(msg.toolCallId)) return false;
+        return true;
+      })
+      .map((msg) => {
+        if (msg.role === 'tool') {
+          const shouldDedup = !KEEP_ALL_INSTANCES.has(msg.toolName!);
+          const isLatest = !shouldDedup || latestToolResult.get(msg.toolName!) === msg.id;
+          const content = isLatest ? msg.content : `[Previous ${msg.toolName} result — truncated]`;
           return {
-            role: 'assistant' as const,
-            content: msg.content || null,
-            tool_calls: toolCalls.map((tc) => ({
-              id: tc.id,
-              type: 'function' as const,
-              function: {
-                name: tc.name,
-                arguments: JSON.stringify(tc.args),
-              },
-            })),
+            role: 'tool' as const,
+            tool_call_id: msg.toolCallId!,
+            content,
           };
         }
-        return { role: 'assistant' as const, content: msg.content };
-      }
-      return { role: 'user' as const, content: msg.content };
-    });
+        if (msg.role === 'assistant') {
+          const toolCalls = msg.toolCalls as ToolCallMeta[] | null;
+          if (toolCalls?.length) {
+            return {
+              role: 'assistant' as const,
+              content: msg.content || null,
+              tool_calls: toolCalls.map((tc) => ({
+                id: tc.id,
+                type: 'function' as const,
+                function: {
+                  name: tc.name,
+                  arguments: JSON.stringify(tc.args),
+                },
+              })),
+            };
+          }
+          return { role: 'assistant' as const, content: msg.content };
+        }
+        return { role: 'user' as const, content: msg.content };
+      });
   }
 
   async addUserMessage(sessionId: string, content: string): Promise<void> {

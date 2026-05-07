@@ -12,6 +12,9 @@ import type { Organization } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { FeedbackService } from '../feedback/feedback.service';
 import { DispatchService } from '../dispatch/dispatch.service';
+import { UploadsService } from '../uploads/uploads.service';
+import { IngestionService } from '../storefronts/ingestion/ingestion.service';
+import { CustomDomainService } from '../storefronts/custom-domain.service';
 
 export interface McpRequestContext {
   organization: Organization;
@@ -32,6 +35,9 @@ export class McpService implements OnModuleInit {
     private readonly feedbackService: FeedbackService,
     private readonly prisma: PrismaService,
     private readonly dispatchService: DispatchService,
+    private readonly uploadsService: UploadsService,
+    private readonly ingestionService: IngestionService,
+    private readonly customDomainService: CustomDomainService,
   ) {}
 
   onModuleInit(): void {
@@ -774,12 +780,27 @@ export class McpService implements OnModuleInit {
                 id: { type: 'string', description: 'Unique section ID (e.g., "hero-1", "about-1").' },
                 type: {
                   type: 'string',
-                  enum: ['hero', 'about', 'featured', 'menu', 'cta', 'gallery', 'hours', 'footer'],
+                  enum: [
+                    'hero',
+                    'about',
+                    'featured',
+                    'menu',
+                    'cta',
+                    'gallery',
+                    'hours',
+                    'footer',
+                    'testimonials',
+                    'faq',
+                    'reservation',
+                    'split_hero',
+                    'image_grid',
+                  ],
                   description: 'Section type.',
                 },
                 props: {
                   type: 'object',
-                  description: 'Section-specific configuration. Props vary by type: hero(headline,subtitle,backgroundImage,overlayColor,layout), about(heading,text,image,layout), featured(heading,subtitle,itemIds,layout), menu(layout,showImages,columns), cta(heading,text,buttonText,backgroundColor), gallery(images,columns), hours(heading), footer(text,showPoweredBy).',
+                  description:
+                    'Section-specific configuration. See the storefront prompt for the full prop schema per section type (hero, about, featured, menu, cta, gallery, hours, footer, testimonials, faq, reservation, split_hero, image_grid).',
                 },
               },
               required: ['id', 'type', 'props'],
@@ -812,6 +833,214 @@ export class McpService implements OnModuleInit {
           update: data,
         });
         return this.ok(`Storefront updated (subdomain: ${storefront.subdomain}, live: ${storefront.isLive}, sections: ${Array.isArray(args.sections) ? args.sections.length : 'unchanged'})`);
+      },
+    );
+
+    this.register(
+      'ConnectCustomDomain',
+      "Connect a custom domain (e.g. order.theirbiz.com) to this storefront via Cloudflare for SaaS. Registers the hostname with Cloudflare, persists the registration, and returns CNAME instructions the restaurant must set at their DNS provider. SSL is provisioned automatically once DNS resolves (usually 5-15 min). Use when a restaurant says they want to use their own domain.",
+      {
+        type: 'object' as const,
+        properties: {
+          domain: {
+            type: 'string',
+            description: 'The custom hostname (e.g. "order.joesburgers.ca"). No protocol, no path.',
+          },
+        },
+        required: ['domain'],
+      },
+      async (args, ctx) => {
+        const domain = (args.domain as string)?.trim().toLowerCase();
+        if (!domain) return this.err('Missing domain');
+        if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) {
+          return this.err('Invalid domain format');
+        }
+        if (!this.customDomainService.isConfigured()) {
+          return this.err(
+            'Cloudflare for SaaS is not configured on this server. Ask the operator to set CF_ZONE_ID, CF_API_TOKEN, and CF_FALLBACK_HOSTNAME.',
+          );
+        }
+        try {
+          const result = await this.customDomainService.register(domain);
+          await this.prisma.storefront.upsert({
+            where: { organizationId: ctx.organization.id },
+            create: {
+              organizationId: ctx.organization.id,
+              subdomain: ctx.organization.id,
+              customDomain: domain,
+              customDomainCfHostnameId: result.cfHostnameId,
+              customDomainStatus: result.status.phase,
+              customDomainCheckedAt: new Date(),
+            },
+            update: {
+              customDomain: domain,
+              customDomainCfHostnameId: result.cfHostnameId,
+              customDomainStatus: result.status.phase,
+              customDomainCheckedAt: new Date(),
+            },
+          });
+          return this.json({
+            domain,
+            phase: result.status.phase,
+            cnameInstructions: {
+              recordType: 'CNAME',
+              name: domain,
+              target: result.cnameTarget,
+              note: `At ${domain}'s DNS provider, add a CNAME record from ${domain} to ${result.cnameTarget}. SSL is auto-provisioned once DNS resolves; allow up to 15 minutes.`,
+            },
+          });
+        } catch (err) {
+          return this.err(`ConnectCustomDomain failed: ${(err as Error).message}`);
+        }
+      },
+    );
+
+    this.register(
+      'CheckCustomDomainStatus',
+      "Re-poll Cloudflare for the current status of this storefront's custom domain. Returns one of: pending_dns (CNAME not propagated yet), pending_ssl (DNS resolved, cert being issued), active (live with SSL), error.",
+      {
+        type: 'object' as const,
+        properties: {},
+      },
+      async (_args, ctx) => {
+        const sf = await this.prisma.storefront.findUnique({
+          where: { organizationId: ctx.organization.id },
+        });
+        if (!sf?.customDomain || !sf.customDomainCfHostnameId) {
+          return this.ok('No custom domain connected. Use ConnectCustomDomain first.');
+        }
+        if (!this.customDomainService.isConfigured()) {
+          return this.json({
+            domain: sf.customDomain,
+            phase: sf.customDomainStatus,
+            note: 'Cloudflare for SaaS not configured on server; returning last-known status.',
+          });
+        }
+        try {
+          const status = await this.customDomainService.getStatus(sf.customDomainCfHostnameId);
+          if (status.phase !== sf.customDomainStatus) {
+            await this.prisma.storefront.update({
+              where: { organizationId: ctx.organization.id },
+              data: { customDomainStatus: status.phase, customDomainCheckedAt: new Date() },
+            });
+          }
+          return this.json({ domain: sf.customDomain, ...status });
+        } catch (err) {
+          return this.err(`Status check failed: ${(err as Error).message}`);
+        }
+      },
+    );
+
+    this.register(
+      'DisconnectCustomDomain',
+      'Remove the custom domain registration from Cloudflare and clear the local record. The restaurant can still reach the storefront on their *.runyourtable.com subdomain.',
+      {
+        type: 'object' as const,
+        properties: {},
+      },
+      async (_args, ctx) => {
+        const sf = await this.prisma.storefront.findUnique({
+          where: { organizationId: ctx.organization.id },
+        });
+        if (!sf?.customDomainCfHostnameId) return this.ok('No custom domain to disconnect.');
+        if (this.customDomainService.isConfigured()) {
+          try {
+            await this.customDomainService.unregister(sf.customDomainCfHostnameId);
+          } catch {
+            // Continue clearing local state even if CF cleanup fails — operator can retry.
+          }
+        }
+        await this.prisma.storefront.update({
+          where: { organizationId: ctx.organization.id },
+          data: {
+            customDomain: null,
+            customDomainCfHostnameId: null,
+            customDomainStatus: null,
+            customDomainCheckedAt: null,
+          },
+        });
+        return this.ok('Custom domain disconnected.');
+      },
+    );
+
+    this.register(
+      'IngestSiteFromUrl',
+      "Crawl a restaurant's existing website, extract content with an LLM, and produce a draft storefront (sections + theme) plus optional menu-item proposals. Returns an ingestion job ID. Use this when a restaurant says they already have a site (Squarespace/Wix/etc) and wants you to port it. After this returns 'ready', call ApplyIngestedDraft to write the proposal into the storefront.",
+      {
+        type: 'object' as const,
+        properties: {
+          url: {
+            type: 'string',
+            description: "The restaurant's existing site URL (e.g. https://joesburgers.ca). Homepage works best.",
+          },
+        },
+        required: ['url'],
+      },
+      async (args, ctx) => {
+        const url = args.url as string;
+        if (!url) return this.err('Missing url');
+        try {
+          const job = await this.ingestionService.ingest(ctx.organization.id, url);
+          if (job.status === 'failed') {
+            return this.err(`Ingestion failed: ${job.errorMessage ?? 'unknown error'}`);
+          }
+          return this.json({
+            jobId: job.id,
+            status: job.status,
+            sections: job.proposedSections,
+            theme: job.proposedTheme,
+            menuItemProposals: job.proposedMenuItems,
+          });
+        } catch (err) {
+          return this.err(`Ingestion failed: ${(err as Error).message}`);
+        }
+      },
+    );
+
+    this.register(
+      'ApplyIngestedDraft',
+      "Apply a previously-prepared ingestion draft to the storefront — writes proposedSections + proposedTheme into Storefront. Menu items are intentionally NOT auto-applied (they need human review for pricing/modifiers). Call this after the user reviews the IngestSiteFromUrl output and confirms.",
+      {
+        type: 'object' as const,
+        properties: {
+          jobId: { type: 'string', description: 'ID returned by IngestSiteFromUrl.' },
+        },
+        required: ['jobId'],
+      },
+      async (args, ctx) => {
+        const jobId = args.jobId as string;
+        if (!jobId) return this.err('Missing jobId');
+        try {
+          const job = await this.ingestionService.apply(ctx.organization.id, jobId);
+          return this.ok(`Applied ingestion draft (${(job.proposedSections as unknown[] | null)?.length ?? 0} sections). Storefront is updated but still in draft mode — set is_live: true via UpdateStorefront when ready.`);
+        } catch (err) {
+          return this.err(`Apply failed: ${(err as Error).message}`);
+        }
+      },
+    );
+
+    this.register(
+      'UploadImageFromUrl',
+      'Download an image from a public URL and re-host it on our CDN. Returns the canonical URL to use in storefront sections (hero, gallery, image_grid, etc). Use this for any image the user pastes a URL for so the storefront does not depend on third-party CDNs.',
+      {
+        type: 'object' as const,
+        properties: {
+          url: {
+            type: 'string',
+            description: 'Public http(s) URL of the source image. Max 5 MB; must be JPEG/PNG/WebP/GIF/SVG.',
+          },
+        },
+        required: ['url'],
+      },
+      async (args, ctx) => {
+        const sourceUrl = args.url as string;
+        if (!sourceUrl) return this.err('Missing url');
+        try {
+          const url = await this.uploadsService.uploadFromUrl(ctx.organization.id, sourceUrl);
+          return this.json({ url });
+        } catch (err) {
+          return this.err(`Upload failed: ${(err as Error).message}`);
+        }
       },
     );
 

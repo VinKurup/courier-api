@@ -4,9 +4,12 @@ import { McpController } from './mcp.controller';
 import { FeedbackModule } from '../feedback/feedback.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { DispatchModule } from '../dispatch/dispatch.module';
+import { UploadsModule } from '../uploads/uploads.module';
+import { IngestionModule } from '../storefronts/ingestion/ingestion.module';
+import { StorefrontsModule } from '../storefronts/storefronts.module';
 
 @Module({
-  imports: [FeedbackModule, PrismaModule, DispatchModule],
+  imports: [FeedbackModule, PrismaModule, DispatchModule, UploadsModule, IngestionModule, StorefrontsModule],
   controllers: [McpController],
   providers: [McpService],
   exports: [McpService],

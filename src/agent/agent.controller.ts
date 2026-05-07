@@ -1,15 +1,4 @@
-import {
-  Controller,
-  Get,
-  Post,
-  Patch,
-  Body,
-  Param,
-  Req,
-  Res,
-  NotFoundException,
-  HttpCode,
-} from '@nestjs/common';
+import { Controller, Get, Post, Patch, Body, Param, Req, Res, NotFoundException, HttpCode } from '@nestjs/common';
 import { ApiOperation, ApiProduces, ApiResponse } from '@nestjs/swagger';
 import * as Sentry from '@sentry/nestjs';
 import type { Request, Response } from 'express';
@@ -122,7 +111,11 @@ export class AgentController {
   /** Create a new agent chat session */
   @Post('sessions')
   async createSession(@Req() req: Request, @Body() body: { name: string }): Promise<ChatSession> {
-    return this.agentService.createSession(req.organization!.id, req.user!.id, body.name) as unknown as Promise<ChatSession>;
+    return this.agentService.createSession(
+      req.organization!.id,
+      req.user!.id,
+      body.name,
+    ) as unknown as Promise<ChatSession>;
   }
 
   /** List agent chat sessions for the current user */

@@ -14,6 +14,8 @@ import { SentryGlobalFilter } from '@sentry/nestjs/setup';
 import { QueuesModule } from './queues/queues.module';
 import { BillingModule } from './billing/billing.module';
 import { RestaurantsModule } from './restaurants/restaurants.module';
+import { StorefrontsModule } from './storefronts/storefronts.module';
+import { UploadsModule } from './uploads/uploads.module';
 import { DispatchModule } from './dispatch/dispatch.module';
 import { PaymentsModule } from './payments/payments.module';
 import { ApiKeysModule } from './api-keys/api-keys.module';
@@ -22,6 +24,7 @@ import { McpModule } from './mcp/mcp.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
 import { FeedbackModule } from './feedback/feedback.module';
 import { DoorDashModule } from './doordash/doordash.module';
+import { UberDirectModule } from './uber-direct/uber-direct.module';
 import { ShopperModule } from './shopper/shopper.module';
 
 @Module({
@@ -44,8 +47,11 @@ import { ShopperModule } from './shopper/shopper.module';
     QueuesModule,
     BillingModule,
     RestaurantsModule,
+    StorefrontsModule,
+    UploadsModule,
     DispatchModule,
     DoorDashModule,
+    UberDirectModule,
     PaymentsModule,
     ApiKeysModule,
     AgentModule,

@@ -15,7 +15,7 @@ export class DispatchProcessor extends WorkerHost {
   async process(job: Job): Promise<void> {
     switch (job.name) {
       case 'create-delivery':
-        await this.dispatchService.createDoorDashDelivery(job.data.orderId);
+        await this.dispatchService.createCourierDelivery(job.data.orderId);
         break;
       default:
         this.logger.warn(`Unknown job type: ${job.name}`);

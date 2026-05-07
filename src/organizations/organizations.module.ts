@@ -5,9 +5,10 @@ import { BrandController } from './brand.controller';
 import { PrismaModule } from 'src/prisma/prisma.module';
 import { StorageModule } from 'src/storage/storage.module';
 import { RestaurantsModule } from 'src/restaurants/restaurants.module';
+import { StorefrontsModule } from 'src/storefronts/storefronts.module';
 
 @Module({
-  imports: [PrismaModule, StorageModule, RestaurantsModule],
+  imports: [PrismaModule, StorageModule, RestaurantsModule, StorefrontsModule],
   controllers: [OrganizationsController, BrandController],
   providers: [OrganizationsService],
   exports: [OrganizationsService],

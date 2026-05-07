@@ -19,6 +19,7 @@ import { Roles } from 'src/auth/roles.decorator';
 import { OrganizationsService } from './organizations.service';
 import { StorageService } from 'src/storage/storage.service';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { CustomDomainService } from 'src/storefronts/custom-domain.service';
 
 class BrandResponse {
   @ApiProperty({ type: Object, nullable: true })
@@ -50,6 +51,7 @@ export class BrandController {
     private readonly organizationsService: OrganizationsService,
     private readonly storageService: StorageService,
     private readonly prisma: PrismaService,
+    private readonly customDomainService: CustomDomainService,
   ) {}
 
   /** Get the org's brand settings */
@@ -206,6 +208,116 @@ export class BrandController {
       },
       update: data,
     });
+  }
+
+  // ─── Custom domain (Cloudflare for SaaS) ─────────────────────────────────
+
+  /**
+   * Connect a custom domain to this org's storefront. Registers the hostname
+   * with Cloudflare for SaaS and persists the CF hostname ID + status. Returns
+   * the CNAME instructions the restaurant needs to set at their DNS provider.
+   */
+  @Post('storefront/custom-domain')
+  @Roles('org:admin')
+  async connectCustomDomain(@Req() req: Request, @Body() body: { domain?: string }) {
+    const domain = body.domain?.trim().toLowerCase();
+    if (!domain) throw new BadRequestException('Missing "domain"');
+    if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) {
+      throw new BadRequestException('Invalid domain format');
+    }
+    if (!this.customDomainService.isConfigured()) {
+      throw new BadRequestException(
+        'Cloudflare for SaaS is not configured on this server (CF_ZONE_ID, CF_API_TOKEN, CF_FALLBACK_HOSTNAME).',
+      );
+    }
+
+    const orgId = req.organization!.id;
+    const result = await this.customDomainService.register(domain);
+
+    await this.prisma.storefront.upsert({
+      where: { organizationId: orgId },
+      create: {
+        organizationId: orgId,
+        subdomain: orgId,
+        customDomain: domain,
+        customDomainCfHostnameId: result.cfHostnameId,
+        customDomainStatus: result.status.phase,
+        customDomainCheckedAt: new Date(),
+      },
+      update: {
+        customDomain: domain,
+        customDomainCfHostnameId: result.cfHostnameId,
+        customDomainStatus: result.status.phase,
+        customDomainCheckedAt: new Date(),
+      },
+    });
+
+    return {
+      domain,
+      status: result.status,
+      instructions: {
+        recordType: 'CNAME',
+        name: domain,
+        target: result.cnameTarget,
+        ttl: 'Auto',
+        note: `At your DNS provider, add a CNAME record from ${domain} to ${result.cnameTarget}. SSL is provisioned automatically once DNS resolves; allow up to 15 minutes.`,
+      },
+    };
+  }
+
+  /** Re-poll Cloudflare for current cert status; persist if it changed. */
+  @Get('storefront/custom-domain/status')
+  async getCustomDomainStatus(@Req() req: Request) {
+    const orgId = req.organization!.id;
+    const sf = await this.prisma.storefront.findUnique({ where: { organizationId: orgId } });
+    if (!sf?.customDomain || !sf.customDomainCfHostnameId) {
+      return { connected: false };
+    }
+    if (!this.customDomainService.isConfigured()) {
+      return { connected: true, domain: sf.customDomain, status: { phase: sf.customDomainStatus } };
+    }
+
+    const status = await this.customDomainService.getStatus(sf.customDomainCfHostnameId);
+    if (status.phase !== sf.customDomainStatus) {
+      await this.prisma.storefront.update({
+        where: { organizationId: orgId },
+        data: { customDomainStatus: status.phase, customDomainCheckedAt: new Date() },
+      });
+    }
+    return {
+      connected: true,
+      domain: sf.customDomain,
+      status,
+      cnameTarget: this.customDomainService.cnameTarget(),
+    };
+  }
+
+  /** Remove the CF hostname registration and clear the local fields. */
+  @Delete('storefront/custom-domain')
+  @Roles('org:admin')
+  async disconnectCustomDomain(@Req() req: Request) {
+    const orgId = req.organization!.id;
+    const sf = await this.prisma.storefront.findUnique({ where: { organizationId: orgId } });
+    if (!sf?.customDomainCfHostnameId) return { disconnected: false };
+
+    if (this.customDomainService.isConfigured()) {
+      try {
+        await this.customDomainService.unregister(sf.customDomainCfHostnameId);
+      } catch {
+        // Continue clearing local state even if CF cleanup fails — operator can retry.
+      }
+    }
+
+    await this.prisma.storefront.update({
+      where: { organizationId: orgId },
+      data: {
+        customDomain: null,
+        customDomainCfHostnameId: null,
+        customDomainStatus: null,
+        customDomainCheckedAt: null,
+      },
+    });
+    return { disconnected: true };
   }
 
   private getExtension(filename: string): string {

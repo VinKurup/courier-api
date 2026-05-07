@@ -6,8 +6,21 @@ import { Order, OrderStatus, OrderType, DeliveryOffsetMode, Restaurant } from 's
 import { CreateOrderDto } from './dto/create-order.dto';
 import { DISPATCH_QUEUE } from 'src/queues/queues.module';
 import { DoorDashService } from 'src/doordash/doordash.service';
+import { UberDirectService } from 'src/uber-direct/uber-direct.service';
 
 const DEFAULT_MAX_DELIVERY_RADIUS_KM = 10;
+
+/**
+ * Active courier provider, selected at boot via `COURIER_PROVIDER` env var.
+ * Defaults to DoorDash so existing deployments keep working unchanged. Set
+ * `COURIER_PROVIDER=uber_direct` to route quotes/dispatches through Uber Direct
+ * (the unblocker while DoorDash partnership approval is pending).
+ *
+ * Both providers expose the same surface (getQuote / createDelivery), so
+ * DispatchService stays provider-agnostic; only the picked instance differs.
+ */
+type CourierProvider = 'doordash' | 'uber_direct';
+type CourierService = Pick<DoorDashService, 'getQuote' | 'createDelivery'>;
 
 export interface DeliveryQuoteResult {
   available: boolean;
@@ -24,12 +37,28 @@ export interface DeliveryQuoteResult {
 @Injectable()
 export class DispatchService {
   private readonly logger = new Logger(DispatchService.name);
+  private readonly courierProvider: CourierProvider;
 
   constructor(
     private prisma: PrismaService,
     private doorDashService: DoorDashService,
+    private uberDirectService: UberDirectService,
     @InjectQueue(DISPATCH_QUEUE) private dispatchQueue: Queue,
-  ) {}
+  ) {
+    const raw = (process.env.COURIER_PROVIDER ?? 'doordash').toLowerCase();
+    if (raw !== 'doordash' && raw !== 'uber_direct') {
+      this.logger.warn(`Unknown COURIER_PROVIDER=${raw}; falling back to doordash.`);
+      this.courierProvider = 'doordash';
+    } else {
+      this.courierProvider = raw;
+    }
+    this.logger.log(`Courier provider: ${this.courierProvider}`);
+  }
+
+  /** Resolve the active courier (uber_direct or doordash) for quotes/dispatch. */
+  private courier(): CourierService {
+    return this.courierProvider === 'uber_direct' ? this.uberDirectService : this.doorDashService;
+  }
 
   /**
    * Get a delivery fee quote from DoorDash and apply the restaurant's offset policy
@@ -59,7 +88,7 @@ export class DispatchService {
 
     let quote;
     try {
-      quote = await this.doorDashService.getQuote({
+      quote = await this.courier().getQuote({
         externalDeliveryId: `quote_${restaurantId}_${Date.now()}`,
         pickupAddress: this.buildAddress(restaurant),
         dropoffAddress: deliveryAddress,
@@ -68,7 +97,9 @@ export class DispatchService {
         orderValueInCents: subtotalInCents,
       });
     } catch (err) {
-      this.logger.warn(`DoorDash quote failed for restaurant ${restaurantId}: ${(err as Error).message}`);
+      this.logger.warn(
+        `Courier (${this.courierProvider}) quote failed for restaurant ${restaurantId}: ${(err as Error).message}`,
+      );
       return this.unavailable('courier_unavailable', distanceKm);
     }
 
@@ -223,22 +254,23 @@ export class DispatchService {
   }
 
   /**
-   * Create a DoorDash Drive delivery for a paid order. Called from the dispatch
-   * BullMQ worker. On 5xx errors throws to trigger BullMQ retry; on 4xx errors
-   * marks the order CANCELLED (caller should refund).
+   * Create a courier delivery for a paid order via the active provider
+   * (DoorDash or Uber Direct, selected by COURIER_PROVIDER). Called from the
+   * dispatch BullMQ worker. On 5xx errors throws to trigger BullMQ retry; on
+   * 4xx errors marks the order CANCELLED (caller should refund).
    */
-  async createDoorDashDelivery(orderId: string): Promise<void> {
+  async createCourierDelivery(orderId: string): Promise<void> {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
       include: { restaurant: true, items: true },
     });
     if (!order) {
-      this.logger.warn(`createDoorDashDelivery: order ${orderId} not found`);
+      this.logger.warn(`createCourierDelivery: order ${orderId} not found`);
       return;
     }
     if (order.type !== OrderType.DELIVERY) return;
     if (order.courierExternalId) {
-      // Already dispatched to DoorDash — idempotent skip.
+      // Already dispatched — idempotent skip.
       return;
     }
     if (!order.deliveryAddress) {
@@ -247,7 +279,7 @@ export class DispatchService {
     }
 
     try {
-      const result = await this.doorDashService.createDelivery({
+      const result = await this.courier().createDelivery({
         externalDeliveryId: order.id,
         pickupAddress: this.buildAddress(order.restaurant),
         pickupBusinessName: order.restaurant.name,
@@ -271,7 +303,7 @@ export class DispatchService {
           confirmedAt: new Date(),
         },
       });
-      this.logger.log(`Order ${order.id} dispatched to DoorDash (${result.externalDeliveryId})`);
+      this.logger.log(`Order ${order.id} dispatched to ${this.courierProvider} (${result.externalDeliveryId})`);
     } catch (err) {
       // BadRequestException = 4xx (permanent) — give up and cancel; ServiceUnavailableException = 5xx — rethrow for BullMQ retry.
       const status = (err as { status?: number }).status;
@@ -284,7 +316,9 @@ export class DispatchService {
             cancellationReason: `Courier unavailable: ${(err as Error).message}`,
           },
         });
-        this.logger.error(`Order ${order.id} cancelled — DoorDash rejected delivery: ${(err as Error).message}`);
+        this.logger.error(
+          `Order ${order.id} cancelled — ${this.courierProvider} rejected delivery: ${(err as Error).message}`,
+        );
         return;
       }
       throw err;

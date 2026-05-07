@@ -9,6 +9,8 @@ import { OperatorsService } from 'src/operators/operators.service';
 import { OrganizationsService } from 'src/organizations/organizations.service';
 import { DoorDashService } from 'src/doordash/doordash.service';
 import type { DoorDashWebhookEvent } from 'src/doordash/doordash.types';
+import { UberDirectService } from 'src/uber-direct/uber-direct.service';
+import type { UberDirectWebhookEvent } from 'src/uber-direct/uber-direct.types';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 interface ClerkWebhookEvent {
@@ -27,6 +29,7 @@ export class WebhooksController {
     private readonly operatorsService: OperatorsService,
     private readonly organizationsService: OrganizationsService,
     private readonly doorDashService: DoorDashService,
+    private readonly uberDirectService: UberDirectService,
     private readonly prisma: PrismaService,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {}
@@ -67,6 +70,49 @@ export class WebhooksController {
 
     this.logger.log(`DoorDash webhook: ${event.event_name} (${event.external_delivery_id})`);
     await this.doorDashService.handleEvent(event);
+    return { received: true };
+  }
+
+  /**
+   * Uber Direct sends delivery status updates here. Idempotent on event_id.
+   * Signature header is `X-Postmates-Signature` (legacy header retained from
+   * the Postmates platform that powers Uber Direct).
+   */
+  @Post('uber-direct')
+  @Public()
+  async handleUberDirectWebhook(
+    @Req() req: RawBodyRequest<Request>,
+    @Headers('x-postmates-signature') signature: string,
+  ): Promise<{ received: true }> {
+    const rawBody = req.rawBody;
+    if (!rawBody) {
+      throw new BadRequestException('Missing raw body');
+    }
+
+    if (!this.uberDirectService.verifyWebhookSignature(rawBody, signature)) {
+      throw new BadRequestException('Invalid Uber Direct webhook signature');
+    }
+
+    let event: UberDirectWebhookEvent;
+    try {
+      event = JSON.parse(rawBody.toString('utf8')) as UberDirectWebhookEvent;
+    } catch {
+      throw new BadRequestException('Malformed Uber Direct webhook payload');
+    }
+
+    if (event.event_id) {
+      const cacheKey = `uber_direct_event:${event.event_id}`;
+      const seen = await this.cache.get<boolean>(cacheKey);
+      if (seen) {
+        this.logger.debug(`Duplicate Uber Direct event ${event.event_id} ignored`);
+        return { received: true };
+      }
+      await this.cache.set(cacheKey, true, 24 * 60 * 60 * 1000);
+    }
+
+    const subject = event.data?.id ?? event.delivery_id ?? 'unknown';
+    this.logger.log(`Uber Direct webhook: ${event.event_type} (${subject})`);
+    await this.uberDirectService.handleEvent(event);
     return { received: true };
   }
 

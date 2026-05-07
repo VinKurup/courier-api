@@ -6,10 +6,11 @@ import { PrismaModule } from 'src/prisma/prisma.module';
 import { QueuesModule } from 'src/queues/queues.module';
 import { RestaurantsModule } from 'src/restaurants/restaurants.module';
 import { DoorDashModule } from 'src/doordash/doordash.module';
+import { UberDirectModule } from 'src/uber-direct/uber-direct.module';
 import { AuthModule } from 'src/auth/auth.module';
 
 @Module({
-  imports: [PrismaModule, QueuesModule, RestaurantsModule, DoorDashModule, AuthModule],
+  imports: [PrismaModule, QueuesModule, RestaurantsModule, DoorDashModule, UberDirectModule, AuthModule],
   controllers: [DispatchController],
   providers: [DispatchService, DispatchProcessor],
   exports: [DispatchService],
