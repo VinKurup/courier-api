@@ -1,5 +1,5 @@
-import { IsString, IsNotEmpty, IsNumber, IsOptional, IsBoolean, IsEnum } from 'class-validator';
-import { DeliveryOffsetMode } from 'src/generated/prisma/client';
+import { ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString } from 'class-validator';
+import { DeliveryOffsetMode, PaymentMethod } from 'src/generated/prisma/client';
 
 /**
  * Restaurant creation payload. The platform fills several fields that
@@ -73,4 +73,13 @@ export class CreateRestaurantDto {
   @IsNumber()
   @IsOptional()
   deliveryOffsetAmountInCents?: number;
+
+  // Customer-facing payment methods this restaurant accepts at checkout.
+  // Must contain at least one; the storefront filters its UI against this.
+  @IsArray()
+  @IsEnum(PaymentMethod, { each: true })
+  @ArrayMinSize(1)
+  @ArrayUnique()
+  @IsOptional()
+  acceptedPaymentMethods?: PaymentMethod[];
 }

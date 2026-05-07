@@ -209,6 +209,7 @@ export class DispatchService {
           totalInCents: dto.totalInCents,
           notes: dto.notes,
           scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : null,
+          paymentMethod: dto.paymentMethod,
           items: {
             create: dto.items.map((item) => {
               const modifierTotal = (item.modifiers ?? []).reduce(

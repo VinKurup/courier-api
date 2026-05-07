@@ -4,7 +4,7 @@ import type { Request } from 'express';
 import { Public } from 'src/auth/public.decorator';
 import { Roles } from 'src/auth/roles.decorator';
 import { PaymentsService } from './payments.service';
-import { CreateCheckoutDto } from './dto/create-checkout.dto';
+import { CreateOrderDto } from 'src/dispatch/dto/create-order.dto';
 import { ConnectOnboardingDto } from './dto/connect-onboarding.dto';
 
 @Controller('payments')
@@ -13,11 +13,15 @@ export class PaymentsController {
 
   constructor(private readonly paymentsService: PaymentsService) {}
 
-  /** Create a Stripe Checkout Session for an order (called from any storefront) */
+  /**
+   * Storefront customer checkout. Creates the order; for ONLINE returns a
+   * PaymentIntent client_secret for the Stripe Payment Element to confirm.
+   * For IN_STORE returns just the order id (no Stripe call).
+   */
   @Post('checkout')
   @Public()
-  async createCheckout(@Body() dto: CreateCheckoutDto) {
-    return this.paymentsService.createCheckoutSession(dto.order, dto.successUrl, dto.cancelUrl);
+  async checkout(@Body() dto: CreateOrderDto) {
+    return this.paymentsService.checkout(dto);
   }
 
   /** Start Stripe Connect onboarding for the current restaurant org */

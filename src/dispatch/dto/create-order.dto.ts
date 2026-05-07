@@ -9,7 +9,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { OrderType } from 'src/generated/prisma/client';
+import { OrderType, PaymentMethod } from 'src/generated/prisma/client';
 
 export class OrderItemModifierDto {
   @IsString()
@@ -139,4 +139,11 @@ export class CreateOrderDto {
   @IsString()
   @IsOptional()
   scheduledFor?: string; // ISO datetime
+
+  // Payment — required when going through the /payments/checkout endpoint.
+  // Optional here so internal callers (POS sync, agent flow) can still create
+  // orders without a customer-selected payment method.
+  @IsEnum(PaymentMethod)
+  @IsOptional()
+  paymentMethod?: PaymentMethod;
 }

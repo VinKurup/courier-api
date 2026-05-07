@@ -155,6 +155,10 @@ model Restaurant {
   deliveryOffsetMode          DeliveryOffsetMode @default(PASSTHROUGH)
   deliveryOffsetAmountInCents Int? // semantics depend on mode (offset amount or threshold)
 
+  // Payment config — which payment methods this restaurant accepts at checkout.
+  // Storefront filters the customer's payment options against this list.
+  acceptedPaymentMethods PaymentMethod[] @default([ONLINE, IN_STORE])
+
   updatedAt DateTime @updatedAt @db.Timestamptz
   createdAt DateTime @default(now()) @db.Timestamptz
 
@@ -310,6 +314,11 @@ enum OrderStatus {
   REFUNDED
 }
 
+enum PaymentMethod {
+  ONLINE // Paid via Stripe at checkout (PaymentIntent)
+  IN_STORE // Customer pays at the counter on pickup
+}
+
 enum PaymentStatus {
   PENDING
   AUTHORIZED
@@ -353,6 +362,7 @@ model Order {
   customerEmail String?
 
   // Payment
+  paymentMethod         PaymentMethod? // null on legacy orders; set on all new orders
   stripePaymentIntentId String?
   paidAt                DateTime? @db.Timestamptz
 

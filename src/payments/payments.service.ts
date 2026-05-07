@@ -3,7 +3,11 @@ import Stripe from 'stripe';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { DispatchService } from 'src/dispatch/dispatch.service';
 import { CreateOrderDto } from 'src/dispatch/dto/create-order.dto';
-import { PaymentStatus } from 'src/generated/prisma/client';
+import { PaymentMethod, PaymentStatus } from 'src/generated/prisma/client';
+
+export type CheckoutResult =
+  | { orderId: string; paymentMethod: 'IN_STORE' }
+  | { orderId: string; paymentMethod: 'ONLINE'; clientSecret: string; paymentIntentId: string };
 
 @Injectable()
 export class PaymentsService {
@@ -103,106 +107,70 @@ export class PaymentsService {
   }
 
   /**
-   * Create a Stripe Checkout Session for an order.
-   * The order is created immediately (paymentStatus=PENDING, dispatch deferred).
-   * On successful payment, the webhook marks it paid and kicks off dispatch.
+   * Customer checkout — creates the order and (for ONLINE) a Stripe PaymentIntent.
    *
-   * Uses Stripe Connect destination charges: the restaurant's connected account
-   * receives the funds, the platform takes its fee via application_fee_amount,
-   * and Stripe processing fees are deducted from the connected account's balance.
+   * IN_STORE: order created with paymentStatus=PENDING; customer pays at counter.
+   *           Dispatch happens immediately (no payment to wait for).
+   * ONLINE:   order created with paymentStatus=PENDING; PaymentIntent created
+   *           with metadata.orderId. Storefront confirms via Payment Element.
+   *           The webhook (`payment_intent.succeeded`) marks captured + dispatches.
+   *
+   * Uses Stripe Connect destination charges: restaurant's connected account
+   * receives the funds, platform takes no application fee in v1.
    */
-  async createCheckoutSession(
-    dto: CreateOrderDto,
-    successUrl: string,
-    cancelUrl: string,
-  ): Promise<{ checkoutUrl: string; orderId: string }> {
-    // Look up the restaurant's org to get the Connect account
+  async checkout(dto: CreateOrderDto): Promise<CheckoutResult> {
+    if (!dto.paymentMethod) {
+      throw new BadRequestException('paymentMethod is required');
+    }
+
     const restaurant = await this.prisma.restaurant.findUnique({
       where: { id: dto.restaurantId },
       include: { organization: true },
     });
     if (!restaurant) throw new NotFoundException('Restaurant not found');
-    if (!restaurant.organization.stripeConnectAccountId) {
-      throw new BadRequestException('Restaurant has not completed Stripe Connect onboarding — cannot accept payments');
+
+    // Enforce per-restaurant accepted payment methods
+    if (!restaurant.acceptedPaymentMethods.includes(dto.paymentMethod)) {
+      throw new BadRequestException(
+        `This restaurant does not accept ${dto.paymentMethod} payments`,
+      );
     }
 
-    // V1: zero platform fee. Restaurant gets 100% of the customer's payment minus Stripe processing.
-    // Revenue comes from monthly subscription billing on the platform's own Stripe account.
+    if (dto.paymentMethod === PaymentMethod.ONLINE && !restaurant.organization.stripeConnectAccountId) {
+      throw new BadRequestException('Restaurant has not completed Stripe Connect onboarding — cannot accept online payments');
+    }
+
     const order = await this.dispatchService.createOrder(dto);
 
-    // Build line items from the order for Stripe
-    const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = dto.items.map((item) => {
-      const modifierTotal = (item.modifiers ?? []).reduce((sum, m) => sum + m.priceInCents * (m.quantity ?? 1), 0);
-      return {
-        price_data: {
-          currency: 'cad',
-          product_data: { name: item.name },
-          unit_amount: item.unitPriceInCents + Math.round(modifierTotal / item.quantity),
-        },
-        quantity: item.quantity,
-      };
-    });
-
-    // Add delivery fee as a line item if charged
-    if (dto.deliveryFeeInCents && dto.deliveryFeeInCents > 0) {
-      lineItems.push({
-        price_data: {
-          currency: 'cad',
-          product_data: { name: 'Delivery fee' },
-          unit_amount: dto.deliveryFeeInCents,
-        },
-        quantity: 1,
-      });
+    if (dto.paymentMethod === PaymentMethod.IN_STORE) {
+      // Nothing to charge now — kick off dispatch immediately.
+      await this.dispatchService.dispatchOrder(order.id);
+      return { orderId: order.id, paymentMethod: 'IN_STORE' };
     }
 
-    // Add tax as a line item
-    if (dto.taxInCents && dto.taxInCents > 0) {
-      lineItems.push({
-        price_data: {
-          currency: 'cad',
-          product_data: { name: 'Tax' },
-          unit_amount: dto.taxInCents,
-        },
-        quantity: 1,
-      });
-    }
-
-    // Add tip as a line item if present
-    if (dto.tipInCents && dto.tipInCents > 0) {
-      lineItems.push({
-        price_data: {
-          currency: 'cad',
-          product_data: { name: 'Tip' },
-          unit_amount: dto.tipInCents,
-        },
-        quantity: 1,
-      });
-    }
-
-    const session = await this.stripe.checkout.sessions.create({
-      mode: 'payment',
-      line_items: lineItems,
+    // ONLINE: create PaymentIntent
+    const paymentIntent = await this.stripe.paymentIntents.create({
+      amount: dto.totalInCents,
+      currency: 'cad',
+      automatic_payment_methods: { enabled: true },
       metadata: { orderId: order.id },
-      customer_email: dto.customerEmail ?? undefined,
-      success_url: successUrl,
-      cancel_url: cancelUrl,
-      payment_intent_data: {
-        // No application_fee_amount in v1 — restaurant gets the full charge.
-        transfer_data: {
-          destination: restaurant.organization.stripeConnectAccountId,
-        },
+      receipt_email: dto.customerEmail ?? undefined,
+      // V1: zero platform fee. Restaurant gets the full charge (minus Stripe fees).
+      transfer_data: {
+        destination: restaurant.organization.stripeConnectAccountId!,
       },
     });
 
-    // Store the checkout session reference on the order
     await this.prisma.order.update({
       where: { id: order.id },
-      data: { stripePaymentIntentId: session.id },
+      data: { stripePaymentIntentId: paymentIntent.id },
     });
 
     return {
-      checkoutUrl: session.url!,
       orderId: order.id,
+      paymentMethod: 'ONLINE',
+      clientSecret: paymentIntent.client_secret!,
+      paymentIntentId: paymentIntent.id,
     };
   }
 
@@ -212,14 +180,12 @@ export class PaymentsService {
    */
   async handleWebhookEvent(event: Stripe.Event): Promise<void> {
     switch (event.type) {
-      case 'checkout.session.completed': {
-        const session = event.data.object;
-        await this.handleCheckoutCompleted(session);
+      case 'payment_intent.succeeded': {
+        await this.handlePaymentIntentSucceeded(event.data.object);
         break;
       }
-      case 'checkout.session.expired': {
-        const session = event.data.object;
-        await this.handleCheckoutExpired(session);
+      case 'payment_intent.payment_failed': {
+        await this.handlePaymentIntentFailed(event.data.object);
         break;
       }
       default:
@@ -227,42 +193,39 @@ export class PaymentsService {
     }
   }
 
-  private async handleCheckoutCompleted(session: Stripe.Checkout.Session): Promise<void> {
-    const orderId = session.metadata?.orderId;
+  private async handlePaymentIntentSucceeded(pi: Stripe.PaymentIntent): Promise<void> {
+    const orderId = pi.metadata?.orderId;
     if (!orderId) {
-      this.logger.warn('Checkout session completed without orderId in metadata');
+      this.logger.warn(`PaymentIntent ${pi.id} succeeded without orderId in metadata`);
       return;
     }
 
     const order = await this.prisma.order.findUnique({ where: { id: orderId } });
     if (!order) {
-      this.logger.warn(`Order ${orderId} not found for completed checkout`);
+      this.logger.warn(`Order ${orderId} not found for succeeded PaymentIntent ${pi.id}`);
       return;
     }
-
     if (order.paymentStatus === PaymentStatus.CAPTURED) {
       this.logger.debug(`Order ${orderId} already captured, skipping`);
       return;
     }
 
-    // Mark payment as captured
     await this.prisma.order.update({
       where: { id: orderId },
       data: {
         paymentStatus: PaymentStatus.CAPTURED,
-        stripePaymentIntentId: session.payment_intent as string,
+        stripePaymentIntentId: pi.id,
         paidAt: new Date(),
       },
     });
 
-    // Now dispatch the order
     await this.dispatchService.dispatchOrder(orderId);
 
-    this.logger.log(`Order ${orderId} paid and dispatched`);
+    this.logger.log(`Order ${orderId} paid (PaymentIntent ${pi.id}) and dispatched`);
   }
 
-  private async handleCheckoutExpired(session: Stripe.Checkout.Session): Promise<void> {
-    const orderId = session.metadata?.orderId;
+  private async handlePaymentIntentFailed(pi: Stripe.PaymentIntent): Promise<void> {
+    const orderId = pi.metadata?.orderId;
     if (!orderId) return;
 
     await this.prisma.order.update({
@@ -270,7 +233,7 @@ export class PaymentsService {
       data: { paymentStatus: PaymentStatus.FAILED },
     });
 
-    this.logger.log(`Order ${orderId} checkout expired`);
+    this.logger.log(`Order ${orderId} payment failed (PaymentIntent ${pi.id})`);
   }
 
   /**
