@@ -112,6 +112,8 @@ export class OrganizationsController {
   async createRestaurant(@Param('id') id: string, @Body() dto: CreateRestaurantDto) {
     const org = await this.organizationsService.findOne({ id });
     if (!org) throw new NotFoundException(`Organization with id ${id} not found`);
-    return this.restaurantsService.create({ ...dto, organizationId: id });
+    const restaurant = await this.restaurantsService.create({ ...dto, organizationId: id });
+    await this.restaurantsService.ensureStorefront(id, restaurant.name);
+    return restaurant;
   }
 }

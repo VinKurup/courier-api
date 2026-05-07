@@ -26,6 +26,19 @@ export class IngestionService {
    * BullMQ queue and stream progress events.
    */
   async ingest(organizationId: string, sourceUrl: string) {
+    // Ingestion ports an existing site into an existing restaurant's storefront.
+    // It does NOT create a Restaurant — that flow is handled separately (admin
+    // onboarding). Refuse here rather than silently writing a half-state where
+    // Storefront has data but the org has no Restaurant.
+    const restaurantCount = await this.prisma.restaurant.count({
+      where: { organizationId },
+    });
+    if (restaurantCount === 0) {
+      throw new Error(
+        'This org has no restaurant yet. Set up a restaurant first (name, address, hours), then run ingestion to port the existing site design.',
+      );
+    }
+
     const job = await this.prisma.ingestionJob.create({
       data: { organizationId, sourceUrl, status: 'crawling' },
     });

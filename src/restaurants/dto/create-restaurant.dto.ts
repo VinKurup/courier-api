@@ -1,6 +1,12 @@
 import { IsString, IsNotEmpty, IsNumber, IsOptional, IsBoolean, IsEnum } from 'class-validator';
 import { DeliveryOffsetMode } from 'src/generated/prisma/client';
 
+/**
+ * Restaurant creation payload. The platform fills several fields that
+ * shouldn't be a restaurant decision: lat/lng (Edmonton-center placeholder
+ * until we go multi-city + add geocoding), and delivery radius (couriers
+ * enforce their own — see DispatchService.getDeliveryQuote).
+ */
 export class CreateRestaurantDto {
   @IsString()
   @IsNotEmpty()
@@ -34,11 +40,15 @@ export class CreateRestaurantDto {
   @IsOptional()
   country?: string;
 
+  // Optional: server defaults to Edmonton city center (53.5461, -113.4938) for
+  // the pilot. When we go multi-city, swap in geocoding before insert.
   @IsNumber()
-  lat: number;
+  @IsOptional()
+  lat?: number;
 
   @IsNumber()
-  lng: number;
+  @IsOptional()
+  lng?: number;
 
   @IsString()
   @IsNotEmpty()
@@ -55,10 +65,6 @@ export class CreateRestaurantDto {
   @IsBoolean()
   @IsOptional()
   deliveryEnabled?: boolean;
-
-  @IsNumber()
-  @IsOptional()
-  maxDeliveryRadiusKm?: number;
 
   @IsEnum(DeliveryOffsetMode)
   @IsOptional()

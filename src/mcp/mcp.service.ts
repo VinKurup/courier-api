@@ -617,7 +617,6 @@ export class McpService implements OnModuleInit {
           timezone: { type: 'string' },
           is_active: { type: 'boolean' },
           delivery_enabled: { type: 'boolean' },
-          max_delivery_radius_km: { type: 'number', description: 'Max delivery distance in km. Null = platform default.' },
           delivery_offset_mode: {
             type: 'string',
             enum: ['PASSTHROUGH', 'ABSORB_ALL', 'FIXED_OFFSET', 'FREE_OVER_THRESHOLD'],
@@ -643,7 +642,6 @@ export class McpService implements OnModuleInit {
         if (args.timezone !== undefined) data.timezone = args.timezone;
         if (args.is_active !== undefined) data.isActive = args.is_active;
         if (args.delivery_enabled !== undefined) data.deliveryEnabled = args.delivery_enabled;
-        if (args.max_delivery_radius_km !== undefined) data.maxDeliveryRadiusKm = args.max_delivery_radius_km;
         if (args.delivery_offset_mode !== undefined) data.deliveryOffsetMode = args.delivery_offset_mode;
         if (args.delivery_offset_amount_in_cents !== undefined) data.deliveryOffsetAmountInCents = args.delivery_offset_amount_in_cents;
         const updated = await this.prisma.restaurant.update({ where: { id: args.restaurant_id as string }, data });

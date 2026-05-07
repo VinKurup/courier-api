@@ -2,12 +2,62 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { Prisma, Restaurant } from 'src/generated/prisma/client';
 
+// Edmonton city center — placeholder for the pilot until we add geocoding.
+// See CreateRestaurantDto + DispatchService.getDeliveryQuote for context.
+const PILOT_DEFAULT_LAT = 53.5461;
+const PILOT_DEFAULT_LNG = -113.4938;
+
+function slugify(s: string): string {
+  return s
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .slice(0, 40);
+}
+
 @Injectable()
 export class RestaurantsService {
   constructor(private prisma: PrismaService) {}
 
-  async create(data: Prisma.RestaurantUncheckedCreateInput): Promise<Restaurant> {
-    return this.prisma.restaurant.create({ data });
+  async create(data: Omit<Prisma.RestaurantUncheckedCreateInput, 'lat' | 'lng'> & {
+    lat?: number;
+    lng?: number;
+  }): Promise<Restaurant> {
+    return this.prisma.restaurant.create({
+      data: {
+        ...data,
+        lat: data.lat ?? PILOT_DEFAULT_LAT,
+        lng: data.lng ?? PILOT_DEFAULT_LNG,
+      },
+    });
+  }
+
+  /**
+   * Idempotently ensures a Storefront row exists for the org. Run after
+   * Restaurant creation so the storefront agent / custom-domain endpoints
+   * have something to upsert against. Subdomain derives from the restaurant
+   * name; on collision we append a short random suffix (bounded retry).
+   */
+  async ensureStorefront(organizationId: string, restaurantName: string) {
+    const existing = await this.prisma.storefront.findUnique({
+      where: { organizationId },
+    });
+    if (existing) return existing;
+
+    const base = slugify(restaurantName) || organizationId.slice(-8);
+    let subdomain = base;
+    for (let i = 0; i < 5; i++) {
+      const taken = await this.prisma.storefront.findUnique({
+        where: { subdomain },
+      });
+      if (!taken) break;
+      subdomain = `${base}-${Math.random().toString(36).slice(2, 6)}`;
+    }
+    return this.prisma.storefront.create({
+      data: { organizationId, subdomain, isLive: false },
+    });
   }
 
   async findAll(organizationId: string): Promise<Restaurant[]> {

@@ -8,8 +8,6 @@ import { DISPATCH_QUEUE } from 'src/queues/queues.module';
 import { DoorDashService } from 'src/doordash/doordash.service';
 import { UberDirectService } from 'src/uber-direct/uber-direct.service';
 
-const DEFAULT_MAX_DELIVERY_RADIUS_KM = 10;
-
 /**
  * Active courier provider, selected at boot via `COURIER_PROVIDER` env var.
  * Defaults to DoorDash so existing deployments keep working unchanged. Set
@@ -75,17 +73,16 @@ export class DispatchService {
     const restaurant = await this.prisma.restaurant.findUnique({ where: { id: restaurantId } });
     if (!restaurant) throw new NotFoundException('Restaurant not found');
 
-    const distanceKm = Math.round(haversine(restaurant.lat, restaurant.lng, deliveryLat, deliveryLng) * 10) / 10;
-
     if (!restaurant.deliveryEnabled) {
-      return this.unavailable('delivery_disabled', distanceKm);
+      return this.unavailable('delivery_disabled', 0);
     }
 
-    const maxRadius = restaurant.maxDeliveryRadiusKm ?? DEFAULT_MAX_DELIVERY_RADIUS_KM;
-    if (distanceKm > maxRadius) {
-      return this.unavailable('out_of_range', distanceKm);
-    }
-
+    // Couriers (DoorDash Drive, Uber Direct) enforce their own radius from the
+    // address strings. We used to do a haversine pre-check using
+    // restaurant.maxDeliveryRadiusKm, but that handed an arbitrary cap to
+    // restaurants who can't make a better decision than the courier — and the
+    // pre-check used customer lat/lng we don't actually geocode. Trust the
+    // courier's out-of-range response instead.
     let quote;
     try {
       quote = await this.courier().getQuote({
@@ -100,7 +97,13 @@ export class DispatchService {
       this.logger.warn(
         `Courier (${this.courierProvider}) quote failed for restaurant ${restaurantId}: ${(err as Error).message}`,
       );
-      return this.unavailable('courier_unavailable', distanceKm);
+      // Couriers return their own out-of-range error as a thrown exception in
+      // some SDK versions; surface that the same as any other unavailable case.
+      const reason: NonNullable<DeliveryQuoteResult['reason']> =
+        /out.of.range|too far|outside/i.test((err as Error).message)
+          ? 'out_of_range'
+          : 'courier_unavailable';
+      return this.unavailable(reason, 0);
     }
 
     const customerDeliveryLineInCents = applyOffsetPolicy(
@@ -115,7 +118,7 @@ export class DispatchService {
       courierCostInCents: quote.feeInCents,
       customerDeliveryLineInCents,
       etaMinutes: quote.etaMinutes,
-      distanceKm,
+      distanceKm: 0,
     };
   }
 
@@ -340,18 +343,6 @@ export class DispatchService {
   }
 }
 
-/** Haversine distance in km between two lat/lng points */
-function haversine(lat1: number, lng1: number, lat2: number, lng2: number): number {
-  const R = 6371;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-function toRad(deg: number): number {
-  return deg * (Math.PI / 180);
-}
 
 /**
  * Apply the restaurant's delivery-offset policy to DoorDash's quote

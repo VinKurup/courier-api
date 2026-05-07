@@ -62,12 +62,25 @@ export class RestaurantsController {
     return this.restaurantsService.getMenuCategories(restaurant.id);
   }
 
+  /**
+   * Create a Restaurant. Also ensures a Storefront row exists for the org so
+   * later flows (storefront design, custom domains) can upsert without
+   * worrying about the Restaurant↔Storefront ordering. Defaults lat/lng to
+   * Edmonton city center for the pilot — see CreateRestaurantDto.
+   */
   @Post()
-  create(@Req() req: Request, @Body() dto: CreateRestaurantDto) {
-    return this.restaurantsService.create({
+  async create(@Req() req: Request, @Body() dto: CreateRestaurantDto) {
+    const orgId = req.organization!.id;
+    const restaurant = await this.restaurantsService.create({
       ...dto,
-      organizationId: req.organization!.id,
+      lat: dto.lat ?? 53.5461,
+      lng: dto.lng ?? -113.4938,
+      // Pilot defaults: delivery on, accept passthrough courier pricing.
+      deliveryEnabled: dto.deliveryEnabled ?? true,
+      organizationId: orgId,
     });
+    await this.restaurantsService.ensureStorefront(orgId, restaurant.name);
+    return restaurant;
   }
 
   @Get()

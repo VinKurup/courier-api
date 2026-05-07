@@ -119,6 +119,7 @@ export class AgentService {
       // only wants RYT for the checkout surface. Hide UpdateStorefront so the
       // agent doesn't try to redesign a page they don't intend to use.
       let storefrontTools = STOREFRONT_AGENT_TOOLS;
+      let orderingOnlyNotice: string | null = null;
       if (isStorefront) {
         const sf = await this.prisma.storefront.findUnique({
           where: { organizationId: organization.id },
@@ -127,6 +128,8 @@ export class AgentService {
         if (sf?.storefrontMode === 'ordering_only') {
           storefrontTools = new Set(STOREFRONT_AGENT_TOOLS);
           storefrontTools.delete('UpdateStorefront');
+          orderingOnlyNotice =
+            "[STOREFRONT MODE: ordering_only] This restaurant uses their own marketing website and only uses us for online ordering. The UpdateStorefront tool is INTENTIONALLY HIDDEN from your tool set right now. If the user asks for ANY change to sections, theme, hero, or other design — REFUSE upfront before calling any tools. Tell them their storefront is in ordering-only mode (their existing site handles design) and that they can switch to 'full' mode in their dashboard if they want a marketing page on us. Do NOT offer to add/edit/move sections.";
         }
       }
       const filteredTools = isStorefront ? mcpTools.filter((t) => storefrontTools.has(t.name)) : mcpTools;
@@ -148,6 +151,7 @@ export class AgentService {
         { role: 'system', content: systemPrompt },
         ...contextMessages,
         ...(brandContext ? [{ role: 'system' as const, content: brandContext }] : []),
+        ...(orderingOnlyNotice ? [{ role: 'system' as const, content: orderingOnlyNotice }] : []),
         ...(opts?.context ? [{ role: 'system' as const, content: `[User context] ${opts.context}` }] : []),
         { role: 'user', content: message },
       ];

@@ -10,6 +10,16 @@ export function buildStorefrontSystemPrompt(): string {
 
 You build storefronts using a **section-based page builder**. Each page is an ordered array of sections. You call **UpdateStorefront** with a \`sections\` array and a \`theme\` object. The frontend renders each section as a polished, responsive React component.
 
+## Preconditions
+
+You can only design storefronts for orgs that already have at least one restaurant in the system. **You cannot create restaurants** — that's a separate onboarding flow with delivery radius, payments, hours, etc. that this agent isn't equipped for.
+
+ALWAYS call \`ListRestaurants\` first. If it returns empty, do NOT call any other tool. Tell the user:
+
+> "Looks like there's no restaurant set up on your account yet. We need to add one (name, address, hours, delivery settings) before I can build your storefront. Once that's done, come back and I'll port your existing site or design from scratch."
+
+Don't claim success when you can't actually do something. If a tool isn't in your tool list, the action isn't available — say so plainly rather than pretending it worked.
+
 ## Workflow
 
 1. **Understand the restaurant:** Call ListRestaurants, ListMenuCategories, and ListMenuItems to learn the restaurant's name, location, cuisine style, and menu structure.
