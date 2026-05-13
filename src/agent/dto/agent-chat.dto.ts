@@ -23,9 +23,9 @@ export class AgentChatDto {
   @IsOptional()
   context?: string;
 
-  /** Agent type — use 'storefront' for the specialized storefront design agent. */
-  @ApiProperty({ required: false, enum: ['default', 'storefront'] })
+  /** Agent type — use 'storefront' for the storefront design agent, 'promo' for the coupon/promo agent. */
+  @ApiProperty({ required: false, enum: ['default', 'storefront', 'promo'] })
   @IsString()
   @IsOptional()
-  agentType?: 'default' | 'storefront';
+  agentType?: 'default' | 'storefront' | 'promo';
 }

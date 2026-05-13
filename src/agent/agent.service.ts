@@ -5,6 +5,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { McpService, type McpRequestContext } from '../mcp/mcp.service';
 import type { Organization, ChatMessage as PrismaChatMessage } from 'src/generated/prisma/client';
 import { buildStorefrontSystemPrompt, STOREFRONT_AGENT_TOOLS } from './prompts/storefront.prompt';
+import { buildPromoSystemPrompt, PROMO_AGENT_TOOLS } from './prompts/promo.prompt';
+
+/** Cheap, fast model for the promo agent — schema-translation work doesn't need a frontier model. */
+const PROMO_AGENT_MODEL = 'moonshotai/kimi-k2';
 
 // ============ Types ============
 
@@ -85,7 +89,7 @@ export class AgentService {
       userId?: string;
       sessionId?: string;
       context?: string;
-      agentType?: 'default' | 'storefront';
+      agentType?: 'default' | 'storefront' | 'promo';
       abortSignal?: AbortSignal;
     },
   ): AsyncGenerator<AgentEvent> {
@@ -115,6 +119,11 @@ export class AgentService {
       // 2. Get tool definitions from MCP and convert to OpenRouter format
       const { tools: mcpTools } = await client.listTools();
       const isStorefront = opts?.agentType === 'storefront';
+      const isPromo = opts?.agentType === 'promo';
+      // Promo agent runs on a cheaper, faster model — schema translation
+      // doesn't need a frontier model and we don't want to bill operators
+      // Sonnet rates for "make a 20% off coupon."
+      const effectiveModel = isPromo ? PROMO_AGENT_MODEL : model;
       // ordering_only mode: the restaurant uses their own marketing site and
       // only wants RYT for the checkout surface. Hide UpdateStorefront so the
       // agent doesn't try to redesign a page they don't intend to use.
@@ -132,7 +141,11 @@ export class AgentService {
             "[STOREFRONT MODE: ordering_only] This restaurant uses their own marketing website and only uses us for online ordering. The UpdateStorefront tool is INTENTIONALLY HIDDEN from your tool set right now. If the user asks for ANY change to sections, theme, hero, or other design — REFUSE upfront before calling any tools. Tell them their storefront is in ordering-only mode (their existing site handles design) and that they can switch to 'full' mode in their dashboard if they want a marketing page on us. Do NOT offer to add/edit/move sections.";
         }
       }
-      const filteredTools = isStorefront ? mcpTools.filter((t) => storefrontTools.has(t.name)) : mcpTools;
+      const filteredTools = isStorefront
+        ? mcpTools.filter((t) => storefrontTools.has(t.name))
+        : isPromo
+          ? mcpTools.filter((t) => PROMO_AGENT_TOOLS.has(t.name))
+          : mcpTools;
       const orTools: ORTool[] = filteredTools.map((tool) => ({
         type: 'function' as const,
         function: {
@@ -146,7 +159,11 @@ export class AgentService {
       const brandContext = this.buildBrandContext(organization);
 
       // 5. Build messages
-      const systemPrompt = isStorefront ? buildStorefrontSystemPrompt() : this.buildSystemPrompt();
+      const systemPrompt = isStorefront
+        ? buildStorefrontSystemPrompt()
+        : isPromo
+          ? buildPromoSystemPrompt()
+          : this.buildSystemPrompt();
       const messages: ORMessage[] = [
         { role: 'system', content: systemPrompt },
         ...contextMessages,
@@ -167,7 +184,7 @@ export class AgentService {
 
         // Stream from OpenRouter — text deltas yield immediately, tool args buffered
         const llmStart = performance.now();
-        for await (const chunk of this.streamOpenRouter(messages, apiKey, model, orTools, opts?.abortSignal)) {
+        for await (const chunk of this.streamOpenRouter(messages, apiKey, effectiveModel, orTools, opts?.abortSignal)) {
           if (chunk.type === 'text_delta') {
             // Insert separator between text from different iterations
             if (firstTextInIteration && priorIterationHadText) {
@@ -200,7 +217,7 @@ export class AgentService {
         // No tool calls → persist final assistant message and stop
         if (iterationToolCalls.length === 0) {
           if (opts?.sessionId) {
-            await this.persistIteration(opts.sessionId, model, i, {
+            await this.persistIteration(opts.sessionId, effectiveModel, i, {
               content: iterationContent,
               usage: iterationUsage,
               llmDurationMs,
@@ -290,7 +307,7 @@ export class AgentService {
 
         // Persist this iteration's messages incrementally
         if (opts?.sessionId) {
-          await this.persistIteration(opts.sessionId, model, i, {
+          await this.persistIteration(opts.sessionId, effectiveModel, i, {
             content: iterationContent,
             toolCalls: toolCallMetas,
             toolResults: toolResultRows,

@@ -52,6 +52,19 @@ Rules:
 - For images: image URLs are absolute. Only include URLs that appeared in the source data.
 - Don't hallucinate menu items, hours, or testimonials. Empty/missing > made-up.`;
 
+// Some providers ignore `response_format: json_object` and wrap output in a
+// ```json ... ``` fence. Strip it before parsing. Falls back to slicing
+// from the first `{` to the last `}` if the fence isn't standard.
+function stripJsonFence(raw: string): string {
+  const s = raw.trim();
+  const fenced = s.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fenced) return fenced[1].trim();
+  const first = s.indexOf('{');
+  const last = s.lastIndexOf('}');
+  if (first !== -1 && last > first) return s.slice(first, last + 1);
+  return s;
+}
+
 @Injectable()
 export class ExtractorService {
   private readonly logger = new Logger(ExtractorService.name);
@@ -98,7 +111,7 @@ export class ExtractorService {
 
     let parsed: unknown;
     try {
-      parsed = JSON.parse(content);
+      parsed = JSON.parse(stripJsonFence(content));
     } catch (err) {
       this.logger.warn(`Extraction JSON parse failed: ${(err as Error).message}`);
       throw new Error('Extractor returned invalid JSON');

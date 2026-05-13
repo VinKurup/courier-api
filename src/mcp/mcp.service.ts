@@ -15,6 +15,7 @@ import { DispatchService } from '../dispatch/dispatch.service';
 import { UploadsService } from '../uploads/uploads.service';
 import { IngestionService } from '../storefronts/ingestion/ingestion.service';
 import { CustomDomainService } from '../storefronts/custom-domain.service';
+import { CouponsService } from '../coupons/coupons.service';
 
 export interface McpRequestContext {
   organization: Organization;
@@ -38,6 +39,7 @@ export class McpService implements OnModuleInit {
     private readonly uploadsService: UploadsService,
     private readonly ingestionService: IngestionService,
     private readonly customDomainService: CustomDomainService,
+    private readonly couponsService: CouponsService,
   ) {}
 
   onModuleInit(): void {
@@ -105,6 +107,29 @@ export class McpService implements OnModuleInit {
 
   private err(message: string): CallToolResult {
     return { content: [{ type: 'text' as const, text: message }], isError: true };
+  }
+
+  /** Coerce loosely-typed tool args into the coupon item-restrictions shape. Empty/invalid → null. */
+  private parseItemRestrictions(raw: unknown): { menuItemIds?: string[]; categoryIds?: string[] } | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const obj = raw as Record<string, unknown>;
+    const menuItemIds = Array.isArray(obj.menu_item_ids)
+      ? obj.menu_item_ids.filter((x): x is string => typeof x === 'string')
+      : undefined;
+    const categoryIds = Array.isArray(obj.category_ids)
+      ? obj.category_ids.filter((x): x is string => typeof x === 'string')
+      : undefined;
+    if (!menuItemIds?.length && !categoryIds?.length) return null;
+    return { menuItemIds, categoryIds };
+  }
+
+  /** Coerce loosely-typed tool args into the BOGO freeItem shape. */
+  private parseFreeItem(raw: unknown): { menuItemId: string; quantity: number } | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const obj = raw as Record<string, unknown>;
+    if (typeof obj.menu_item_id !== 'string' || !obj.menu_item_id) return null;
+    const quantity = typeof obj.quantity === 'number' && obj.quantity > 0 ? Math.floor(obj.quantity) : 1;
+    return { menuItemId: obj.menu_item_id, quantity };
   }
 
   /** Verify a restaurant belongs to the org. Returns restaurant or throws. */
@@ -1039,6 +1064,175 @@ export class McpService implements OnModuleInit {
         } catch (err) {
           return this.err(`Upload failed: ${(err as Error).message}`);
         }
+      },
+    );
+
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    //  COUPONS / PROMOS — Drafts (agent never writes directly)
+    //  CreateCouponDraft / UpdateCouponDraft stage a draft in the cache; the
+    //  operator confirms in the dashboard, which calls POST /v1/coupons/confirm.
+    //  The agent's tool call returns a draft preview, never a written record.
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+    this.register(
+      'ListCoupons',
+      'List existing coupons/promos for this organization. Returns active and inactive coupons with discount type, code, usage count, and expiry.',
+      {
+        type: 'object' as const,
+        properties: {},
+      },
+      async (_args, ctx) => {
+        const coupons = await this.couponsService.list(ctx.organization.id);
+        return this.json(coupons);
+      },
+    );
+
+    this.register(
+      'CreateCouponDraft',
+      'Stage a NEW coupon as a draft. Does NOT create the coupon — it returns a draft object the operator must confirm in the dashboard. Always tell the user the draft is staged and they need to click Confirm. Codes are auto-uppercased and must match /^[A-Z0-9_-]{3,32}$/. If the user did not specify a code, omit it and one will be generated. Use BOGO with free_item for "buy X get Y free" promos. Use item_restrictions to scope the discount to specific menu items or categories.',
+      {
+        type: 'object' as const,
+        properties: {
+          code: {
+            type: 'string',
+            description: 'Customer-facing code, e.g. WELCOME20. Optional — auto-generated if omitted.',
+          },
+          description: {
+            type: 'string',
+            description: 'Internal note about what this promo is for (not shown to customers).',
+          },
+          discount_type: {
+            type: 'string',
+            enum: ['PERCENTAGE', 'FIXED_AMOUNT', 'BOGO'],
+            description: 'PERCENTAGE = % off subtotal. FIXED_AMOUNT = flat dollars off (in cents). BOGO = buy-X-get-Y; pair with free_item.',
+          },
+          discount_value: {
+            type: 'number',
+            description: 'For PERCENTAGE: integer 1-100 (20 = 20% off). For FIXED_AMOUNT: cents (1000 = $10.00). For BOGO: integer 1-100 (% off the free item; use 100 for "free").',
+          },
+          min_order_in_cents: {
+            type: 'number',
+            description: 'Minimum subtotal in cents required to redeem. Optional.',
+          },
+          max_usages: {
+            type: 'number',
+            description: 'Total redemptions allowed before the coupon stops working. Optional (null = unlimited).',
+          },
+          per_customer_limit: {
+            type: 'number',
+            description: 'How many times a single customer may redeem. Default 1 unless the user explicitly says otherwise.',
+          },
+          item_restrictions: {
+            type: 'object',
+            description: 'Restricts which items the discount applies to. Omit for whole-order discounts. menuItemIds and categoryIds must be valid IDs from this org.',
+            properties: {
+              menu_item_ids: { type: 'array', items: { type: 'string' } },
+              category_ids: { type: 'array', items: { type: 'string' } },
+            },
+          },
+          free_item: {
+            type: 'object',
+            description: 'For BOGO only — identifies the discounted item. Required when discount_type is BOGO.',
+            properties: {
+              menu_item_id: { type: 'string' },
+              quantity: { type: 'number', description: 'How many of this item are discounted. Default 1.' },
+            },
+            required: ['menu_item_id'],
+          },
+          starts_at: {
+            type: 'string',
+            description: 'ISO-8601 datetime when the promo becomes redeemable. Optional (default: immediately).',
+          },
+          expires_at: {
+            type: 'string',
+            description: 'ISO-8601 datetime when the promo stops working. Encourage the user to set one.',
+          },
+        },
+        required: ['discount_type', 'discount_value'],
+      },
+      async (args, ctx) => {
+        const draft = await this.couponsService.createDraft(ctx.organization.id, {
+          code: args.code as string | undefined,
+          description: args.description as string | undefined,
+          discountType: args.discount_type as 'PERCENTAGE' | 'FIXED_AMOUNT' | 'BOGO',
+          discountValue: Number(args.discount_value),
+          minOrderInCents: args.min_order_in_cents != null ? Number(args.min_order_in_cents) : undefined,
+          maxUsages: args.max_usages != null ? Number(args.max_usages) : undefined,
+          perCustomerLimit: args.per_customer_limit != null ? Number(args.per_customer_limit) : undefined,
+          itemRestrictions: this.parseItemRestrictions(args.item_restrictions),
+          freeItem: this.parseFreeItem(args.free_item),
+          startsAt: (args.starts_at as string | undefined) ?? undefined,
+          expiresAt: (args.expires_at as string | undefined) ?? undefined,
+        });
+        return this.json(draft);
+      },
+    );
+
+    this.register(
+      'UpdateCouponDraft',
+      'Stage an UPDATE to an existing coupon as a draft. Does NOT modify the coupon — it returns a draft the operator must confirm. Use when the user asks to tweak an existing promo ("change WELCOME20 to expire end of June"). Pass coupon_id of the existing record. Only fields you provide are changed; other fields keep their existing values.',
+      {
+        type: 'object' as const,
+        properties: {
+          coupon_id: { type: 'string', description: 'ID of the existing coupon to update' },
+          code: { type: 'string', description: 'New code, optional. Same format rules as CreateCouponDraft.' },
+          description: { type: 'string' },
+          discount_type: { type: 'string', enum: ['PERCENTAGE', 'FIXED_AMOUNT', 'BOGO'] },
+          discount_value: { type: 'number' },
+          min_order_in_cents: { type: 'number' },
+          max_usages: { type: 'number' },
+          per_customer_limit: { type: 'number' },
+          item_restrictions: {
+            type: 'object',
+            properties: {
+              menu_item_ids: { type: 'array', items: { type: 'string' } },
+              category_ids: { type: 'array', items: { type: 'string' } },
+            },
+          },
+          free_item: {
+            type: 'object',
+            properties: {
+              menu_item_id: { type: 'string' },
+              quantity: { type: 'number' },
+            },
+            required: ['menu_item_id'],
+          },
+          starts_at: { type: 'string' },
+          expires_at: { type: 'string' },
+        },
+        required: ['coupon_id'],
+      },
+      async (args, ctx) => {
+        const couponId = args.coupon_id as string;
+        const existing = await this.prisma.coupon.findFirst({
+          where: { id: couponId, organizationId: ctx.organization.id },
+        });
+        if (!existing) return this.err('Coupon not found');
+
+        const newRestrictions = args.item_restrictions !== undefined
+          ? this.parseItemRestrictions(args.item_restrictions)
+          : (existing.itemRestrictions as { menuItemIds?: string[]; categoryIds?: string[] } | null);
+        const newFreeItem = args.free_item !== undefined
+          ? this.parseFreeItem(args.free_item)
+          : (existing.freeItem as { menuItemId: string; quantity: number } | null);
+
+        const draft = await this.couponsService.createDraft(ctx.organization.id, {
+          updateOfCouponId: existing.id,
+          code: (args.code as string | undefined) ?? existing.code,
+          description: (args.description as string | undefined) ?? existing.description ?? undefined,
+          discountType: (args.discount_type as 'PERCENTAGE' | 'FIXED_AMOUNT' | 'BOGO') ?? existing.discountType,
+          discountValue: args.discount_value != null ? Number(args.discount_value) : existing.discountValue,
+          minOrderInCents:
+            args.min_order_in_cents != null ? Number(args.min_order_in_cents) : existing.minOrderInCents,
+          maxUsages: args.max_usages != null ? Number(args.max_usages) : existing.maxUsages,
+          perCustomerLimit:
+            args.per_customer_limit != null ? Number(args.per_customer_limit) : existing.perCustomerLimit,
+          itemRestrictions: newRestrictions,
+          freeItem: newFreeItem,
+          startsAt: (args.starts_at as string | undefined) ?? existing.startsAt?.toISOString() ?? undefined,
+          expiresAt: (args.expires_at as string | undefined) ?? existing.expiresAt?.toISOString() ?? undefined,
+        });
+        return this.json(draft);
       },
     );
 

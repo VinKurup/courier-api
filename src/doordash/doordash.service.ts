@@ -3,6 +3,7 @@ import * as jwt from 'jsonwebtoken';
 import * as crypto from 'crypto';
 import axios, { AxiosError, AxiosInstance } from 'axios';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { LoyaltyService } from 'src/loyalty/loyalty.service';
 import { OrderStatus } from 'src/generated/prisma/client';
 import {
   QuoteParams,
@@ -25,7 +26,10 @@ export class DoorDashService {
   private readonly webhookSecret: string;
   private readonly http: AxiosInstance;
 
-  constructor(private prisma: PrismaService) {
+  constructor(
+    private prisma: PrismaService,
+    private loyalty: LoyaltyService,
+  ) {
     this.developerId = process.env.DOORDASH_DEVELOPER_ID ?? '';
     this.keyId = process.env.DOORDASH_KEY_ID ?? '';
     this.signingSecret = process.env.DOORDASH_SIGNING_SECRET ?? '';
@@ -134,26 +138,35 @@ export class DoorDashService {
   }
 
   /**
-   * On DELIVERED: increment per-store loyalty for signed-in shoppers (1 point
-   * per dollar of subtotal). Guests have `Customer.accountId = null` and skip.
+   * On DELIVERED: bump customer order/spend aggregates and delegate loyalty
+   * accrual to LoyaltyService. Guests (no Customer row or no accountId) skip
+   * loyalty but still aren't tracked as customers.
    */
   private async creditLoyaltyOnDelivery(orderId: string): Promise<void> {
     const fresh = await this.prisma.order.findUnique({
       where: { id: orderId },
-      select: { subtotalInCents: true, customer: { select: { id: true, accountId: true } } },
+      select: {
+        subtotalInCents: true,
+        restaurant: { select: { organizationId: true } },
+        customer: { select: { id: true, accountId: true } },
+      },
     });
     if (!fresh?.customer?.accountId) return;
 
-    const points = Math.floor(fresh.subtotalInCents / 100);
     await this.prisma.customer.update({
       where: { id: fresh.customer.id },
       data: {
-        loyaltyPoints: { increment: points },
         totalOrders: { increment: 1 },
         totalSpentInCents: { increment: fresh.subtotalInCents },
       },
     });
-    this.logger.log(`Credited ${points} loyalty point(s) to customer ${fresh.customer.id} for order ${orderId}`);
+
+    await this.loyalty.creditOrderEarn({
+      organizationId: fresh.restaurant.organizationId,
+      customerId: fresh.customer.id,
+      orderId,
+      subtotalInCents: fresh.subtotalInCents,
+    });
   }
 
   // ─── Helpers ───────────────────────────────────────────────────────────────

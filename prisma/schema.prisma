@@ -44,6 +44,7 @@ model Organization {
   modifierGroups   ModifierGroup[]
   customers        Customer[]
   coupons          Coupon[]
+  loyaltyProgram   LoyaltyProgram?
   storefront       Storefront?
 }
 
@@ -386,8 +387,9 @@ model Order {
   createdAt          DateTime  @default(now()) @db.Timestamptz
   updatedAt          DateTime  @updatedAt @db.Timestamptz
 
-  items        OrderItem[]
-  couponUsages CouponUsage[]
+  items                OrderItem[]
+  couponUsages         CouponUsage[]
+  loyaltyTransactions  LoyaltyTransaction[]
 
   @@unique([restaurantId, orderNumber])
   @@index([restaurantId])
@@ -447,8 +449,9 @@ model Customer {
   updatedAt         DateTime     @updatedAt @db.Timestamptz
   createdAt         DateTime     @default(now()) @db.Timestamptz
 
-  orders    Order[]
-  addresses CustomerAddress[]
+  orders               Order[]
+  addresses            CustomerAddress[]
+  loyaltyTransactions  LoyaltyTransaction[]
 
   @@unique([organizationId, phone])
   @@index([organizationId])
@@ -523,6 +526,7 @@ model OperatingException {
 enum DiscountType {
   PERCENTAGE
   FIXED_AMOUNT
+  BOGO // Buy-X-get-Y. discountValue = % off the freeItem (typically 100). freeItem identifies what's discounted.
 }
 
 model Coupon {
@@ -532,11 +536,16 @@ model Coupon {
   code             String
   description      String?
   discountType     DiscountType
-  discountValue    Int // 10 for 10% or 1000 for $10.00
+  discountValue    Int // PERCENTAGE: 1-100 (% off). FIXED_AMOUNT: cents. BOGO: 1-100 (% off freeItem).
   minOrderInCents  Int?
   maxUsages        Int? // null = unlimited
   usageCount       Int          @default(0)
   perCustomerLimit Int? // null = unlimited per customer
+  // Restricts which items the discount applies to. null = whole-order discount (current default).
+  // Shape: { menuItemIds?: string[]; categoryIds?: string[] }
+  itemRestrictions Json?
+  // For BOGO only: identifies the discounted item. Shape: { menuItemId: string; quantity: number }
+  freeItem         Json?
   startsAt         DateTime?    @db.Timestamptz
   expiresAt        DateTime?    @db.Timestamptz
   isActive         Boolean      @default(true)
@@ -559,6 +568,46 @@ model CouponUsage {
   createdAt     DateTime @default(now()) @db.Timestamptz
 
   @@index([couponId])
+  @@index([orderId])
+}
+
+// ─── Loyalty ────────────────────────────────────────────────────────────────
+
+// Per-organization loyalty program config. 1:1 with Organization. Created
+// lazily — orgs without a row have no active program.
+model LoyaltyProgram {
+  id                          String       @id @default(cuid())
+  organizationId              String       @unique
+  organization                Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name                        String       @default("Rewards")
+  isActive                    Boolean      @default(false)
+  earnRatePointsPerDollar     Int          @default(1) // points awarded per $1 of subtotal
+  redemptionRateCentsPerPoint Int          @default(1) // 1 = 100 pts → $1; 5 = 100 pts → $5
+  minRedemptionPoints         Int          @default(100)
+  updatedAt                   DateTime     @updatedAt @db.Timestamptz
+  createdAt                   DateTime     @default(now()) @db.Timestamptz
+}
+
+enum LoyaltyTransactionReason {
+  ORDER_EARN
+  REDEMPTION
+  ADJUSTMENT
+}
+
+// Append-only ledger of point changes per customer. Customer.loyaltyPoints
+// is the running balance; this table is the audit trail.
+model LoyaltyTransaction {
+  id         String                   @id @default(cuid())
+  customerId String
+  customer   Customer                 @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  delta      Int // signed: + earn, - redeem
+  reason     LoyaltyTransactionReason
+  orderId    String?
+  order      Order?                   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  note       String?
+  createdAt  DateTime                 @default(now()) @db.Timestamptz
+
+  @@index([customerId])
   @@index([orderId])
 }
 

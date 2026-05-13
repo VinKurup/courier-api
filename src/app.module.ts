@@ -26,6 +26,8 @@ import { FeedbackModule } from './feedback/feedback.module';
 import { DoorDashModule } from './doordash/doordash.module';
 import { UberDirectModule } from './uber-direct/uber-direct.module';
 import { ShopperModule } from './shopper/shopper.module';
+import { CouponsModule } from './coupons/coupons.module';
+import { LoyaltyModule } from './loyalty/loyalty.module';
 
 @Module({
   imports: [
@@ -59,6 +61,8 @@ import { ShopperModule } from './shopper/shopper.module';
     WebhooksModule,
     FeedbackModule,
     ShopperModule,
+    CouponsModule,
+    LoyaltyModule,
   ],
   providers: [
     {

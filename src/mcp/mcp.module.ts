@@ -7,9 +7,10 @@ import { DispatchModule } from '../dispatch/dispatch.module';
 import { UploadsModule } from '../uploads/uploads.module';
 import { IngestionModule } from '../storefronts/ingestion/ingestion.module';
 import { StorefrontsModule } from '../storefronts/storefronts.module';
+import { CouponsModule } from '../coupons/coupons.module';
 
 @Module({
-  imports: [FeedbackModule, PrismaModule, DispatchModule, UploadsModule, IngestionModule, StorefrontsModule],
+  imports: [FeedbackModule, PrismaModule, DispatchModule, UploadsModule, IngestionModule, StorefrontsModule, CouponsModule],
   controllers: [McpController],
   providers: [McpService],
   exports: [McpService],
