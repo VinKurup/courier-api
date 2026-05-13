@@ -9,6 +9,6 @@ import { IngestionService } from './ingestion.service';
 @Module({
   imports: [PrismaModule, UploadsModule],
   providers: [CrawlerService, ExtractorService, MapperService, IngestionService],
-  exports: [IngestionService],
+  exports: [IngestionService, CrawlerService],
 })
 export class IngestionModule {}

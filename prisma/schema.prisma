@@ -637,6 +637,32 @@ model IngestionJob {
   @@index([organizationId, createdAt])
 }
 
+// Menu ingestion job — bootstrap a restaurant's menu from a URL, PDF, or
+// photo. We extract categories + items + prices via an LLM, persist a draft,
+// and apply it on demand (writes MenuCategory + MenuItem rows).
+model MenuIngestionJob {
+  id             String   @id @default(cuid())
+  organizationId String
+  restaurantId   String
+  // 'url' | 'pdf' | 'image'. Tells the extractor whether to crawl or send the
+  // source straight to a vision model.
+  sourceType     String
+  // For 'url': the page URL. For 'pdf'/'image': the public URL of the
+  // uploaded file (so the LLM can fetch it directly).
+  sourceRef      String
+  status         String   @default("pending") // 'pending' | 'extracting' | 'ready' | 'applied' | 'failed'
+  errorMessage   String?
+  extracted      Json?    // Raw extraction output: { categories: [{ name, items: [{ name, description, priceInCents }] }] }
+  // Mapped proposal — what ApplyMenuIngestionDraft would write.
+  proposedCategories Json? // [{ name, sortOrder, items: [{ name, description, priceInCents }] }]
+  appliedAt      DateTime? @db.Timestamptz
+  updatedAt      DateTime  @updatedAt @db.Timestamptz
+  createdAt      DateTime  @default(now()) @db.Timestamptz
+
+  @@index([organizationId, createdAt])
+  @@index([restaurantId])
+}
+
 model Storefront {
   id             String       @id @default(cuid())
   organizationId String       @unique

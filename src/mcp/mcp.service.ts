@@ -16,6 +16,7 @@ import { UploadsService } from '../uploads/uploads.service';
 import { IngestionService } from '../storefronts/ingestion/ingestion.service';
 import { CustomDomainService } from '../storefronts/custom-domain.service';
 import { CouponsService } from '../coupons/coupons.service';
+import { MenuIngestionService } from '../menu-ingestion/menu-ingestion.service';
 
 export interface McpRequestContext {
   organization: Organization;
@@ -40,6 +41,7 @@ export class McpService implements OnModuleInit {
     private readonly ingestionService: IngestionService,
     private readonly customDomainService: CustomDomainService,
     private readonly couponsService: CouponsService,
+    private readonly menuIngestionService: MenuIngestionService,
   ) {}
 
   onModuleInit(): void {
@@ -142,6 +144,132 @@ export class McpService implements OnModuleInit {
   }
 
   private registerTools(): void {
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    //  MENU INGESTION — Bootstrap a menu from URL, PDF, or photo
+    //  Three explicit tools so the agent can pick based on source; all
+    //  return a job ID with a draft, applied via ApplyMenuIngestionDraft.
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+    this.register(
+      'IngestMenuFromUrl',
+      "Bootstrap a restaurant's menu by crawling a URL — typically a /menu page on the restaurant's existing website. Returns a menu ingestion job ID with proposed categories and items. Call this when the user pastes a URL pointing at their menu. After this returns 'ready', call ApplyMenuIngestionDraft to write the categories + items.",
+      {
+        type: 'object' as const,
+        properties: {
+          restaurant_id: { type: 'string', description: 'Restaurant ID to bootstrap the menu into.' },
+          url: { type: 'string', description: "URL of the page containing the menu (e.g. https://example.com/menu)." },
+        },
+        required: ['restaurant_id', 'url'],
+      },
+      async (args, ctx) => {
+        const restaurantId = args.restaurant_id as string;
+        const url = args.url as string;
+        if (!restaurantId) return this.err('Missing restaurant_id');
+        if (!url) return this.err('Missing url');
+        try {
+          const job = await this.menuIngestionService.ingestFromUrl(ctx.organization.id, restaurantId, url);
+          if (job.status === 'failed') {
+            return this.err(`Menu ingestion failed: ${job.errorMessage ?? 'unknown error'}`);
+          }
+          return this.json({
+            jobId: job.id,
+            status: job.status,
+            categories: job.proposedCategories,
+          });
+        } catch (err) {
+          return this.err(`Menu ingestion failed: ${(err as Error).message}`);
+        }
+      },
+    );
+
+    this.register(
+      'IngestMenuFromPdf',
+      "Bootstrap a restaurant's menu from a PDF file. Pass the public URL of the uploaded PDF (e.g. from /v1/uploads/menu-source). The PDF is sent directly to a vision-capable LLM that extracts categories, items, descriptions, and prices. Returns a menu ingestion job ID with proposed categories. After 'ready', call ApplyMenuIngestionDraft.",
+      {
+        type: 'object' as const,
+        properties: {
+          restaurant_id: { type: 'string', description: 'Restaurant ID to bootstrap the menu into.' },
+          pdf_url: { type: 'string', description: 'Public URL of the uploaded PDF menu.' },
+        },
+        required: ['restaurant_id', 'pdf_url'],
+      },
+      async (args, ctx) => {
+        const restaurantId = args.restaurant_id as string;
+        const pdfUrl = args.pdf_url as string;
+        if (!restaurantId) return this.err('Missing restaurant_id');
+        if (!pdfUrl) return this.err('Missing pdf_url');
+        try {
+          const job = await this.menuIngestionService.ingestFromPdf(ctx.organization.id, restaurantId, pdfUrl);
+          if (job.status === 'failed') {
+            return this.err(`Menu ingestion failed: ${job.errorMessage ?? 'unknown error'}`);
+          }
+          return this.json({
+            jobId: job.id,
+            status: job.status,
+            categories: job.proposedCategories,
+          });
+        } catch (err) {
+          return this.err(`Menu ingestion failed: ${(err as Error).message}`);
+        }
+      },
+    );
+
+    this.register(
+      'IngestMenuFromImage',
+      "Bootstrap a restaurant's menu from a photo or image of the menu (e.g. phone photo, screenshot). Pass the public URL of the uploaded image. The image is sent to a vision LLM that reads the menu and extracts categories, items, and prices. Returns a menu ingestion job ID. After 'ready', call ApplyMenuIngestionDraft.",
+      {
+        type: 'object' as const,
+        properties: {
+          restaurant_id: { type: 'string', description: 'Restaurant ID to bootstrap the menu into.' },
+          image_url: { type: 'string', description: 'Public URL of the uploaded menu image.' },
+        },
+        required: ['restaurant_id', 'image_url'],
+      },
+      async (args, ctx) => {
+        const restaurantId = args.restaurant_id as string;
+        const imageUrl = args.image_url as string;
+        if (!restaurantId) return this.err('Missing restaurant_id');
+        if (!imageUrl) return this.err('Missing image_url');
+        try {
+          const job = await this.menuIngestionService.ingestFromImage(ctx.organization.id, restaurantId, imageUrl);
+          if (job.status === 'failed') {
+            return this.err(`Menu ingestion failed: ${job.errorMessage ?? 'unknown error'}`);
+          }
+          return this.json({
+            jobId: job.id,
+            status: job.status,
+            categories: job.proposedCategories,
+          });
+        } catch (err) {
+          return this.err(`Menu ingestion failed: ${(err as Error).message}`);
+        }
+      },
+    );
+
+    this.register(
+      'ApplyMenuIngestionDraft',
+      "Apply a ready menu ingestion draft to the restaurant — writes proposed categories and items to the database. Categories matching an existing name (case-insensitive) are reused; new ones are created. Items are always created (re-running creates duplicates, by design). Call this after IngestMenuFromUrl/Pdf/Image returns 'ready' and the user confirms.",
+      {
+        type: 'object' as const,
+        properties: {
+          jobId: { type: 'string', description: 'ID returned by an IngestMenuFrom* call.' },
+        },
+        required: ['jobId'],
+      },
+      async (args, ctx) => {
+        const jobId = args.jobId as string;
+        if (!jobId) return this.err('Missing jobId');
+        try {
+          const result = await this.menuIngestionService.apply(ctx.organization.id, jobId);
+          return this.ok(
+            `Applied menu draft: created ${result.createdCategories} categor${result.createdCategories === 1 ? 'y' : 'ies'} and ${result.createdItems} item${result.createdItems === 1 ? '' : 's'}. Items with no extracted price were set to $0 — confirm prices with the restaurant before going live.`,
+          );
+        } catch (err) {
+          return this.err(`Apply failed: ${(err as Error).message}`);
+        }
+      },
+    );
+
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     //  MENU CATEGORIES — Read & Write
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -988,7 +1116,7 @@ export class McpService implements OnModuleInit {
 
     this.register(
       'IngestSiteFromUrl',
-      "Crawl a restaurant's existing website, extract content with an LLM, and produce a draft storefront (sections + theme) plus optional menu-item proposals. Returns an ingestion job ID. Use this when a restaurant says they already have a site (Squarespace/Wix/etc) and wants you to port it. After this returns 'ready', call ApplyIngestedDraft to write the proposal into the storefront.",
+      "Start crawling a restaurant's existing website and extracting storefront content (brand, about, hours, contact, images, theme). Returns immediately with a jobId. Does NOT extract menu items (the menu agent handles that). To get the result, call GetIngestionJob once with the returned jobId — that tool LONG-POLLS server-side (~25s per call) so you typically don't need to call it more than once or twice. Total ingestion runtime is 30-90 seconds. Once GetIngestionJob returns status 'ready', call ApplyIngestedDraft to write the proposal into the storefront.",
       {
         type: 'object' as const,
         properties: {
@@ -1003,19 +1131,60 @@ export class McpService implements OnModuleInit {
         const url = args.url as string;
         if (!url) return this.err('Missing url');
         try {
-          const job = await this.ingestionService.ingest(ctx.organization.id, url);
-          if (job.status === 'failed') {
-            return this.err(`Ingestion failed: ${job.errorMessage ?? 'unknown error'}`);
-          }
+          const job = await this.ingestionService.start(ctx.organization.id, url);
           return this.json({
             jobId: job.id,
             status: job.status,
-            sections: job.proposedSections,
-            theme: job.proposedTheme,
-            menuItemProposals: job.proposedMenuItems,
+            pollWith: 'GetIngestionJob',
+            note: 'Call GetIngestionJob with this jobId. That tool long-polls server-side (~25s) and usually returns the final result on the first call.',
           });
         } catch (err) {
           return this.err(`Ingestion failed: ${(err as Error).message}`);
+        }
+      },
+    );
+
+    this.register(
+      'GetIngestionJob',
+      "Wait for and return the result of a storefront ingestion job started by IngestSiteFromUrl. By default this LONG-POLLS: the call blocks server-side for up to ~25 seconds, returning the moment the job reaches a terminal state (ready / failed / applied). For a typical ingestion you only need to call this once or twice total — not every 3 seconds. If you get back a non-terminal status (still crawling/extracting), just call GetIngestionJob again with the same jobId to continue waiting.",
+      {
+        type: 'object' as const,
+        properties: {
+          jobId: { type: 'string', description: 'ID returned by IngestSiteFromUrl.' },
+        },
+        required: ['jobId'],
+      },
+      async (args, ctx) => {
+        const jobId = args.jobId as string;
+        if (!jobId) return this.err('Missing jobId');
+        try {
+          const job = await this.ingestionService.getJob(ctx.organization.id, jobId, {
+            waitForCompletion: true,
+          });
+          if (job.status === 'failed') {
+            return this.json({
+              jobId: job.id,
+              status: 'failed',
+              error: job.errorMessage ?? 'unknown error',
+            });
+          }
+          if (job.status === 'ready' || job.status === 'applied') {
+            return this.json({
+              jobId: job.id,
+              status: job.status,
+              sections: job.proposedSections,
+              theme: job.proposedTheme,
+            });
+          }
+          // Still crawling / extracting after the server-side wait elapsed.
+          // Agent should call this tool again to continue waiting.
+          return this.json({
+            jobId: job.id,
+            status: job.status,
+            note: 'Still working after the server-side wait. Call GetIngestionJob again with the same jobId to continue waiting.',
+          });
+        } catch (err) {
+          return this.err(`GetIngestionJob failed: ${(err as Error).message}`);
         }
       },
     );

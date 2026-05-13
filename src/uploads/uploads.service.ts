@@ -3,12 +3,20 @@ import { randomUUID } from 'crypto';
 import { StorageService } from 'src/storage/storage.service';
 
 const MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_MENU_SOURCE_BYTES = 20 * 1024 * 1024; // 20 MB — PDFs can be larger.
 const ALLOWED_MIMES = new Set([
   'image/jpeg',
   'image/png',
   'image/webp',
   'image/gif',
   'image/svg+xml',
+]);
+// PDFs are accepted as menu sources but never as storefront images.
+const ALLOWED_MENU_SOURCE_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
 ]);
 // Supabase bucket already in use for brand logos. Storefront images live under
 // a separate path prefix so the two namespaces don't collide.
@@ -20,6 +28,7 @@ const MIME_TO_EXT: Record<string, string> = {
   'image/webp': 'webp',
   'image/gif': 'gif',
   'image/svg+xml': 'svg',
+  'application/pdf': 'pdf',
 };
 
 @Injectable()
@@ -39,6 +48,23 @@ export class UploadsService {
     }
     const ext = MIME_TO_EXT[mimeType] ?? 'bin';
     const fileName = `storefront/${orgId}/${randomUUID()}.${ext}`;
+    return this.storage.upload(BUCKET, fileName, buffer, mimeType);
+  }
+
+  /**
+   * Upload a menu-source file (image or PDF) — used to bootstrap a menu via
+   * the IngestMenuFrom* tools. Returns the public URL the agent passes back
+   * to the ingestion service.
+   */
+  async uploadMenuSource(orgId: string, buffer: Buffer, mimeType: string): Promise<string> {
+    if (!ALLOWED_MENU_SOURCE_MIMES.has(mimeType)) {
+      throw new BadRequestException('Menu source must be JPEG, PNG, WebP, or PDF');
+    }
+    if (buffer.length > MAX_MENU_SOURCE_BYTES) {
+      throw new BadRequestException('Menu source must be under 20 MB');
+    }
+    const ext = MIME_TO_EXT[mimeType] ?? 'bin';
+    const fileName = `menu-source/${orgId}/${randomUUID()}.${ext}`;
     return this.storage.upload(BUCKET, fileName, buffer, mimeType);
   }
 
