@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsOptional } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsIn } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class AgentChatDto {
@@ -23,9 +23,9 @@ export class AgentChatDto {
   @IsOptional()
   context?: string;
 
-  /** Agent type — use 'storefront' for the storefront design agent, 'promo' for the coupon/promo agent. */
-  @ApiProperty({ required: false, enum: ['default', 'storefront', 'promo'] })
+  /** Which specialized agent to use for this chat surface. */
+  @ApiProperty({ enum: ['storefront', 'promo', 'menu'] })
   @IsString()
-  @IsOptional()
-  agentType?: 'default' | 'storefront' | 'promo';
+  @IsIn(['storefront', 'promo', 'menu'])
+  agentType: 'storefront' | 'promo' | 'menu';
 }

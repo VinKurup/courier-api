@@ -8,9 +8,10 @@ import { UploadsModule } from '../uploads/uploads.module';
 import { IngestionModule } from '../storefronts/ingestion/ingestion.module';
 import { StorefrontsModule } from '../storefronts/storefronts.module';
 import { CouponsModule } from '../coupons/coupons.module';
+import { MenuIngestionModule } from '../menu-ingestion/menu-ingestion.module';
 
 @Module({
-  imports: [FeedbackModule, PrismaModule, DispatchModule, UploadsModule, IngestionModule, StorefrontsModule, CouponsModule],
+  imports: [FeedbackModule, PrismaModule, DispatchModule, UploadsModule, IngestionModule, StorefrontsModule, CouponsModule, MenuIngestionModule],
   controllers: [McpController],
   providers: [McpService],
   exports: [McpService],

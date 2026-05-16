@@ -1,6 +1,10 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { Prisma, Restaurant } from 'src/generated/prisma/client';
+import { OperatingException, OperatingHour, Prisma, Restaurant } from 'src/generated/prisma/client';
+import type {
+  CreateOperatingExceptionDto,
+  OperatingHourInput,
+} from './dto/operating-hours.dto';
 
 // Edmonton city center — placeholder for the pilot until we add geocoding.
 // See CreateRestaurantDto + DispatchService.getDeliveryQuote for context.
@@ -198,5 +202,132 @@ export class RestaurantsService {
       where: { id, organizationId },
     });
     return this.prisma.restaurant.delete({ where: { id } });
+  }
+
+  // ─── Operating hours (weekly recurring) ─────────────────────────────────
+
+  async listOperatingHours(restaurantId: string, organizationId: string): Promise<OperatingHour[]> {
+    await this.assertRestaurantOwnership(restaurantId, organizationId);
+    return this.prisma.operatingHour.findMany({
+      where: { restaurantId },
+      orderBy: { dayOfWeek: 'asc' },
+    });
+  }
+
+  /**
+   * Bulk-replace weekly hours: drop all existing rows for the restaurant and
+   * insert the supplied set in one transaction. Omitting a day means closed.
+   */
+  async setOperatingHours(
+    restaurantId: string,
+    organizationId: string,
+    hours: OperatingHourInput[],
+  ): Promise<OperatingHour[]> {
+    await this.assertRestaurantOwnership(restaurantId, organizationId);
+
+    const seen = new Set<string>();
+    for (const h of hours) {
+      if (seen.has(h.dayOfWeek)) {
+        throw new BadRequestException(`Duplicate entry for ${h.dayOfWeek}`);
+      }
+      seen.add(h.dayOfWeek);
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.operatingHour.deleteMany({ where: { restaurantId } }),
+      ...hours.map((h) =>
+        this.prisma.operatingHour.create({
+          data: {
+            restaurantId,
+            dayOfWeek: h.dayOfWeek,
+            openTime: h.openTime,
+            closeTime: h.closeTime,
+            isDelivery: h.isDelivery ?? true,
+            isPickup: h.isPickup ?? true,
+            isDineIn: h.isDineIn ?? false,
+          },
+        }),
+      ),
+    ]);
+
+    return this.prisma.operatingHour.findMany({
+      where: { restaurantId },
+      orderBy: { dayOfWeek: 'asc' },
+    });
+  }
+
+  // ─── Operating exceptions (date-specific holidays / overrides) ──────────
+
+  async listOperatingExceptions(
+    restaurantId: string,
+    organizationId: string,
+    from?: string,
+    to?: string,
+  ): Promise<OperatingException[]> {
+    await this.assertRestaurantOwnership(restaurantId, organizationId);
+    const where: Prisma.OperatingExceptionWhereInput = { restaurantId };
+    if (from || to) {
+      where.date = {};
+      if (from) (where.date as Prisma.DateTimeFilter).gte = new Date(`${from}T00:00:00Z`);
+      if (to) (where.date as Prisma.DateTimeFilter).lte = new Date(`${to}T00:00:00Z`);
+    }
+    return this.prisma.operatingException.findMany({
+      where,
+      orderBy: { date: 'asc' },
+    });
+  }
+
+  async createOperatingException(
+    restaurantId: string,
+    organizationId: string,
+    input: CreateOperatingExceptionDto,
+  ): Promise<OperatingException> {
+    await this.assertRestaurantOwnership(restaurantId, organizationId);
+
+    if (!input.isClosed && (!input.openTime || !input.closeTime)) {
+      throw new BadRequestException(
+        'openTime and closeTime are required when isClosed is false',
+      );
+    }
+
+    const date = new Date(`${input.date.slice(0, 10)}T00:00:00Z`);
+    return this.prisma.operatingException.upsert({
+      where: { restaurantId_date: { restaurantId, date } },
+      create: {
+        restaurantId,
+        date,
+        isClosed: input.isClosed,
+        openTime: input.isClosed ? null : (input.openTime ?? null),
+        closeTime: input.isClosed ? null : (input.closeTime ?? null),
+        reason: input.reason ?? null,
+      },
+      update: {
+        isClosed: input.isClosed,
+        openTime: input.isClosed ? null : (input.openTime ?? null),
+        closeTime: input.isClosed ? null : (input.closeTime ?? null),
+        reason: input.reason ?? null,
+      },
+    });
+  }
+
+  async deleteOperatingException(
+    restaurantId: string,
+    organizationId: string,
+    exceptionId: string,
+  ): Promise<OperatingException> {
+    await this.assertRestaurantOwnership(restaurantId, organizationId);
+    const existing = await this.prisma.operatingException.findFirst({
+      where: { id: exceptionId, restaurantId },
+    });
+    if (!existing) throw new NotFoundException('Exception not found');
+    return this.prisma.operatingException.delete({ where: { id: exceptionId } });
+  }
+
+  private async assertRestaurantOwnership(restaurantId: string, organizationId: string) {
+    const restaurant = await this.prisma.restaurant.findFirst({
+      where: { id: restaurantId, organizationId },
+      select: { id: true },
+    });
+    if (!restaurant) throw new NotFoundException('Restaurant not found');
   }
 }

@@ -174,8 +174,4 @@ Reply with ONLY the JSON object. No surrounding prose.`;
 }
 
 /** Tool names the promo agent is allowed to use. */
-export const PROMO_AGENT_TOOLS = new Set([
-  'ListCoupons',
-  'CreateCouponDraft',
-  'UpdateCouponDraft',
-]);
+export const PROMO_AGENT_TOOLS = new Set(['ListCoupons', 'CreateCouponDraft', 'UpdateCouponDraft']);

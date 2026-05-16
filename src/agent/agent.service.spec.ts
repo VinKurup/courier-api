@@ -232,7 +232,7 @@ describe('AgentService', () => {
       delete process.env.OPENROUTER_API_KEY;
 
       try {
-        const events = await collectEvents(service.chat('Hello', 'test-model', fakeOrg, []));
+        const events = await collectEvents(service.chat('Hello', 'test-model', fakeOrg, [], { agentType: 'menu' }));
 
         expect(events).toHaveLength(1);
         expect(events[0].event).toBe('error');

@@ -6,6 +6,7 @@ import { McpService, type McpRequestContext } from '../mcp/mcp.service';
 import type { Organization, ChatMessage as PrismaChatMessage } from 'src/generated/prisma/client';
 import { buildStorefrontSystemPrompt, STOREFRONT_AGENT_TOOLS } from './prompts/storefront.prompt';
 import { buildPromoSystemPrompt, PROMO_AGENT_TOOLS } from './prompts/promo.prompt';
+import { buildMenuSystemPrompt, MENU_AGENT_TOOLS } from './prompts/menu.prompt';
 
 /** Cheap, fast model for the promo agent — schema-translation work doesn't need a frontier model. */
 const PROMO_AGENT_MODEL = 'moonshotai/kimi-k2';
@@ -85,11 +86,11 @@ export class AgentService {
     model: string,
     organization: Organization,
     contextMessages: ORMessage[],
-    opts?: {
+    opts: {
       userId?: string;
       sessionId?: string;
       context?: string;
-      agentType?: 'default' | 'storefront' | 'promo';
+      agentType: 'storefront' | 'promo' | 'menu';
       abortSignal?: AbortSignal;
     },
   ): AsyncGenerator<AgentEvent> {
@@ -118,8 +119,8 @@ export class AgentService {
 
       // 2. Get tool definitions from MCP and convert to OpenRouter format
       const { tools: mcpTools } = await client.listTools();
-      const isStorefront = opts?.agentType === 'storefront';
-      const isPromo = opts?.agentType === 'promo';
+      const isStorefront = opts.agentType === 'storefront';
+      const isPromo = opts.agentType === 'promo';
       // Promo agent runs on a cheaper, faster model — schema translation
       // doesn't need a frontier model and we don't want to bill operators
       // Sonnet rates for "make a 20% off coupon."
@@ -145,7 +146,7 @@ export class AgentService {
         ? mcpTools.filter((t) => storefrontTools.has(t.name))
         : isPromo
           ? mcpTools.filter((t) => PROMO_AGENT_TOOLS.has(t.name))
-          : mcpTools;
+          : mcpTools.filter((t) => MENU_AGENT_TOOLS.has(t.name));
       const orTools: ORTool[] = filteredTools.map((tool) => ({
         type: 'function' as const,
         function: {
@@ -163,7 +164,7 @@ export class AgentService {
         ? buildStorefrontSystemPrompt()
         : isPromo
           ? buildPromoSystemPrompt()
-          : this.buildSystemPrompt();
+          : buildMenuSystemPrompt();
       const messages: ORMessage[] = [
         { role: 'system', content: systemPrompt },
         ...contextMessages,
@@ -437,41 +438,6 @@ export class AgentService {
       }));
 
     yield { type: 'done' as const, content: fullContent, toolCalls, usage };
-  }
-
-  // ============ System Prompt ============
-
-  private buildSystemPrompt(): string {
-    return `You are a RunYourTable assistant. You help restaurant owners build and manage their online storefront. You can create and organize their menu, configure their site appearance, set up delivery and hours, and view orders.
-
-## Rules
-
-- Keep responses SHORT and actionable.
-- Use ListRestaurants first to understand the restaurant's setup.
-- When building a menu, create categories first, then items, then modifier groups.
-- Always confirm prices with the user before creating items.
-- Answer questions about delivery, pricing, and how RunYourTable works.
-
-## Tools
-
-**Menu Management:**
-- **ListMenuCategories** / **CreateMenuCategory** / **UpdateMenuCategory** / **DeleteMenuCategory**
-- **ListMenuItems** / **CreateMenuItem** / **UpdateMenuItem** / **AssignItemToCategories**
-- **ListModifierGroups** / **CreateModifierGroup** / **UpdateModifierGroup**
-- **AddModifier** / **UpdateModifier** / **AttachModifierGroupToItems**
-
-**Restaurant & Operations:**
-- **ListRestaurants** / **UpdateRestaurant**
-- **ListOperatingHours** / **SetOperatingHours**
-
-**Storefront:**
-- **GetStorefront** / **UpdateStorefront**
-
-**Orders:**
-- **ListOrders** / **GetOrder**
-
-**Utility:**
-- **SubmitFeedback** — report issues or request features`;
   }
 
   private buildBrandContext(organization: Organization): string | null {

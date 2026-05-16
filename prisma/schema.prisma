@@ -46,6 +46,8 @@ model Organization {
   coupons          Coupon[]
   loyaltyProgram   LoyaltyProgram?
   storefront       Storefront?
+  storefrontAssets StorefrontAsset[]
+  reservations     Reservation[]
 }
 
 // ─── Auth & API Keys ────────────────────────────────────────────────────────
@@ -160,6 +162,12 @@ model Restaurant {
   // Storefront filters the customer's payment options against this list.
   acceptedPaymentMethods PaymentMethod[] @default([ONLINE, IN_STORE])
 
+  // Reservations config. acceptsReservations gates the public booking page;
+  // defaultTurnTimeMinutes is the per-reservation table-block window (platform
+  // default 90; operator can adjust per restaurant).
+  acceptsReservations    Boolean @default(false)
+  defaultTurnTimeMinutes Int     @default(90)
+
   updatedAt DateTime @updatedAt @db.Timestamptz
   createdAt DateTime @default(now()) @db.Timestamptz
 
@@ -167,6 +175,8 @@ model Restaurant {
   menuCategories      MenuCategory[]
   operatingHours      OperatingHour[]
   operatingExceptions OperatingException[]
+  tables              Table[]
+  reservations        Reservation[]
 
   @@unique([organizationId, slug])
   @@index([organizationId])
@@ -182,16 +192,26 @@ enum DeliveryOffsetMode {
 // ─── Menu Domain ────────────────────────────────────────────────────────────
 
 model MenuCategory {
-  id           String     @id @default(cuid())
-  restaurantId String
-  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  name         String
-  description  String?
-  sortOrder    Int        @default(0)
-  imageUrl     String?
-  isActive     Boolean    @default(true)
-  updatedAt    DateTime   @updatedAt @db.Timestamptz
-  createdAt    DateTime   @default(now()) @db.Timestamptz
+  id            String     @id @default(cuid())
+  restaurantId  String
+  restaurant    Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  name          String
+  description   String?
+  sortOrder     Int        @default(0)
+  imageUrl      String?
+  isActive      Boolean    @default(true)
+  // When false, the category renders in the brand-facing menu showcase but is
+  // hidden from the orderable menu/cart. Use for view-only categories (alcohol,
+  // items that require staff guidance, etc.) so customers can browse them on
+  // the menu but never add them to an online order.
+  isOrderable   Boolean    @default(true)
+  // Time-of-day availability in the restaurant's local timezone, "HH:MM" 24h.
+  // Both null → always available. If both set and from > to, the window
+  // crosses midnight (e.g. "23:00"–"03:00" = late-night).
+  availableFrom String?
+  availableTo   String?
+  updatedAt     DateTime   @updatedAt @db.Timestamptz
+  createdAt     DateTime   @default(now()) @db.Timestamptz
 
   items MenuCategoryItem[]
 
@@ -365,7 +385,7 @@ model Order {
   // Payment
   paymentMethod         PaymentMethod? // null on legacy orders; set on all new orders
   stripePaymentIntentId String?
-  paidAt                DateTime? @db.Timestamptz
+  paidAt                DateTime?      @db.Timestamptz
 
   // Scheduling
   scheduledFor DateTime? @db.Timestamptz // null = ASAP
@@ -387,9 +407,9 @@ model Order {
   createdAt          DateTime  @default(now()) @db.Timestamptz
   updatedAt          DateTime  @updatedAt @db.Timestamptz
 
-  items                OrderItem[]
-  couponUsages         CouponUsage[]
-  loyaltyTransactions  LoyaltyTransaction[]
+  items               OrderItem[]
+  couponUsages        CouponUsage[]
+  loyaltyTransactions LoyaltyTransaction[]
 
   @@unique([restaurantId, orderNumber])
   @@index([restaurantId])
@@ -449,9 +469,10 @@ model Customer {
   updatedAt         DateTime     @updatedAt @db.Timestamptz
   createdAt         DateTime     @default(now()) @db.Timestamptz
 
-  orders               Order[]
-  addresses            CustomerAddress[]
-  loyaltyTransactions  LoyaltyTransaction[]
+  orders              Order[]
+  addresses           CustomerAddress[]
+  loyaltyTransactions LoyaltyTransaction[]
+  reservations        Reservation[]
 
   @@unique([organizationId, phone])
   @@index([organizationId])
@@ -519,6 +540,82 @@ model OperatingException {
 
   @@unique([restaurantId, date])
   @@index([restaurantId])
+}
+
+// ─── Reservations ───────────────────────────────────────────────────────────
+
+// Bookable tables in a restaurant. Capacity = `seats`. Soft-disable via
+// `isActive` so historical reservations keep their reference.
+model Table {
+  id           String     @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  name         String // "T1", "Patio 3", "Bar 2"
+  seats        Int
+  isActive     Boolean    @default(true)
+  sortOrder    Int        @default(0)
+  updatedAt    DateTime   @updatedAt @db.Timestamptz
+  createdAt    DateTime   @default(now()) @db.Timestamptz
+
+  reservations Reservation[]
+
+  @@index([restaurantId])
+}
+
+enum ReservationStatus {
+  CONFIRMED
+  CANCELLED
+  NO_SHOW
+  SEATED
+  COMPLETED
+}
+
+enum ReservationSource {
+  STAFF // entered by restaurant staff (call-in, walk-in confirmation)
+  STOREFRONT // self-booked by customer via public storefront page
+}
+
+model Reservation {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  restaurantId   String
+  restaurant     Restaurant   @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  customerId     String?
+  customer       Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  // Assigned at booking time so capacity math is consistent. Nullable so a
+  // cancellation can free the table without losing the reservation history.
+  tableId        String?
+  table          Table?       @relation(fields: [tableId], references: [id], onDelete: SetNull)
+
+  partySize       Int
+  reservedAt      DateTime @db.Timestamptz // start time
+  // Copied from Restaurant.defaultTurnTimeMinutes at create; operator can
+  // override per-reservation (e.g. a tasting menu that blocks the table longer).
+  durationMinutes Int
+
+  // Denormalized customer snapshot — matches Order's pattern so the record
+  // survives Customer record edits.
+  customerName  String
+  customerPhone String
+  customerEmail String?
+  notes         String? @db.Text
+
+  status             ReservationStatus @default(CONFIRMED)
+  source             ReservationSource @default(STAFF)
+  cancelledAt        DateTime?         @db.Timestamptz
+  cancellationReason String?
+  seatedAt           DateTime?         @db.Timestamptz
+  completedAt        DateTime?         @db.Timestamptz
+
+  createdAt DateTime @default(now()) @db.Timestamptz
+  updatedAt DateTime @updatedAt @db.Timestamptz
+
+  @@index([restaurantId, reservedAt])
+  @@index([tableId, reservedAt])
+  @@index([customerId])
+  @@index([organizationId])
+  @@index([status])
 }
 
 // ─── Marketing ──────────────────────────────────────────────────────────────
@@ -617,48 +714,113 @@ model LoyaltyTransaction {
 // proposed storefront draft. The job persists so the user can review and
 // explicitly apply (writes the proposal into Storefront).
 model IngestionJob {
-  id             String   @id @default(cuid())
-  organizationId String
-  sourceUrl      String
-  status         String   @default("pending") // 'pending' | 'crawling' | 'extracting' | 'ready' | 'applied' | 'failed'
-  errorMessage   String?
+  id                String    @id @default(cuid())
+  organizationId    String
+  sourceUrl         String
+  status            String    @default("pending") // 'pending' | 'crawling' | 'extracting' | 'ready' | 'applied' | 'failed'
+  errorMessage      String?
   // Raw extracted shape from the crawl (brand/about/hours/contact/social/hero/gallery/menuItems).
-  extracted      Json?
+  extracted         Json?
   // Mapped storefront proposal — what ApplyIngestedDraft would write.
-  proposedSections Json?
-  proposedTheme    Json?
+  proposedSections  Json?
+  proposedTheme     Json?
   // Menu items pulled from the source site. Surfaced for human review only —
   // pricing/modifiers/categories aren't auto-applied.
   proposedMenuItems Json?
-  appliedAt      DateTime? @db.Timestamptz
-  updatedAt      DateTime  @updatedAt @db.Timestamptz
-  createdAt      DateTime  @default(now()) @db.Timestamptz
+  appliedAt         DateTime? @db.Timestamptz
+  updatedAt         DateTime  @updatedAt @db.Timestamptz
+  createdAt         DateTime  @default(now()) @db.Timestamptz
 
   @@index([organizationId, createdAt])
 }
 
+// Menu ingestion job — bootstrap a restaurant's menu from a URL, PDF, or
+// photo. We extract categories + items + prices via an LLM, persist a draft,
+// and apply it on demand (writes MenuCategory + MenuItem rows).
+model MenuIngestionJob {
+  id                 String    @id @default(cuid())
+  organizationId     String
+  restaurantId       String
+  // 'url' | 'pdf' | 'image'. Tells the extractor whether to crawl or send the
+  // source straight to a vision model.
+  sourceType         String
+  // For 'url': the page URL. For 'pdf'/'image': the public URL of the
+  // uploaded file (so the LLM can fetch it directly).
+  sourceRef          String
+  status             String    @default("pending") // 'pending' | 'extracting' | 'ready' | 'applied' | 'failed'
+  errorMessage       String?
+  extracted          Json? // Raw extraction output: { categories: [{ name, items: [{ name, description, priceInCents }] }] }
+  // Mapped proposal — what ApplyMenuIngestionDraft would write.
+  proposedCategories Json? // [{ name, sortOrder, items: [{ name, description, priceInCents }] }]
+  appliedAt          DateTime? @db.Timestamptz
+  updatedAt          DateTime  @updatedAt @db.Timestamptz
+  createdAt          DateTime  @default(now()) @db.Timestamptz
+
+  @@index([organizationId, createdAt])
+  @@index([restaurantId])
+}
+
 model Storefront {
-  id             String       @id @default(cuid())
-  organizationId String       @unique
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  customDomain   String?      @unique // "order.joesburgers.ca"
+  id                       String       @id @default(cuid())
+  organizationId           String       @unique
+  organization             Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customDomain             String?      @unique // "order.joesburgers.ca"
   // Cloudflare for SaaS Custom Hostname state. Tracks the cert/DCV lifecycle
   // so the dashboard can show clear status to the restaurant.
   customDomainStatus       String? // 'pending_dns' | 'pending_ssl' | 'active' | 'error'
   customDomainCfHostnameId String?
-  customDomainCheckedAt    DateTime? @db.Timestamptz
-  subdomain      String       @unique // "joes-burgers" => joes-burgers.courier.ca
-  theme          Json? // { primaryColor, secondaryColor, backgroundColor, textColor, accentColor, headingFont, bodyFont, heroImageUrl, borderRadius, spacing }
-  sections       Json? // Array of section configs: [{ id, type, props }]
-  seoTitle       String?
-  seoDescription String?
-  faviconUrl     String?
-  isLive         Boolean      @default(false)
+  customDomainCheckedAt    DateTime?    @db.Timestamptz
+  subdomain                String       @unique // "joes-burgers" => joes-burgers.courier.ca
+  theme                    Json? // { primaryColor, secondaryColor, backgroundColor, textColor, accentColor, headingFont, bodyFont, heroImageUrl, borderRadius, spacing }
+  sections                 Json? // Array of section configs: [{ id, type, props }]
+  // Sticky chrome (top of page). Lives outside the sections array because
+  // it's persistent navigation, not scrollable content. Shape:
+  // { logoUrl?, logoAssetId?, navItems: [{ label, anchor }], sticky: boolean }
+  header                   Json?
+  // Page footer (regular flow, below sections). Lives outside the sections
+  // array. Shape: { text?, socialLinks?: [{ platform, url }], showPoweredBy: boolean }
+  footer                   Json?
+  seoTitle                 String?
+  seoDescription           String?
+  faviconUrl               String?
+  isLive                   Boolean      @default(false)
   // 'full': section-based marketing page at /; ordering at /menu.
   // 'ordering_only': / redirects to /menu — restaurant keeps their existing
   // marketing site and links here for ordering. Agent's UpdateStorefront tool
   // is hidden in this mode.
-  storefrontMode String       @default("full")
-  updatedAt      DateTime     @updatedAt @db.Timestamptz
-  createdAt      DateTime     @default(now()) @db.Timestamptz
+  storefrontMode           String       @default("full")
+  updatedAt                DateTime     @updatedAt @db.Timestamptz
+  createdAt                DateTime     @default(now()) @db.Timestamptz
+}
+
+// Org-scoped asset library populated by IngestSiteFromUrl. Dev composes a
+// storefront by picking from these; the agent reads from here when adding new
+// sections post-onboarding. Polymorphic by kind; payload shape varies.
+//   IMAGE: { url, width?, height?, alt?, mimeType }
+//   COLOR: { hex, role: "primary"|"accent"|"background"|"text"|"surface" }
+//   FONT:  { family, role: "heading"|"body", weight?, fallback? }
+//   TEXT:  { content, kind: "heading"|"tagline"|"paragraph"|"hours"|"address" }
+model StorefrontAsset {
+  id             String              @id @default(cuid())
+  organizationId String
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  kind           StorefrontAssetKind
+  payload        Json
+  sourceUrl      String? // provenance from the scrape (image src, page URL, etc.)
+  sourcePage     String? // which page on the source site this came from
+  contextHint    String? // extractor's label: "hero image", "menu header", etc.
+  hidden         Boolean             @default(false) // soft-delete; dev hides instead of removing
+  ingestionJobId String? // back-reference for batch operations on a single ingest
+  updatedAt      DateTime            @updatedAt @db.Timestamptz
+  createdAt      DateTime            @default(now()) @db.Timestamptz
+
+  @@index([organizationId, kind, hidden])
+  @@index([ingestionJobId])
+}
+
+enum StorefrontAssetKind {
+  IMAGE
+  COLOR
+  FONT
+  TEXT
 }

@@ -1,14 +1,23 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
+import probe from 'probe-image-size';
 import { StorageService } from 'src/storage/storage.service';
 
 const MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_MENU_SOURCE_BYTES = 20 * 1024 * 1024; // 20 MB — PDFs can be larger.
 const ALLOWED_MIMES = new Set([
   'image/jpeg',
   'image/png',
   'image/webp',
   'image/gif',
   'image/svg+xml',
+]);
+// PDFs are accepted as menu sources but never as storefront images.
+const ALLOWED_MENU_SOURCE_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
 ]);
 // Supabase bucket already in use for brand logos. Storefront images live under
 // a separate path prefix so the two namespaces don't collide.
@@ -20,17 +29,28 @@ const MIME_TO_EXT: Record<string, string> = {
   'image/webp': 'webp',
   'image/gif': 'gif',
   'image/svg+xml': 'svg',
+  'application/pdf': 'pdf',
 };
+
+export interface UploadedImage {
+  url: string;
+  width?: number;
+  height?: number;
+  mimeType: string;
+}
 
 @Injectable()
 export class UploadsService {
+  private readonly logger = new Logger(UploadsService.name);
+
   constructor(private readonly storage: StorageService) {}
 
   /**
    * Upload a buffer (e.g. a multer-parsed file) to the storefront image bucket
-   * scoped to an org. Returns the public URL.
+   * scoped to an org. Probes the buffer for intrinsic width/height so the
+   * renderer can lay images out by their natural aspect ratio.
    */
-  async uploadBuffer(orgId: string, buffer: Buffer, mimeType: string): Promise<string> {
+  async uploadBuffer(orgId: string, buffer: Buffer, mimeType: string): Promise<UploadedImage> {
     if (buffer.length > MAX_BYTES) {
       throw new BadRequestException('Image must be under 5 MB');
     }
@@ -39,15 +59,35 @@ export class UploadsService {
     }
     const ext = MIME_TO_EXT[mimeType] ?? 'bin';
     const fileName = `storefront/${orgId}/${randomUUID()}.${ext}`;
+    const dims = this.probeDimensions(buffer);
+    const url = await this.storage.upload(BUCKET, fileName, buffer, mimeType);
+    return { url, width: dims?.width, height: dims?.height, mimeType };
+  }
+
+  /**
+   * Upload a menu-source file (image or PDF) — used to bootstrap a menu via
+   * the IngestMenuFrom* tools. Returns the public URL the agent passes back
+   * to the ingestion service.
+   */
+  async uploadMenuSource(orgId: string, buffer: Buffer, mimeType: string): Promise<string> {
+    if (!ALLOWED_MENU_SOURCE_MIMES.has(mimeType)) {
+      throw new BadRequestException('Menu source must be JPEG, PNG, WebP, or PDF');
+    }
+    if (buffer.length > MAX_MENU_SOURCE_BYTES) {
+      throw new BadRequestException('Menu source must be under 20 MB');
+    }
+    const ext = MIME_TO_EXT[mimeType] ?? 'bin';
+    const fileName = `menu-source/${orgId}/${randomUUID()}.${ext}`;
     return this.storage.upload(BUCKET, fileName, buffer, mimeType);
   }
 
   /**
    * Server-side fetch of a remote image URL → push to our bucket → return
-   * canonical URL. Used by the agent's UploadImageFromUrl tool and by the
-   * site-ingestion pipeline (W4) so storefronts never reference third-party CDNs.
+   * canonical URL + dimensions. Used by the agent's UploadImageFromUrl tool
+   * and by the site-ingestion pipeline so storefronts never reference
+   * third-party CDNs.
    */
-  async uploadFromUrl(orgId: string, sourceUrl: string): Promise<string> {
+  async uploadFromUrl(orgId: string, sourceUrl: string): Promise<UploadedImage> {
     let parsed: URL;
     try {
       parsed = new URL(sourceUrl);
@@ -77,5 +117,22 @@ export class UploadsService {
       throw new BadRequestException('Image must be under 5 MB');
     }
     return this.uploadBuffer(orgId, Buffer.from(arrayBuf), mimeType);
+  }
+
+  // Probe the buffer for intrinsic dimensions. Never throws — a probe miss
+  // (corrupt/exotic file) returns undefined and the upload proceeds without
+  // dimensions; the renderer falls back to fixed-height layout.
+  private probeDimensions(buffer: Buffer): { width: number; height: number } | undefined {
+    try {
+      const result = probe.sync(buffer);
+      if (!result || !Number.isFinite(result.width) || !Number.isFinite(result.height)) {
+        return undefined;
+      }
+      if (result.width <= 0 || result.height <= 0) return undefined;
+      return { width: result.width, height: result.height };
+    } catch (err) {
+      this.logger.debug(`Image probe failed: ${(err as Error).message}`);
+      return undefined;
+    }
   }
 }

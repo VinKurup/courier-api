@@ -16,6 +16,8 @@ import { UploadsService } from '../uploads/uploads.service';
 import { IngestionService } from '../storefronts/ingestion/ingestion.service';
 import { CustomDomainService } from '../storefronts/custom-domain.service';
 import { CouponsService } from '../coupons/coupons.service';
+import { MenuIngestionService } from '../menu-ingestion/menu-ingestion.service';
+import { validateAvailabilityWindow } from '../menu/menu-availability';
 
 export interface McpRequestContext {
   organization: Organization;
@@ -40,6 +42,7 @@ export class McpService implements OnModuleInit {
     private readonly ingestionService: IngestionService,
     private readonly customDomainService: CustomDomainService,
     private readonly couponsService: CouponsService,
+    private readonly menuIngestionService: MenuIngestionService,
   ) {}
 
   onModuleInit(): void {
@@ -143,6 +146,169 @@ export class McpService implements OnModuleInit {
 
   private registerTools(): void {
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    //  MENU INGESTION — Bootstrap a menu from URL, PDF, or photo
+    //  Three explicit tools so the agent can pick based on source; all
+    //  return a job ID with a draft, applied via ApplyMenuIngestionDraft.
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+    this.register(
+      'IngestMenuFromUrl',
+      "Bootstrap a restaurant's menu by crawling a URL — typically a /menu page on the restaurant's existing website. Returns a jobId immediately (status: 'extracting'); the crawl + LLM extraction runs in the background and takes 30-180s. Call GetMenuIngestionJob with the jobId to wait for completion (long-polls ~25s). After it returns 'ready', call ApplyMenuIngestionDraft to write the categories + items.",
+      {
+        type: 'object' as const,
+        properties: {
+          restaurant_id: { type: 'string', description: 'Restaurant ID to bootstrap the menu into.' },
+          url: { type: 'string', description: "URL of the page containing the menu (e.g. https://example.com/menu)." },
+        },
+        required: ['restaurant_id', 'url'],
+      },
+      async (args, ctx) => {
+        const restaurantId = args.restaurant_id as string;
+        const url = args.url as string;
+        if (!restaurantId) return this.err('Missing restaurant_id');
+        if (!url) return this.err('Missing url');
+        try {
+          const job = await this.menuIngestionService.ingestFromUrl(ctx.organization.id, restaurantId, url);
+          return this.json({
+            jobId: job.id,
+            status: job.status,
+            pollWith: 'GetMenuIngestionJob',
+            note: 'Call GetMenuIngestionJob with this jobId to wait for extraction to finish.',
+          });
+        } catch (err) {
+          return this.err(`Menu ingestion failed: ${(err as Error).message}`);
+        }
+      },
+    );
+
+    this.register(
+      'IngestMenuFromPdf',
+      "Bootstrap a restaurant's menu from a PDF file. Pass the public URL of the uploaded PDF (e.g. from /v1/uploads/menu-source). The PDF is sent directly to a vision-capable LLM that extracts categories, items, descriptions, and prices. Returns a jobId immediately (status: 'extracting'); extraction runs in the background. Call GetMenuIngestionJob with the jobId to wait for completion. After 'ready', call ApplyMenuIngestionDraft.",
+      {
+        type: 'object' as const,
+        properties: {
+          restaurant_id: { type: 'string', description: 'Restaurant ID to bootstrap the menu into.' },
+          pdf_url: { type: 'string', description: 'Public URL of the uploaded PDF menu.' },
+        },
+        required: ['restaurant_id', 'pdf_url'],
+      },
+      async (args, ctx) => {
+        const restaurantId = args.restaurant_id as string;
+        const pdfUrl = args.pdf_url as string;
+        if (!restaurantId) return this.err('Missing restaurant_id');
+        if (!pdfUrl) return this.err('Missing pdf_url');
+        try {
+          const job = await this.menuIngestionService.ingestFromPdf(ctx.organization.id, restaurantId, pdfUrl);
+          return this.json({
+            jobId: job.id,
+            status: job.status,
+            pollWith: 'GetMenuIngestionJob',
+            note: 'Call GetMenuIngestionJob with this jobId to wait for extraction to finish.',
+          });
+        } catch (err) {
+          return this.err(`Menu ingestion failed: ${(err as Error).message}`);
+        }
+      },
+    );
+
+    this.register(
+      'IngestMenuFromImage',
+      "Bootstrap a restaurant's menu from a photo or image of the menu (e.g. phone photo, screenshot). Pass the public URL of the uploaded image. The image is sent to a vision LLM that reads the menu and extracts categories, items, and prices. Returns a jobId immediately (status: 'extracting'); extraction runs in the background. Call GetMenuIngestionJob with the jobId to wait for completion. After 'ready', call ApplyMenuIngestionDraft.",
+      {
+        type: 'object' as const,
+        properties: {
+          restaurant_id: { type: 'string', description: 'Restaurant ID to bootstrap the menu into.' },
+          image_url: { type: 'string', description: 'Public URL of the uploaded menu image.' },
+        },
+        required: ['restaurant_id', 'image_url'],
+      },
+      async (args, ctx) => {
+        const restaurantId = args.restaurant_id as string;
+        const imageUrl = args.image_url as string;
+        if (!restaurantId) return this.err('Missing restaurant_id');
+        if (!imageUrl) return this.err('Missing image_url');
+        try {
+          const job = await this.menuIngestionService.ingestFromImage(ctx.organization.id, restaurantId, imageUrl);
+          return this.json({
+            jobId: job.id,
+            status: job.status,
+            pollWith: 'GetMenuIngestionJob',
+            note: 'Call GetMenuIngestionJob with this jobId to wait for extraction to finish.',
+          });
+        } catch (err) {
+          return this.err(`Menu ingestion failed: ${(err as Error).message}`);
+        }
+      },
+    );
+
+    this.register(
+      'GetMenuIngestionJob',
+      "Wait for and return the result of a menu ingestion job started by IngestMenuFrom*. LONG-POLLS: the call blocks server-side for up to ~25 seconds, returning the moment the job reaches a terminal state (ready / failed / applied). On 'ready', returns the proposed categories so you can summarize them for the user before calling ApplyMenuIngestionDraft. If still extracting when the wait elapses, call this tool again with the same jobId to continue waiting.",
+      {
+        type: 'object' as const,
+        properties: {
+          jobId: { type: 'string', description: 'ID returned by IngestMenuFromUrl / Pdf / Image.' },
+        },
+        required: ['jobId'],
+      },
+      async (args, ctx) => {
+        const jobId = args.jobId as string;
+        if (!jobId) return this.err('Missing jobId');
+        try {
+          const job = await this.menuIngestionService.getJob(ctx.organization.id, jobId, {
+            waitForCompletion: true,
+          });
+          if (job.status === 'failed') {
+            return this.json({
+              jobId: job.id,
+              status: 'failed',
+              error: job.errorMessage ?? 'unknown error',
+            });
+          }
+          if (job.status === 'ready' || job.status === 'applied') {
+            return this.json({
+              jobId: job.id,
+              status: job.status,
+              categories: job.proposedCategories,
+            });
+          }
+          // Still extracting after the server-side wait elapsed.
+          return this.json({
+            jobId: job.id,
+            status: job.status,
+            note: 'Still extracting after the server-side wait. Call GetMenuIngestionJob again with the same jobId to continue waiting.',
+          });
+        } catch (err) {
+          return this.err(`GetMenuIngestionJob failed: ${(err as Error).message}`);
+        }
+      },
+    );
+
+    this.register(
+      'ApplyMenuIngestionDraft',
+      "Apply a ready menu ingestion draft to the restaurant — writes proposed categories and items to the database. Categories matching an existing name (case-insensitive) are reused; new ones are created. Items are always created (re-running creates duplicates, by design). Call this after IngestMenuFromUrl/Pdf/Image returns 'ready' and the user confirms.",
+      {
+        type: 'object' as const,
+        properties: {
+          jobId: { type: 'string', description: 'ID returned by an IngestMenuFrom* call.' },
+        },
+        required: ['jobId'],
+      },
+      async (args, ctx) => {
+        const jobId = args.jobId as string;
+        if (!jobId) return this.err('Missing jobId');
+        try {
+          const result = await this.menuIngestionService.apply(ctx.organization.id, jobId);
+          return this.ok(
+            `Applied menu draft: created ${result.createdCategories} categor${result.createdCategories === 1 ? 'y' : 'ies'} and ${result.createdItems} item${result.createdItems === 1 ? '' : 's'}. Items with no extracted price were set to $0 — confirm prices with the restaurant before going live.`,
+          );
+        } catch (err) {
+          return this.err(`Apply failed: ${(err as Error).message}`);
+        }
+      },
+    );
+
+    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     //  MENU CATEGORIES — Read & Write
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -169,7 +335,7 @@ export class McpService implements OnModuleInit {
 
     this.register(
       'CreateMenuCategory',
-      'Create a new menu category for a restaurant (e.g., Appetizers, Entrees, Drinks).',
+      'Create a new menu category for a restaurant (e.g., Appetizers, Entrees, Drinks). Optionally set a time-of-day availability window so the category only appears on the customer storefront during certain hours (late-night, breakfast, etc.).',
       {
         type: 'object' as const,
         properties: {
@@ -178,11 +344,32 @@ export class McpService implements OnModuleInit {
           description: { type: 'string', description: 'Optional description' },
           sort_order: { type: 'number', description: 'Display order (lower = first). Default 0.' },
           image_url: { type: 'string', description: 'Optional category image URL' },
+          is_orderable: {
+            type: 'boolean',
+            description: 'When false, the category is visible on the menu showcase but hidden from the cart. Use for alcohol or in-store-only categories. Defaults to true.',
+          },
+          available_from: {
+            type: 'string',
+            description: '"HH:MM" 24h in the restaurant\'s local timezone. Omit (or pass with available_to omitted) for "always available". Required if available_to is set.',
+          },
+          available_to: {
+            type: 'string',
+            description: '"HH:MM" 24h. If less than available_from, the window crosses midnight (e.g. 23:00–03:00 = late-night). Required if available_from is set.',
+          },
         },
         required: ['restaurant_id', 'name'],
       },
       async (args, ctx) => {
         await this.verifyRestaurant(args.restaurant_id as string, ctx.organization.id);
+        let window: { availableFrom: string | null; availableTo: string | null };
+        try {
+          window = validateAvailabilityWindow(
+            args.available_from as string | null | undefined,
+            args.available_to as string | null | undefined,
+          );
+        } catch (err) {
+          return this.err((err as Error).message);
+        }
         const category = await this.prisma.menuCategory.create({
           data: {
             restaurantId: args.restaurant_id as string,
@@ -190,6 +377,9 @@ export class McpService implements OnModuleInit {
             description: (args.description as string) ?? null,
             sortOrder: Number(args.sort_order) || 0,
             imageUrl: (args.image_url as string) ?? null,
+            isOrderable: args.is_orderable === undefined ? true : (args.is_orderable as boolean),
+            availableFrom: window.availableFrom,
+            availableTo: window.availableTo,
           },
         });
         return this.ok(`Category "${category.name}" created (id: ${category.id})`);
@@ -198,7 +388,7 @@ export class McpService implements OnModuleInit {
 
     this.register(
       'UpdateMenuCategory',
-      'Update an existing menu category.',
+      'Update an existing menu category. Pass available_from and available_to as a pair to set a time-of-day window; pass both as null to clear it (category becomes always-available). Pass is_orderable: false for view-only categories (e.g. alcohol, items that need staff guidance) — they appear on the brand-facing menu but cannot be added to the online order.',
       {
         type: 'object' as const,
         properties: {
@@ -207,7 +397,19 @@ export class McpService implements OnModuleInit {
           description: { type: 'string', description: 'New description' },
           sort_order: { type: 'number', description: 'New display order' },
           image_url: { type: 'string', description: 'New image URL' },
-          is_active: { type: 'boolean', description: 'Show/hide category' },
+          is_active: { type: 'boolean', description: 'Show/hide category everywhere (true by default)' },
+          is_orderable: {
+            type: 'boolean',
+            description: 'When false, the category is visible on the menu showcase but hidden from the cart. Use for alcohol, in-store-only items, or anything that needs staff guidance to order. Defaults to true.',
+          },
+          available_from: {
+            type: 'string',
+            description: '"HH:MM" 24h in the restaurant\'s local timezone. Pass null to clear. Must be paired with available_to.',
+          },
+          available_to: {
+            type: 'string',
+            description: '"HH:MM" 24h. If less than available_from, the window crosses midnight. Pass null to clear.',
+          },
         },
         required: ['category_id'],
       },
@@ -222,6 +424,21 @@ export class McpService implements OnModuleInit {
         if (args.sort_order !== undefined) data.sortOrder = Number(args.sort_order);
         if (args.image_url !== undefined) data.imageUrl = args.image_url;
         if (args.is_active !== undefined) data.isActive = args.is_active;
+        if (args.is_orderable !== undefined) data.isOrderable = args.is_orderable;
+        // Only touch the window if the caller passed at least one of the two
+        // fields — partial updates need to specify both (the validator enforces).
+        if (args.available_from !== undefined || args.available_to !== undefined) {
+          try {
+            const window = validateAvailabilityWindow(
+              args.available_from as string | null | undefined,
+              args.available_to as string | null | undefined,
+            );
+            data.availableFrom = window.availableFrom;
+            data.availableTo = window.availableTo;
+          } catch (err) {
+            return this.err((err as Error).message);
+          }
+        }
         const updated = await this.prisma.menuCategory.update({ where: { id: category.id }, data });
         return this.ok(`Category "${updated.name}" updated`);
       },
@@ -792,6 +1009,11 @@ export class McpService implements OnModuleInit {
               heroImageUrl: { type: 'string', description: 'URL for the hero background image.' },
               borderRadius: { type: 'string', enum: ['none', 'sm', 'md', 'lg', 'full'], description: 'Border radius style for cards and buttons.' },
               spacing: { type: 'string', enum: ['compact', 'normal', 'spacious'], description: 'Overall spacing density.' },
+              headingStyle: {
+                type: 'string',
+                enum: ['editorial', 'modern', 'friendly', 'classic'],
+                description: 'Typography voice preset applied to ALL headings/subheadings/body across every section. Bundles size, weight, case, and tracking. "editorial" = display-scale uppercase headings, dramatic (best for storytelling/heritage restaurants). "modern" = semibold tight tracking, sleek (best for contemporary/upscale). "friendly" = bold rounded (default; best for casual/family). "classic" = lighter weight, wide tracking, italic accents (best for fine dining). This is a brand-level choice — pick once based on the restaurant\'s identity.',
+              },
             },
           },
           sections: {
@@ -816,14 +1038,16 @@ export class McpService implements OnModuleInit {
                     'faq',
                     'reservation',
                     'split_hero',
+                    'full_bleed_banner',
                     'image_grid',
+                    'carousel',
                   ],
                   description: 'Section type.',
                 },
                 props: {
                   type: 'object',
                   description:
-                    'Section-specific configuration. See the storefront prompt for the full prop schema per section type (hero, about, featured, menu, cta, gallery, hours, footer, testimonials, faq, reservation, split_hero, image_grid).',
+                    'Section-specific configuration. See the storefront prompt for the full prop schema per section type (hero, about, featured, menu, cta, gallery, hours, footer, testimonials, faq, reservation, split_hero, full_bleed_banner, image_grid, carousel).',
                 },
               },
               required: ['id', 'type', 'props'],
@@ -856,6 +1080,93 @@ export class McpService implements OnModuleInit {
           update: data,
         });
         return this.ok(`Storefront updated (subdomain: ${storefront.subdomain}, live: ${storefront.isLive}, sections: ${Array.isArray(args.sections) ? args.sections.length : 'unchanged'})`);
+      },
+    );
+
+    this.register(
+      'UpdateStorefrontHeader',
+      "Set the storefront's sticky header chrome — logo + anchor navigation that floats above the scroll. Header is SEPARATE from the sections array: it persists while customers scroll, so they can jump to the menu without scrolling. Use the IMAGE asset library (ListStorefrontAssets) to pick a logo. Each nav item's `anchor` should match a `section.id` from GetStorefront.",
+      {
+        type: 'object' as const,
+        properties: {
+          logoUrl: { type: 'string', description: 'Direct URL of the logo image. Prefer an IMAGE asset URL from the library.' },
+          logoAssetId: { type: 'string', description: 'Optional: ID of a StorefrontAsset (kind=IMAGE) to use as logo. The renderer resolves it to a URL.' },
+          navItems: {
+            type: 'array',
+            description: 'Ordered list of header nav items. Each anchor must match an existing section id.',
+            items: {
+              type: 'object',
+              properties: {
+                label: { type: 'string' },
+                anchor: { type: 'string', description: 'A section.id from the storefront (the public page uses this as an in-page anchor).' },
+              },
+              required: ['label', 'anchor'],
+            },
+          },
+          sticky: { type: 'boolean', description: 'Whether the header stays pinned while scrolling. Default true.' },
+        },
+      },
+      async (args, ctx) => {
+        const current = await this.prisma.storefront.findUnique({ where: { organizationId: ctx.organization.id } });
+        const currentHeader = (current?.header as Record<string, unknown>) ?? {};
+        const merged: Record<string, unknown> = { ...currentHeader };
+        if (args.logoUrl !== undefined) merged.logoUrl = args.logoUrl;
+        if (args.logoAssetId !== undefined) merged.logoAssetId = args.logoAssetId;
+        if (args.navItems !== undefined) merged.navItems = args.navItems;
+        if (args.sticky !== undefined) merged.sticky = args.sticky;
+        await this.prisma.storefront.upsert({
+          where: { organizationId: ctx.organization.id },
+          create: {
+            organizationId: ctx.organization.id,
+            subdomain: ctx.organization.id,
+            header: merged as never,
+          },
+          update: { header: merged as never },
+        });
+        const navCount = Array.isArray(merged.navItems) ? (merged.navItems as unknown[]).length : 0;
+        return this.ok(`Header updated (${navCount} nav items, logo: ${merged.logoUrl ? 'set' : 'none'}).`);
+      },
+    );
+
+    this.register(
+      'UpdateStorefrontFooter',
+      "Set the storefront's footer chrome — copyright text, social links, etc. Footer is SEPARATE from the sections array. Use the TEXT asset library (ListStorefrontAssets) to pull copyright/address text from the ingested site.",
+      {
+        type: 'object' as const,
+        properties: {
+          text: { type: 'string', description: 'Copyright or footer body text.' },
+          socialLinks: {
+            type: 'array',
+            description: 'Social media links to display in the footer.',
+            items: {
+              type: 'object',
+              properties: {
+                platform: { type: 'string', description: 'e.g. "instagram", "facebook", "tiktok".' },
+                url: { type: 'string' },
+              },
+              required: ['platform', 'url'],
+            },
+          },
+          showPoweredBy: { type: 'boolean', description: 'Whether to render the "Powered by Courier" attribution.' },
+        },
+      },
+      async (args, ctx) => {
+        const current = await this.prisma.storefront.findUnique({ where: { organizationId: ctx.organization.id } });
+        const currentFooter = (current?.footer as Record<string, unknown>) ?? {};
+        const merged: Record<string, unknown> = { ...currentFooter };
+        if (args.text !== undefined) merged.text = args.text;
+        if (args.socialLinks !== undefined) merged.socialLinks = args.socialLinks;
+        if (args.showPoweredBy !== undefined) merged.showPoweredBy = args.showPoweredBy;
+        await this.prisma.storefront.upsert({
+          where: { organizationId: ctx.organization.id },
+          create: {
+            organizationId: ctx.organization.id,
+            subdomain: ctx.organization.id,
+            footer: merged as never,
+          },
+          update: { footer: merged as never },
+        });
+        return this.ok('Footer updated.');
       },
     );
 
@@ -988,7 +1299,7 @@ export class McpService implements OnModuleInit {
 
     this.register(
       'IngestSiteFromUrl',
-      "Crawl a restaurant's existing website, extract content with an LLM, and produce a draft storefront (sections + theme) plus optional menu-item proposals. Returns an ingestion job ID. Use this when a restaurant says they already have a site (Squarespace/Wix/etc) and wants you to port it. After this returns 'ready', call ApplyIngestedDraft to write the proposal into the storefront.",
+      "Crawl a restaurant's existing website and extract reusable assets into this org's asset library: images, theme tokens (colors, fonts), and text snippets. Does NOT build or modify the storefront — the developer composes the storefront in the dashboard by picking from the library. Returns a jobId; call GetIngestionJob once to wait for completion (it long-polls ~25s). Total runtime 30-90 seconds. Menu items are NOT extracted here (the menu agent handles that). Use this when a user wants to onboard from an existing site.",
       {
         type: 'object' as const,
         properties: {
@@ -1003,16 +1314,12 @@ export class McpService implements OnModuleInit {
         const url = args.url as string;
         if (!url) return this.err('Missing url');
         try {
-          const job = await this.ingestionService.ingest(ctx.organization.id, url);
-          if (job.status === 'failed') {
-            return this.err(`Ingestion failed: ${job.errorMessage ?? 'unknown error'}`);
-          }
+          const job = await this.ingestionService.start(ctx.organization.id, url);
           return this.json({
             jobId: job.id,
             status: job.status,
-            sections: job.proposedSections,
-            theme: job.proposedTheme,
-            menuItemProposals: job.proposedMenuItems,
+            pollWith: 'GetIngestionJob',
+            note: 'Call GetIngestionJob with this jobId. Assets land in the asset library on completion; tell the user to open the storefront builder to compose the page.',
           });
         } catch (err) {
           return this.err(`Ingestion failed: ${(err as Error).message}`);
@@ -1021,8 +1328,8 @@ export class McpService implements OnModuleInit {
     );
 
     this.register(
-      'ApplyIngestedDraft',
-      "Apply a previously-prepared ingestion draft to the storefront — writes proposedSections + proposedTheme into Storefront. Menu items are intentionally NOT auto-applied (they need human review for pricing/modifiers). Call this after the user reviews the IngestSiteFromUrl output and confirms.",
+      'GetIngestionJob',
+      "Wait for and return the result of a storefront ingestion job started by IngestSiteFromUrl. By default this LONG-POLLS: the call blocks server-side for up to ~25 seconds, returning the moment the job reaches a terminal state (ready / failed / applied). On 'ready', assets are already persisted to the org's StorefrontAsset library — query with ListStorefrontAssets. Sections are NOT proposed; composition is the developer's job. For a typical ingestion you only need to call this once or twice total.",
       {
         type: 'object' as const,
         properties: {
@@ -1034,8 +1341,61 @@ export class McpService implements OnModuleInit {
         const jobId = args.jobId as string;
         if (!jobId) return this.err('Missing jobId');
         try {
-          const job = await this.ingestionService.apply(ctx.organization.id, jobId);
-          return this.ok(`Applied ingestion draft (${(job.proposedSections as unknown[] | null)?.length ?? 0} sections). Storefront is updated but still in draft mode — set is_live: true via UpdateStorefront when ready.`);
+          const job = await this.ingestionService.getJob(ctx.organization.id, jobId, {
+            waitForCompletion: true,
+          });
+          if (job.status === 'failed') {
+            return this.json({
+              jobId: job.id,
+              status: 'failed',
+              error: job.errorMessage ?? 'unknown error',
+            });
+          }
+          if (job.status === 'ready' || job.status === 'applied') {
+            const counts = await this.prisma.storefrontAsset.groupBy({
+              by: ['kind'],
+              where: { organizationId: ctx.organization.id, ingestionJobId: jobId },
+              _count: { _all: true },
+            });
+            const summary: Record<string, number> = { IMAGE: 0, COLOR: 0, FONT: 0, TEXT: 0 };
+            for (const c of counts) summary[c.kind] = c._count._all;
+            return this.json({
+              jobId: job.id,
+              status: job.status,
+              theme: job.proposedTheme,
+              assets: summary,
+              note: 'Assets are now in the StorefrontAsset library. The developer composes the storefront in the dashboard UI; you do NOT need to call ApplyIngestedDraft or UpdateStorefront here.',
+            });
+          }
+          // Still crawling / extracting after the server-side wait elapsed.
+          // Agent should call this tool again to continue waiting.
+          return this.json({
+            jobId: job.id,
+            status: job.status,
+            note: 'Still working after the server-side wait. Call GetIngestionJob again with the same jobId to continue waiting.',
+          });
+        } catch (err) {
+          return this.err(`GetIngestionJob failed: ${(err as Error).message}`);
+        }
+      },
+    );
+
+    this.register(
+      'ApplyIngestedDraft',
+      "DEPRECATED for URL-onboarding. Assets from IngestSiteFromUrl are persisted to the asset library on completion — no apply step is needed; the developer composes the storefront from the library in the dashboard. This tool now just marks the job 'applied' for record-keeping. Do NOT call this when onboarding from a URL.",
+      {
+        type: 'object' as const,
+        properties: {
+          jobId: { type: 'string', description: 'ID returned by IngestSiteFromUrl.' },
+        },
+        required: ['jobId'],
+      },
+      async (args, ctx) => {
+        const jobId = args.jobId as string;
+        if (!jobId) return this.err('Missing jobId');
+        try {
+          await this.ingestionService.apply(ctx.organization.id, jobId);
+          return this.ok('Job marked applied. Assets are in the library; the developer composes the storefront in the dashboard.');
         } catch (err) {
           return this.err(`Apply failed: ${(err as Error).message}`);
         }
@@ -1043,8 +1403,64 @@ export class McpService implements OnModuleInit {
     );
 
     this.register(
+      'ListStorefrontAssets',
+      "List assets in this org's storefront asset library (images, theme colors/fonts, text snippets). Use this BEFORE inventing image URLs, copy, or theme values when adding or editing a storefront section — prefer real assets from the library over generation. Filterable by kind. Returns up to 200 assets per call by default.",
+      {
+        type: 'object' as const,
+        properties: {
+          kind: {
+            type: 'string',
+            enum: ['IMAGE', 'COLOR', 'FONT', 'TEXT'],
+            description: 'Optional: filter to one asset kind.',
+          },
+          includeHidden: {
+            type: 'boolean',
+            description: 'Optional: include hidden/soft-deleted assets. Default false.',
+          },
+          limit: { type: 'number', description: 'Optional: max results, default 200.' },
+        },
+      },
+      async (args, ctx) => {
+        const kind = args.kind as 'IMAGE' | 'COLOR' | 'FONT' | 'TEXT' | undefined;
+        const includeHidden = Boolean(args.includeHidden);
+        const limit = Math.min(Math.max(Number(args.limit) || 200, 1), 500);
+        const assets = await this.prisma.storefrontAsset.findMany({
+          where: {
+            organizationId: ctx.organization.id,
+            ...(kind ? { kind } : {}),
+            ...(includeHidden ? {} : { hidden: false }),
+          },
+          orderBy: { createdAt: 'desc' },
+          take: limit,
+        });
+        return this.json({ count: assets.length, assets });
+      },
+    );
+
+    this.register(
+      'GetStorefrontAsset',
+      'Fetch a single storefront asset by ID. Returns the full payload (image URL, color hex, font family, or text content depending on kind).',
+      {
+        type: 'object' as const,
+        properties: {
+          assetId: { type: 'string', description: 'StorefrontAsset row ID.' },
+        },
+        required: ['assetId'],
+      },
+      async (args, ctx) => {
+        const assetId = args.assetId as string;
+        if (!assetId) return this.err('Missing assetId');
+        const asset = await this.prisma.storefrontAsset.findUnique({ where: { id: assetId } });
+        if (!asset || asset.organizationId !== ctx.organization.id) {
+          return this.err('Asset not found');
+        }
+        return this.json(asset);
+      },
+    );
+
+    this.register(
       'UploadImageFromUrl',
-      'Download an image from a public URL and re-host it on our CDN. Returns the canonical URL to use in storefront sections (hero, gallery, image_grid, etc). Use this for any image the user pastes a URL for so the storefront does not depend on third-party CDNs.',
+      'Download an image from a public URL and re-host it on our CDN. Returns { url, width, height } — pass all three into the storefront section props (e.g. gallery/image_grid images[].url/width/height) so the renderer can lay images out by their natural aspect ratio without cropping. Use this for any image the user pastes a URL for so the storefront does not depend on third-party CDNs.',
       {
         type: 'object' as const,
         properties: {
@@ -1059,8 +1475,11 @@ export class McpService implements OnModuleInit {
         const sourceUrl = args.url as string;
         if (!sourceUrl) return this.err('Missing url');
         try {
-          const url = await this.uploadsService.uploadFromUrl(ctx.organization.id, sourceUrl);
-          return this.json({ url });
+          const { url, width, height } = await this.uploadsService.uploadFromUrl(
+            ctx.organization.id,
+            sourceUrl,
+          );
+          return this.json({ url, width, height });
         } catch (err) {
           return this.err(`Upload failed: ${(err as Error).message}`);
         }

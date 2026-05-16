@@ -5,6 +5,8 @@ import {
   Body,
   Patch,
   Param,
+  Put,
+  Query,
   Delete,
   Req,
   NotFoundException,
@@ -12,12 +14,20 @@ import {
 import type { Request } from 'express';
 import { Public } from 'src/auth/public.decorator';
 import { RestaurantsService } from './restaurants.service';
+import { RestaurantAvailabilityService } from './restaurant-availability.service';
 import { CreateRestaurantDto } from './dto/create-restaurant.dto';
 import { UpdateRestaurantDto } from './dto/update-restaurant.dto';
+import {
+  CreateOperatingExceptionDto,
+  SetOperatingHoursDto,
+} from './dto/operating-hours.dto';
 
 @Controller('restaurants')
 export class RestaurantsController {
-  constructor(private readonly restaurantsService: RestaurantsService) {}
+  constructor(
+    private readonly restaurantsService: RestaurantsService,
+    private readonly availabilityService: RestaurantAvailabilityService,
+  ) {}
 
   /** Public: list all active restaurants */
   @Get('public')
@@ -60,6 +70,20 @@ export class RestaurantsController {
     const restaurant = await this.restaurantsService.findBySlugPublic(slug);
     if (!restaurant) throw new NotFoundException();
     return this.restaurantsService.getMenuCategories(restaurant.id);
+  }
+
+  /**
+   * Public: is the restaurant currently accepting orders? The storefront
+   * checks this to decide whether to show the order CTA / allow the order
+   * drawer to open. Combines weekly OperatingHour rows with date-specific
+   * OperatingException overrides, in the restaurant's timezone.
+   */
+  @Get('public/:id/is-open')
+  @Public()
+  async isOpenPublic(@Param('id') id: string) {
+    const restaurant = await this.restaurantsService.findByIdPublic(id);
+    if (!restaurant) throw new NotFoundException();
+    return this.availabilityService.isOpenAt(id);
   }
 
   /**
@@ -130,5 +154,61 @@ export class RestaurantsController {
   @Delete(':id')
   remove(@Req() req: Request, @Param('id') id: string) {
     return this.restaurantsService.remove(id, req.organization!.id);
+  }
+
+  // ─── Operating hours (weekly) ───────────────────────────────────────────
+
+  @Get(':id/operating-hours')
+  listOperatingHours(@Req() req: Request, @Param('id') id: string) {
+    return this.restaurantsService.listOperatingHours(id, req.organization!.id);
+  }
+
+  /** Bulk-replace weekly hours. Empty array = closed every day. */
+  @Put(':id/operating-hours')
+  setOperatingHours(
+    @Req() req: Request,
+    @Param('id') id: string,
+    @Body() dto: SetOperatingHoursDto,
+  ) {
+    return this.restaurantsService.setOperatingHours(id, req.organization!.id, dto.hours);
+  }
+
+  // ─── Operating exceptions (holidays / overrides) ────────────────────────
+
+  @Get(':id/operating-exceptions')
+  listOperatingExceptions(
+    @Req() req: Request,
+    @Param('id') id: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.restaurantsService.listOperatingExceptions(
+      id,
+      req.organization!.id,
+      from,
+      to,
+    );
+  }
+
+  @Post(':id/operating-exceptions')
+  createOperatingException(
+    @Req() req: Request,
+    @Param('id') id: string,
+    @Body() dto: CreateOperatingExceptionDto,
+  ) {
+    return this.restaurantsService.createOperatingException(id, req.organization!.id, dto);
+  }
+
+  @Delete(':id/operating-exceptions/:exceptionId')
+  deleteOperatingException(
+    @Req() req: Request,
+    @Param('id') id: string,
+    @Param('exceptionId') exceptionId: string,
+  ) {
+    return this.restaurantsService.deleteOperatingException(
+      id,
+      req.organization!.id,
+      exceptionId,
+    );
   }
 }

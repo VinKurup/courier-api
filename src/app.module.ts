@@ -28,6 +28,8 @@ import { UberDirectModule } from './uber-direct/uber-direct.module';
 import { ShopperModule } from './shopper/shopper.module';
 import { CouponsModule } from './coupons/coupons.module';
 import { LoyaltyModule } from './loyalty/loyalty.module';
+import { ReservationsModule } from './reservations/reservations.module';
+import { OperatingExceptionsModule } from './operating-exceptions/operating-exceptions.module';
 
 @Module({
   imports: [
@@ -63,6 +65,8 @@ import { LoyaltyModule } from './loyalty/loyalty.module';
     ShopperModule,
     CouponsModule,
     LoyaltyModule,
+    ReservationsModule,
+    OperatingExceptionsModule,
   ],
   providers: [
     {

@@ -26,14 +26,36 @@ export class UploadsController {
   async uploadFile(
     @Req() req: Request,
     @UploadedFile() file: Express.Multer.File,
-  ): Promise<{ url: string }> {
+  ): Promise<{ url: string; width?: number; height?: number }> {
     if (!file) throw new BadRequestException('No file uploaded');
-    const url = await this.uploads.uploadBuffer(
+    const { url, width, height } = await this.uploads.uploadBuffer(
       req.organization!.id,
       file.buffer,
       file.mimetype,
     );
-    return { url };
+    return { url, width, height };
+  }
+
+  /**
+   * Upload an image or PDF as a menu source — used by the AgentChat paperclip
+   * attach UI to bootstrap a menu via the IngestMenuFrom* tools. Accepts
+   * JPEG/PNG/WebP up to 20 MB and PDFs up to 20 MB.
+   */
+  @Post('menu-source')
+  @Roles('org:admin')
+  @UseInterceptors(FileInterceptor('file'))
+  async uploadMenuSource(
+    @Req() req: Request,
+    @UploadedFile() file: Express.Multer.File,
+  ): Promise<{ url: string; kind: 'pdf' | 'image' }> {
+    if (!file) throw new BadRequestException('No file uploaded');
+    const url = await this.uploads.uploadMenuSource(
+      req.organization!.id,
+      file.buffer,
+      file.mimetype,
+    );
+    const kind = file.mimetype === 'application/pdf' ? 'pdf' : 'image';
+    return { url, kind };
   }
 
   /**
@@ -46,9 +68,12 @@ export class UploadsController {
   async uploadFromUrl(
     @Req() req: Request,
     @Body() body: { url?: string },
-  ): Promise<{ url: string }> {
+  ): Promise<{ url: string; width?: number; height?: number }> {
     if (!body.url) throw new BadRequestException('Missing "url"');
-    const url = await this.uploads.uploadFromUrl(req.organization!.id, body.url);
-    return { url };
+    const { url, width, height } = await this.uploads.uploadFromUrl(
+      req.organization!.id,
+      body.url,
+    );
+    return { url, width, height };
   }
 }

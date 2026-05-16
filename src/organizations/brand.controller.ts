@@ -6,6 +6,7 @@ import {
   Delete,
   Param,
   Body,
+  Query,
   Req,
   UseInterceptors,
   UploadedFile,
@@ -14,12 +15,13 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiProperty, ApiResponse } from '@nestjs/swagger';
 import type { Request } from 'express';
-import { Prisma } from 'src/generated/prisma/client';
+import { Prisma, StorefrontAssetKind } from 'src/generated/prisma/client';
 import { Roles } from 'src/auth/roles.decorator';
 import { OrganizationsService } from './organizations.service';
 import { StorageService } from 'src/storage/storage.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CustomDomainService } from 'src/storefronts/custom-domain.service';
+import { IngestionService } from 'src/storefronts/ingestion/ingestion.service';
 
 class BrandResponse {
   @ApiProperty({ type: Object, nullable: true })
@@ -52,6 +54,7 @@ export class BrandController {
     private readonly storageService: StorageService,
     private readonly prisma: PrismaService,
     private readonly customDomainService: CustomDomainService,
+    private readonly ingestionService: IngestionService,
   ) {}
 
   /** Get the org's brand settings */
@@ -183,6 +186,9 @@ export class BrandController {
       subdomain?: string
       customDomain?: string
       theme?: Record<string, unknown>
+      sections?: Array<{ id: string; type: string; props: Record<string, unknown> }>
+      header?: Record<string, unknown> | null
+      footer?: Record<string, unknown> | null
       seoTitle?: string
       seoDescription?: string
       faviconUrl?: string
@@ -194,6 +200,9 @@ export class BrandController {
     if (body.subdomain !== undefined) data.subdomain = body.subdomain;
     if (body.customDomain !== undefined) data.customDomain = body.customDomain;
     if (body.theme !== undefined) data.theme = body.theme;
+    if (body.sections !== undefined) data.sections = body.sections;
+    if (body.header !== undefined) data.header = body.header;
+    if (body.footer !== undefined) data.footer = body.footer;
     if (body.seoTitle !== undefined) data.seoTitle = body.seoTitle;
     if (body.seoDescription !== undefined) data.seoDescription = body.seoDescription;
     if (body.faviconUrl !== undefined) data.faviconUrl = body.faviconUrl;
@@ -208,6 +217,98 @@ export class BrandController {
       },
       update: data,
     });
+  }
+
+  // ─── Storefront asset library ────────────────────────────────────────────
+  // Populated by IngestSiteFromUrl. The dev picks from these in the storefront
+  // builder UI to compose sections; the agent reads from here when adding
+  // sections post-onboarding.
+
+  private static readonly VALID_ASSET_KINDS = ['IMAGE', 'COLOR', 'FONT', 'TEXT'] as const;
+
+  /** List storefront assets in this org's library. */
+  @Get('storefront/assets')
+  async listStorefrontAssets(
+    @Req() req: Request,
+    @Query('kind') kind?: string,
+    @Query('includeHidden') includeHidden?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const orgId = req.organization!.id;
+    if (kind && !BrandController.VALID_ASSET_KINDS.includes(kind as StorefrontAssetKind)) {
+      throw new BadRequestException(`Invalid kind. Use one of: ${BrandController.VALID_ASSET_KINDS.join(', ')}`);
+    }
+    const take = Math.min(Math.max(Number(limit) || 200, 1), 500);
+    const assets = await this.prisma.storefrontAsset.findMany({
+      where: {
+        organizationId: orgId,
+        ...(kind ? { kind: kind as StorefrontAssetKind } : {}),
+        ...(includeHidden === 'true' ? {} : { hidden: false }),
+      },
+      orderBy: { createdAt: 'desc' },
+      take,
+    });
+    return { count: assets.length, assets };
+  }
+
+  /** Update a storefront asset — toggle hidden, edit payload (alt text, role tag, etc). */
+  @Patch('storefront/assets/:id')
+  @Roles('org:admin')
+  async updateStorefrontAsset(
+    @Req() req: Request,
+    @Param('id') id: string,
+    @Body() body: { hidden?: boolean; payload?: Record<string, unknown>; contextHint?: string },
+  ) {
+    const orgId = req.organization!.id;
+    const existing = await this.prisma.storefrontAsset.findUnique({ where: { id } });
+    if (!existing || existing.organizationId !== orgId) {
+      throw new BadRequestException('Asset not found');
+    }
+    const data: Prisma.StorefrontAssetUpdateInput = {};
+    if (body.hidden !== undefined) data.hidden = body.hidden;
+    if (body.payload !== undefined) data.payload = body.payload as Prisma.InputJsonValue;
+    if (body.contextHint !== undefined) data.contextHint = body.contextHint;
+    return this.prisma.storefrontAsset.update({ where: { id }, data });
+  }
+
+  /** Hard-delete a storefront asset. Prefer PATCH { hidden: true } unless the user explicitly wants to remove it. */
+  @Delete('storefront/assets/:id')
+  @Roles('org:admin')
+  async deleteStorefrontAsset(@Req() req: Request, @Param('id') id: string) {
+    const orgId = req.organization!.id;
+    const existing = await this.prisma.storefrontAsset.findUnique({ where: { id } });
+    if (!existing || existing.organizationId !== orgId) {
+      throw new BadRequestException('Asset not found');
+    }
+    await this.prisma.storefrontAsset.delete({ where: { id } });
+    return { deleted: true };
+  }
+
+  // ─── Storefront ingestion (URL onboarding) ───────────────────────────────
+  // The frontend kicks off an ingest job here and polls for status. Assets
+  // are persisted to the library during the job's run; no apply step needed.
+
+  /** Start an ingestion job. Returns the job row immediately; poll the status endpoint. */
+  @Post('storefront/ingest')
+  @Roles('org:admin')
+  async startStorefrontIngest(@Req() req: Request, @Body() body: { url?: string }) {
+    const url = body.url?.trim();
+    if (!url) throw new BadRequestException('Missing "url"');
+    try {
+      // Throws if URL is invalid; cheaper than letting the crawler fail.
+      new URL(url);
+    } catch {
+      throw new BadRequestException('Invalid URL');
+    }
+    const orgId = req.organization!.id;
+    return this.ingestionService.start(orgId, url);
+  }
+
+  /** Get the status of an ingestion job. Returns immediately (frontend polls). */
+  @Get('storefront/ingest/:jobId')
+  async getStorefrontIngestJob(@Req() req: Request, @Param('jobId') jobId: string) {
+    const orgId = req.organization!.id;
+    return this.ingestionService.getJob(orgId, jobId);
   }
 
   // ─── Custom domain (Cloudflare for SaaS) ─────────────────────────────────
