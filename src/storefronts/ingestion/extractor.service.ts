@@ -2,23 +2,23 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { CrawledPage } from './crawler.service';
 
 /**
- * Smart-schema output: the LLM describes what it found on the site as an
- * open-ended list of sections and a media library with provenance, rather
- * than flattening everything into fixed slots (about/hero/gallery). The
- * mapper consumes this and decides how to assemble a storefront draft.
+ * Cataloger output: atomic text snippets, an image library, and theme tokens.
+ * No pre-composed sections — the dev arranges these in the storefront builder
+ * UI; the agent reads from the persisted asset library when adding sections
+ * post-onboarding.
  */
-export interface ExtractedSection {
-  /** URL of the page this section came from — used by the mapper to match images. */
+export interface ExtractedTextSnippet {
+  /** Page this snippet came from. */
   sourceUrl: string;
+  /** The actual text, as it appeared on the source site. */
+  content: string;
   /**
-   * Free-form classification. Common kinds: hero, about, story, banner,
-   * callout, feature, press, team, testimonial, awards. Unknown kinds are
-   * rendered as generic feature sections rather than dropped.
+   * Atomic kind of text. Used by the asset library to filter/group.
+   * heading | tagline | paragraph | hours | address
    */
-  kind: string;
-  heading?: string;
-  body?: string;
-  cta?: { text?: string; href?: string };
+  kind: 'heading' | 'tagline' | 'paragraph' | 'hours' | 'address';
+  /** Free-form context: "about", "hero", "story", "press", "footer", etc. */
+  contextHint?: string;
 }
 
 export interface ExtractedMedia {
@@ -54,7 +54,7 @@ export interface ExtractedSite {
   contact: { phone?: string; email?: string; address?: string };
   hours?: Array<{ day: string; open: string; close: string }> | { freeform: string };
   social: { instagram?: string; facebook?: string; tiktok?: string };
-  sections: ExtractedSection[];
+  textSnippets: ExtractedTextSnippet[];
   media: ExtractedMedia[];
   theme: ExtractedTheme;
   sourceUrls: string[];
@@ -90,7 +90,7 @@ const MENU_PRICE_PATTERN_RE = /\$\s?\d{1,3}(\.\d{2})?/g;
 const MENU_PRICE_PATTERN_THRESHOLD = 5;
 const MENU_PAGE_TEXT_CAP_CHARS = 1_500;
 
-const SYSTEM_PROMPT = `You map a restaurant's existing website to a structured description it can be rebuilt from. Menu items are out of scope — those are extracted by a separate pipeline. Do NOT attempt to extract dishes or prices.
+const SYSTEM_PROMPT = `You catalog a restaurant's existing website into a library of reusable assets: text snippets, an image library, and theme tokens. A developer will compose a storefront from this library — DO NOT pre-compose sections, pages, or layouts. Menu items are out of scope (a separate pipeline handles those). Do NOT extract dishes or prices.
 
 Input: visible text from up to ~12 pages (homepage plus pages discovered via sitemap or homepage links). Some pages are irrelevant (blog, press, careers, terms/privacy) — ignore them. Menu and pricing pages appear with their text intentionally truncated to ~1,500 chars; use them only as a source of image URLs.
 
@@ -112,16 +112,19 @@ If the CSS doesn't have explicit role assignments, fall back to color-theory heu
   - Most vivid value (high saturation) → primary.
   - Darkest value → text.
 
-Output: a single JSON object describing what you found. Three key ideas:
+Output: a single JSON object. Three core fields:
 
-1. \`sections\` is an OPEN-ENDED list of distinct content blocks you found on the site. Each section names the page it came from (\`sourceUrl\`) and what kind of content it is (\`kind\`, free-form string). Common kinds: hero, banner, about, story, callout, feature, press, team, testimonial, awards, catering. Distinguish carefully between two image-led kinds:
-   - \`hero\`: image + meaningful headline + body all in one block, intended as a side-by-side layout.
-   - \`banner\`: a standalone image / illustration with NO copy overlaid on it — text content lives in a separate section below. Use \`banner\` for full-bleed leading images that aren't paired with text in the original layout.
-   If you see something that doesn't match, invent a kind that fits — the downstream code handles unknown kinds. One section per distinct content block, NOT one section per page.
+1. \`textSnippets\` is a flat list of atomic text fragments you noticed on the site. Each snippet has a \`kind\` (one of: heading | tagline | paragraph | hours | address) and the actual content (verbatim from the site, lightly trimmed — NEVER summarize or rewrite). Add an optional \`contextHint\` describing where on the site it came from ("about", "hero", "story", "press", "footer", etc.). Examples:
+   - The big H1 on the homepage → { kind: "heading", content: "Authentic Vietnamese cuisine", contextHint: "hero" }
+   - A short subtitle under the hero → { kind: "tagline", content: "Family recipes since 1972", contextHint: "hero" }
+   - The body paragraph on the about page → { kind: "paragraph", content: "We opened our doors...", contextHint: "about" }
+   One snippet per distinct text block. Skip nav links and boilerplate.
 
 2. \`media\` is a library of every meaningful image you noticed, each tagged with the page it came from (\`sourceUrl\`) and a hint about what it depicts (\`contextHint\`, free-form). Common hints: hero, food, interior, exterior, team, logo, decorative, banner.
 
 3. \`theme\` describes the site's visual brand: background color, primary/brand color, accent color, text color, heading font, body font. Look at inline <style> blocks for CSS variables and body{} rules, look at <link rel="stylesheet" href="...fonts.googleapis.com..."> for font names, look at <meta name="theme-color"> for the brand color. If a CSS rule sets a brand color on .site or body or a top-level container, that's likely the brand. When you can't determine a value, omit the field.
+
+The \`brand\`, \`contact\`, \`hours\`, and \`social\` fields capture structured facts about the restaurant (the dev/agent uses these for sections like hours blocks, footer, contact CTA). These are NOT part of the asset library — they are factual identity data.
 
 Schema:
 {
@@ -129,13 +132,18 @@ Schema:
   "contact": { "phone": "...", "email": "...", "address": "..." },
   "hours": [{ "day": "Mon", "open": "11:00", "close": "21:00" }] OR { "freeform": "Daily 11am-9pm" },
   "social": { "instagram": "https://...", "facebook": "https://...", "tiktok": "https://..." },
-  "sections": [
+  "textSnippets": [
     {
       "sourceUrl": "https://example.com/about",
-      "kind": "story",
-      "heading": "Our journey",
-      "body": "1-3 paragraphs of the actual copy you found",
-      "cta": { "text": "Read more", "href": "https://example.com/about" }
+      "kind": "paragraph",
+      "content": "We opened our doors in 1972 with a single goal: serve the food our grandmother taught us to make...",
+      "contextHint": "about"
+    },
+    {
+      "sourceUrl": "https://example.com/",
+      "kind": "heading",
+      "content": "Family recipes, served fresh.",
+      "contextHint": "hero"
     }
   ],
   "media": [
@@ -161,11 +169,11 @@ Rules:
 - Output ONLY valid JSON. No markdown fences, no preamble, no commentary.
 - If you cannot determine the restaurant's name, set brand.name to "".
 - Every image URL must be absolute and must have appeared in the input — do not invent URLs.
-- Every section and every media item MUST carry a sourceUrl matching a page from the input.
+- Every textSnippet and every media item MUST carry a sourceUrl matching a page from the input.
 - sourceUrls must list ONLY the pages you actually drew content from.
-- Be conservative with body copy: paste the actual text from the site (lightly trimmed). Do not summarize or rewrite.
-- Prefer one focused section per content block over one mega-section per page.
-- Theme colors must be hex (#RRGGBB). Theme fonts must be specific names (e.g. "Playfair Display"), not generic families ("serif", "sans-serif"). When in doubt, omit the field rather than guess — the mapper falls back to defaults for missing fields.`;
+- Be conservative: paste the actual text from the site (lightly trimmed). Do not summarize, rewrite, or fabricate copy.
+- DO NOT invent section types, layouts, or arrangements. Just catalog what's there.
+- Theme colors must be hex (#RRGGBB). Theme fonts must be specific names (e.g. "Playfair Display"), not generic families ("serif", "sans-serif"). When in doubt, omit the field — the storefront has sensible defaults.`;
 
 // Some providers ignore `response_format: json_object` and wrap output in a
 // ```json ... ``` fence. Strip it before parsing. Falls back to slicing
@@ -361,8 +369,7 @@ export class ExtractorService {
   /**
    * Defensive normalization — coerce missing/malformed fields into safe
    * defaults so downstream code can rely on the shape without nullchecks.
-   * Drops sections and media entries that lack a sourceUrl (we need that
-   * to do provenance-based image placement).
+   * Drops snippets and media entries that lack a sourceUrl.
    */
   private normalize(parsed: unknown, pages: CrawledPage[]): ExtractedSite {
     const obj = (parsed ?? {}) as Record<string, unknown>;
@@ -371,22 +378,30 @@ export class ExtractorService {
       ? (obj.sourceUrls as string[])
       : pages.map((p) => p.url);
 
-    const rawSections = Array.isArray(obj.sections) ? (obj.sections as unknown[]) : [];
-    const sections: ExtractedSection[] = rawSections
-      .map((raw): ExtractedSection | null => {
+    const validSnippetKinds = new Set<ExtractedTextSnippet['kind']>([
+      'heading',
+      'tagline',
+      'paragraph',
+      'hours',
+      'address',
+    ]);
+    const rawSnippets = Array.isArray(obj.textSnippets) ? (obj.textSnippets as unknown[]) : [];
+    const textSnippets: ExtractedTextSnippet[] = rawSnippets
+      .map((raw): ExtractedTextSnippet | null => {
         const s = (raw ?? {}) as Record<string, unknown>;
         const sourceUrl = typeof s.sourceUrl === 'string' ? s.sourceUrl : null;
-        const kind = typeof s.kind === 'string' ? s.kind.trim() : '';
-        if (!sourceUrl || !kind) return null;
+        const content = typeof s.content === 'string' ? s.content.trim() : '';
+        const kindStr = typeof s.kind === 'string' ? s.kind.toLowerCase().trim() : '';
+        if (!sourceUrl || !content) return null;
+        if (!validSnippetKinds.has(kindStr as ExtractedTextSnippet['kind'])) return null;
         return {
           sourceUrl,
-          kind,
-          heading: typeof s.heading === 'string' ? s.heading : undefined,
-          body: typeof s.body === 'string' ? s.body : undefined,
-          cta: (s.cta as ExtractedSection['cta']) ?? undefined,
+          content,
+          kind: kindStr as ExtractedTextSnippet['kind'],
+          contextHint: typeof s.contextHint === 'string' ? s.contextHint : undefined,
         };
       })
-      .filter((x): x is ExtractedSection => x !== null);
+      .filter((x): x is ExtractedTextSnippet => x !== null);
 
     const rawMedia = Array.isArray(obj.media) ? (obj.media as unknown[]) : [];
     const seenUrls = new Set<string>();
@@ -422,7 +437,7 @@ export class ExtractorService {
       hours: obj.hours as ExtractedSite['hours'],
       contact: (obj.contact as ExtractedSite['contact']) ?? {},
       social: (obj.social as ExtractedSite['social']) ?? {},
-      sections,
+      textSnippets,
       media,
       theme,
       sourceUrls,

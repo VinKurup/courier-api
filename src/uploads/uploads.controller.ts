@@ -26,14 +26,14 @@ export class UploadsController {
   async uploadFile(
     @Req() req: Request,
     @UploadedFile() file: Express.Multer.File,
-  ): Promise<{ url: string }> {
+  ): Promise<{ url: string; width?: number; height?: number }> {
     if (!file) throw new BadRequestException('No file uploaded');
-    const url = await this.uploads.uploadBuffer(
+    const { url, width, height } = await this.uploads.uploadBuffer(
       req.organization!.id,
       file.buffer,
       file.mimetype,
     );
-    return { url };
+    return { url, width, height };
   }
 
   /**
@@ -68,9 +68,12 @@ export class UploadsController {
   async uploadFromUrl(
     @Req() req: Request,
     @Body() body: { url?: string },
-  ): Promise<{ url: string }> {
+  ): Promise<{ url: string; width?: number; height?: number }> {
     if (!body.url) throw new BadRequestException('Missing "url"');
-    const url = await this.uploads.uploadFromUrl(req.organization!.id, body.url);
-    return { url };
+    const { url, width, height } = await this.uploads.uploadFromUrl(
+      req.organization!.id,
+      body.url,
+    );
+    return { url, width, height };
   }
 }

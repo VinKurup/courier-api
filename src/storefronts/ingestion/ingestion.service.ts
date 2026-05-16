@@ -1,9 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { Prisma } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { UploadsService } from 'src/uploads/uploads.service';
 import { CrawlerService } from './crawler.service';
 import { ExtractorService } from './extractor.service';
-import { MapperService } from './mapper.service';
+import type { ExtractedSite, ExtractedTextSnippet } from './extractor.service';
+
+interface IngestSummary {
+  imageCount: number;
+  imageFetchFailures: number;
+  colorCount: number;
+  fontCount: number;
+  textSnippetCount: number;
+}
 
 @Injectable()
 export class IngestionService {
@@ -14,12 +23,11 @@ export class IngestionService {
     private readonly uploads: UploadsService,
     private readonly crawler: CrawlerService,
     private readonly extractor: ExtractorService,
-    private readonly mapper: MapperService,
   ) {}
 
   /**
    * Start an ingestion job. Creates the IngestionJob row, kicks off the
-   * crawl/extract/map work in the background, and returns the job row
+   * crawl/extract/persist work in the background, and returns the job row
    * immediately so the caller (MCP agent) can poll via getJob.
    *
    * Why async: the LLM extraction call can take 60-180s on content-heavy
@@ -55,8 +63,7 @@ export class IngestionService {
    * (the default for the MCP tool), this becomes a long-poll — the call
    * blocks server-side, checking job status every ~750ms, until the job
    * reaches a terminal state (`ready`/`failed`/`applied`) OR `maxWaitMs`
-   * elapses, whichever comes first. This collapses 10-20 LLM-side polls
-   * into a single round-trip for the agent.
+   * elapses, whichever comes first.
    *
    * Org isolation is enforced on every check, not just the first one.
    */
@@ -85,9 +92,12 @@ export class IngestionService {
   }
 
   /**
-   * The actual work — crawl → extract → re-host images → map → persist.
-   * Runs outside the request lifecycle. All exceptions are caught and recorded
-   * on the job row.
+   * The actual work — crawl → extract → re-host images → persist assets to
+   * the org's StorefrontAsset library. Runs outside the request lifecycle.
+   * All exceptions are caught and recorded on the job row.
+   *
+   * No composition happens here. The dev arranges the storefront in the
+   * builder UI by picking from the library this job populated.
    */
   private async runJob(jobId: string, organizationId: string, sourceUrl: string): Promise<void> {
     try {
@@ -100,32 +110,25 @@ export class IngestionService {
       });
 
       const extracted = await this.extractor.extract(pages);
-
-      // Re-host every media URL so the storefront never references the source's
-      // CDN. Per-image failures are non-fatal — we drop the broken entry.
-      const rehostedMedia: typeof extracted.media = [];
-      for (const m of extracted.media) {
-        const rehosted = await this.tryRehost(organizationId, m.url);
-        if (rehosted) rehostedMedia.push({ ...m, url: rehosted });
-      }
-
-      const normalizedExtracted = {
-        ...extracted,
-        media: rehostedMedia,
-      };
-
-      const draft = this.mapper.map(normalizedExtracted);
+      const summary = await this.persistAssets(organizationId, jobId, extracted);
 
       await this.prisma.ingestionJob.update({
         where: { id: jobId },
         data: {
           status: 'ready',
-          extracted: normalizedExtracted as never,
-          proposedSections: draft.sections as never,
-          proposedTheme: draft.theme as never,
-          proposedMenuItems: draft.menuItemProposals as never,
+          // Keep the raw extraction for debugging/inspection. proposedSections
+          // is intentionally null — the dev composes from the asset library.
+          extracted: extracted as never,
+          proposedSections: Prisma.JsonNull,
+          proposedTheme: (extracted.theme ?? {}) as never,
+          proposedMenuItems: Prisma.JsonNull,
         },
       });
+
+      this.logger.log(
+        `Ingestion ${jobId} ready: ${summary.imageCount} images (${summary.imageFetchFailures} failed), ` +
+          `${summary.colorCount} colors, ${summary.fontCount} fonts, ${summary.textSnippetCount} text snippets`,
+      );
     } catch (err) {
       this.logger.warn(`Ingestion ${jobId} failed: ${(err as Error).message}`);
       await this.prisma.ingestionJob
@@ -140,49 +143,149 @@ export class IngestionService {
   }
 
   /**
-   * Apply a ready draft to the org's storefront. Writes proposedSections +
-   * proposedTheme into Storefront. Menu items are not applied here (and are
-   * always empty now — the menu agent owns that flow).
+   * Mark an ingestion job as applied. No-op for the storefront itself — assets
+   * were already persisted to StorefrontAsset during runJob. Kept so legacy
+   * agent flows that call ApplyIngestedDraft don't error; new flows can skip it.
    */
   async apply(organizationId: string, jobId: string) {
     const job = await this.prisma.ingestionJob.findUnique({ where: { id: jobId } });
     if (!job) throw new Error('Job not found');
     if (job.organizationId !== organizationId) throw new Error('Job belongs to another org');
-    if (job.status !== 'ready') {
+    if (job.status !== 'ready' && job.status !== 'applied') {
       throw new Error(`Job is ${job.status}, not ready to apply`);
     }
-
-    const sections = job.proposedSections;
-    const theme = job.proposedTheme;
-    if (!sections) throw new Error('Job has no proposed sections');
-
-    await this.prisma.storefront.upsert({
-      where: { organizationId },
-      create: {
-        organizationId,
-        // Subdomain default — caller can rename via UpdateStorefront. Use the
-        // orgId so we never collide; restaurants pick something prettier later.
-        subdomain: organizationId,
-        sections: sections as never,
-        theme: (theme ?? undefined) as never,
-      },
-      update: {
-        sections: sections as never,
-        ...(theme ? { theme: theme as never } : {}),
-      },
-    });
-
     return this.prisma.ingestionJob.update({
       where: { id: jobId },
       data: { status: 'applied', appliedAt: new Date() },
     });
   }
 
-  private async tryRehost(orgId: string, url: string): Promise<string | undefined> {
+  /**
+   * Write images, theme tokens (colors + fonts), and text snippets into
+   * StorefrontAsset rows for this org. Returns counts for the job log.
+   *
+   * Image rehosting failures are logged at warn level (not debug) so the
+   * "wrong/missing images" failure mode surfaces during pilot ingests.
+   */
+  private async persistAssets(
+    organizationId: string,
+    jobId: string,
+    extracted: ExtractedSite,
+  ): Promise<IngestSummary> {
+    let imageFetchFailures = 0;
+    const imagePayloads: Prisma.StorefrontAssetCreateManyInput[] = [];
+
+    for (const m of extracted.media ?? []) {
+      const rehosted = await this.tryRehost(organizationId, m.url);
+      if (!rehosted) {
+        imageFetchFailures++;
+        continue;
+      }
+      imagePayloads.push({
+        organizationId,
+        ingestionJobId: jobId,
+        kind: 'IMAGE',
+        payload: {
+          url: rehosted.url,
+          alt: m.altText,
+          width: rehosted.width,
+          height: rehosted.height,
+        } as Prisma.InputJsonValue,
+        sourceUrl: m.url,
+        sourcePage: m.sourceUrl,
+        contextHint: m.contextHint,
+      });
+    }
+
+    const colorPayloads = this.themeToColorAssets(organizationId, jobId, extracted);
+    const fontPayloads = this.themeToFontAssets(organizationId, jobId, extracted);
+    const textPayloads = this.textSnippetsToAssets(organizationId, jobId, extracted.textSnippets ?? []);
+
+    const all = [...imagePayloads, ...colorPayloads, ...fontPayloads, ...textPayloads];
+    if (all.length > 0) {
+      await this.prisma.storefrontAsset.createMany({ data: all });
+    }
+
+    return {
+      imageCount: imagePayloads.length,
+      imageFetchFailures,
+      colorCount: colorPayloads.length,
+      fontCount: fontPayloads.length,
+      textSnippetCount: textPayloads.length,
+    };
+  }
+
+  private themeToColorAssets(
+    organizationId: string,
+    jobId: string,
+    extracted: ExtractedSite,
+  ): Prisma.StorefrontAssetCreateManyInput[] {
+    const t = extracted.theme ?? {};
+    const colors: Array<[string | undefined, string]> = [
+      [t.primaryColor, 'primary'],
+      [t.accentColor, 'accent'],
+      [t.backgroundColor, 'background'],
+      [t.textColor, 'text'],
+    ];
+    return colors
+      .filter(([hex]) => Boolean(hex))
+      .map(([hex, role]) => ({
+        organizationId,
+        ingestionJobId: jobId,
+        kind: 'COLOR' as const,
+        payload: { hex, role } as Prisma.InputJsonValue,
+        contextHint: role,
+      }));
+  }
+
+  private themeToFontAssets(
+    organizationId: string,
+    jobId: string,
+    extracted: ExtractedSite,
+  ): Prisma.StorefrontAssetCreateManyInput[] {
+    const t = extracted.theme ?? {};
+    const fonts: Array<[string | undefined, string]> = [
+      [t.headingFont, 'heading'],
+      [t.bodyFont, 'body'],
+    ];
+    return fonts
+      .filter(([family]) => Boolean(family))
+      .map(([family, role]) => ({
+        organizationId,
+        ingestionJobId: jobId,
+        kind: 'FONT' as const,
+        payload: { family, role } as Prisma.InputJsonValue,
+        contextHint: role,
+      }));
+  }
+
+  private textSnippetsToAssets(
+    organizationId: string,
+    jobId: string,
+    snippets: ExtractedTextSnippet[],
+  ): Prisma.StorefrontAssetCreateManyInput[] {
+    return snippets.map((s) => ({
+      organizationId,
+      ingestionJobId: jobId,
+      kind: 'TEXT' as const,
+      payload: {
+        content: s.content,
+        kind: s.kind,
+      } as Prisma.InputJsonValue,
+      sourcePage: s.sourceUrl,
+      contextHint: s.contextHint,
+    }));
+  }
+
+  private async tryRehost(
+    orgId: string,
+    url: string,
+  ): Promise<{ url: string; width?: number; height?: number } | undefined> {
     try {
-      return await this.uploads.uploadFromUrl(orgId, url);
+      const result = await this.uploads.uploadFromUrl(orgId, url);
+      return { url: result.url, width: result.width, height: result.height };
     } catch (err) {
-      this.logger.debug(`Skipped image ${url}: ${(err as Error).message}`);
+      this.logger.warn(`Image rehost failed for ${url}: ${(err as Error).message}`);
       return undefined;
     }
   }

@@ -28,8 +28,14 @@ export class MenuIngestionService {
     private readonly extractor: MenuExtractorService,
   ) {}
 
+  /**
+   * Start a menu ingestion job. Creates the row, kicks off the crawl/extract
+   * in the background, and returns the job immediately so the MCP caller can
+   * poll via getJob. The LLM extraction can take 30-180s on dense menus,
+   * well beyond MCP request timeouts (~30s).
+   */
   async ingestFromUrl(orgId: string, restaurantId: string, url: string) {
-    return this.runJob(orgId, restaurantId, 'url', url, async () => {
+    return this.start(orgId, restaurantId, 'url', url, async () => {
       const pages = await this.crawler.crawl(url);
       if (pages.length === 0) throw new Error('No pages could be crawled');
       return this.extractor.extract({ kind: 'text', pages });
@@ -37,17 +43,47 @@ export class MenuIngestionService {
   }
 
   async ingestFromPdf(orgId: string, restaurantId: string, pdfUrl: string) {
-    return this.runJob(orgId, restaurantId, 'pdf', pdfUrl, async () => {
+    return this.start(orgId, restaurantId, 'pdf', pdfUrl, async () => {
       const dataUrl = await fetchAsDataUrl(pdfUrl, 'application/pdf', MAX_PDF_BYTES);
       return this.extractor.extract({ kind: 'pdf', dataUrl });
     });
   }
 
   async ingestFromImage(orgId: string, restaurantId: string, imageUrl: string) {
-    return this.runJob(orgId, restaurantId, 'image', imageUrl, async () => {
+    return this.start(orgId, restaurantId, 'image', imageUrl, async () => {
       const dataUrl = await fetchAsDataUrl(imageUrl, null, MAX_IMAGE_BYTES);
       return this.extractor.extract({ kind: 'image', dataUrl });
     });
+  }
+
+  /**
+   * Returns the state of a menu ingestion job. With `waitForCompletion: true`,
+   * blocks server-side, polling the row every ~750ms until the job reaches a
+   * terminal state (`ready` / `failed` / `applied`) or `maxWaitMs` elapses.
+   * Org isolation is checked on every iteration.
+   */
+  async getJob(
+    orgId: string,
+    jobId: string,
+    opts: { waitForCompletion?: boolean; maxWaitMs?: number } = {},
+  ) {
+    const waitForCompletion = opts.waitForCompletion ?? false;
+    const maxWaitMs = opts.maxWaitMs ?? 25_000;
+    const pollIntervalMs = 750;
+    const deadline = Date.now() + maxWaitMs;
+
+    while (true) {
+      const job = await this.prisma.menuIngestionJob.findUnique({ where: { id: jobId } });
+      if (!job) throw new Error('Job not found');
+      if (job.organizationId !== orgId) throw new Error('Job belongs to another org');
+
+      if (!waitForCompletion) return job;
+      if (job.status === 'ready' || job.status === 'failed' || job.status === 'applied') {
+        return job;
+      }
+      if (Date.now() >= deadline) return job;
+      await new Promise((r) => setTimeout(r, pollIntervalMs));
+    }
   }
 
   /**
@@ -124,7 +160,7 @@ export class MenuIngestionService {
 
   // ─── Internal ─────────────────────────────────────────────────────────────
 
-  private async runJob(
+  private async start(
     orgId: string,
     restaurantId: string,
     sourceType: 'url' | 'pdf' | 'image',
@@ -149,6 +185,14 @@ export class MenuIngestionService {
       },
     });
 
+    // Fire-and-forget. runJob handles its own errors and writes 'failed' to
+    // the job row on any throw, so no unhandled rejection escapes.
+    void this.runJob(job.id, extractFn);
+
+    return job;
+  }
+
+  private async runJob(jobId: string, extractFn: () => Promise<ExtractedMenu>): Promise<void> {
     try {
       const extracted = await extractFn();
       const proposed: ProposedCategory[] = extracted.categories.map((c, idx) => ({
@@ -156,8 +200,8 @@ export class MenuIngestionService {
         sortOrder: idx,
         items: c.items,
       }));
-      return await this.prisma.menuIngestionJob.update({
-        where: { id: job.id },
+      await this.prisma.menuIngestionJob.update({
+        where: { id: jobId },
         data: {
           status: 'ready',
           extracted: extracted as never,
@@ -165,11 +209,13 @@ export class MenuIngestionService {
         },
       });
     } catch (err) {
-      this.logger.warn(`MenuIngestion ${job.id} failed: ${(err as Error).message}`);
-      return this.prisma.menuIngestionJob.update({
-        where: { id: job.id },
-        data: { status: 'failed', errorMessage: (err as Error).message },
-      });
+      this.logger.warn(`MenuIngestion ${jobId} failed: ${(err as Error).message}`);
+      await this.prisma.menuIngestionJob
+        .update({
+          where: { id: jobId },
+          data: { status: 'failed', errorMessage: (err as Error).message },
+        })
+        .catch((e) => this.logger.error(`Failed to mark job ${jobId} as failed: ${(e as Error).message}`));
     }
   }
 }
