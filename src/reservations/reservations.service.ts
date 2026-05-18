@@ -13,12 +13,14 @@ import {
 import { CreateReservationDto } from './dto/create-reservation.dto';
 import { UpdateReservationDto } from './dto/update-reservation.dto';
 import { AvailabilityService } from './availability.service';
+import { EmailService } from 'src/notifications/email.service';
 
 @Injectable()
 export class ReservationsService {
   constructor(
     private prisma: PrismaService,
     private availability: AvailabilityService,
+    private email: EmailService,
   ) {}
 
   /**
@@ -102,6 +104,12 @@ export class ReservationsService {
         },
         include: { customer: { select: { id: true, firstName: true, lastName: true } } },
       });
+    }).then(async (reservation) => {
+      // Confirmation + 24h reminder fire outside the transaction so a Resend
+      // outage or Redis hiccup can't roll the booking back.
+      await this.email.sendReservationConfirmed(reservation.id);
+      await this.email.scheduleReservationReminder(reservation.id, reservation.reservedAt);
+      return reservation;
     });
   }
 
@@ -139,7 +147,9 @@ export class ReservationsService {
     if (!existing) throw new NotFoundException('Reservation not found');
 
     const data: Prisma.ReservationUpdateInput = {};
-    if (dto.status !== undefined) {
+    let movedToCancelled = false;
+    let movedAwayFromConfirmed = false;
+    if (dto.status !== undefined && dto.status !== existing.status) {
       data.status = dto.status;
       if (dto.status === ReservationStatus.SEATED && !existing.seatedAt) {
         data.seatedAt = new Date();
@@ -150,6 +160,10 @@ export class ReservationsService {
       if (dto.status === ReservationStatus.CANCELLED) {
         data.cancelledAt = new Date();
         data.cancellationReason = dto.cancellationReason ?? null;
+        movedToCancelled = true;
+      }
+      if (existing.status === ReservationStatus.CONFIRMED) {
+        movedAwayFromConfirmed = true;
       }
     }
     if (dto.notes !== undefined) data.notes = dto.notes;
@@ -157,7 +171,18 @@ export class ReservationsService {
     if (dto.partySize !== undefined) data.partySize = dto.partySize;
     if (dto.durationMinutes !== undefined) data.durationMinutes = dto.durationMinutes;
 
-    return this.prisma.reservation.update({ where: { id }, data });
+    const updated = await this.prisma.reservation.update({ where: { id }, data });
+
+    // Drop the pending reminder as soon as the reservation leaves CONFIRMED
+    // (cancelled, seated, completed, or no-show — none should be reminded).
+    if (movedAwayFromConfirmed) {
+      await this.email.cancelReservationReminder(id);
+    }
+    if (movedToCancelled) {
+      await this.email.sendReservationCancelled(id);
+    }
+
+    return updated;
   }
 
   async cancel(id: string, organizationId: string, reason?: string) {

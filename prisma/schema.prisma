@@ -470,6 +470,7 @@ model Customer {
   totalOrders       Int          @default(0)
   totalSpentInCents Int          @default(0)
   notes             String?      @db.Text
+  emailOptOut       Boolean      @default(false)
   updatedAt         DateTime     @updatedAt @db.Timestamptz
   createdAt         DateTime     @default(now()) @db.Timestamptz
 

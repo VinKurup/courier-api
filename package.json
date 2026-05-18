@@ -62,6 +62,7 @@
     "probe-image-size": "^7.3.0",
     "redis": "^5.11.0",
     "reflect-metadata": "^0.2.2",
+    "resend": "^6.12.3",
     "rxjs": "^7.8.1",
     "stripe": "^21.0.1",
     "svix": "^1.86.0",

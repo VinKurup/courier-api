@@ -1,0 +1,24 @@
+<p style="margin:0 0 16px;">Hi {{ customerFirstName }},</p>
+
+<p style="margin:0 0 16px;font-size:17px;"><strong>Your reservation is confirmed.</strong></p>
+
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #eee;border-radius:6px;margin:16px 0;">
+  <tr><td style="padding:14px 16px;border-bottom:1px solid #f3f3f3;">
+    <div style="font-size:13px;color:#666;">When</div>
+    <div style="font-size:16px;font-weight:600;">{{ reservation.dayName }}, {{ reservation.dateFormatted }}</div>
+    <div style="font-size:16px;font-weight:600;">{{ reservation.timeFormatted }}</div>
+  </td></tr>
+  <tr><td style="padding:14px 16px;border-bottom:1px solid #f3f3f3;">
+    <div style="font-size:13px;color:#666;">Party size</div>
+    <div style="font-size:16px;">{{ reservation.partySize }} {% if reservation.partySize == 1 %}person{% else %}people{% endif %}</div>
+  </td></tr>
+  <tr><td style="padding:14px 16px;">
+    <div style="font-size:13px;color:#666;">Where</div>
+    <div style="font-size:16px;">{{ restaurant.name }}</div>
+    {% if restaurant.address %}<div style="font-size:14px;color:#666;">{{ restaurant.address }}, {{ restaurant.city }}</div>{% endif %}
+  </td></tr>
+</table>
+
+<p style="margin:0 0 16px;color:#666;font-size:14px;">We're holding your table for {{ reservation.durationMinutes }} minutes. We'll send a reminder 24 hours before.</p>
+
+<p style="margin:0;color:#666;font-size:14px;">Need to change or cancel? Reply to this email.</p>

@@ -1,0 +1,11 @@
+<p style="margin:0 0 16px;">Hi {{ customerFirstName }},</p>
+
+<p style="margin:0 0 16px;font-size:17px;"><strong>Your order is ready to pick up.</strong></p>
+
+<p style="margin:0 0 16px;">Order #{{ order.orderNumber }} is packed and waiting for you at <strong>{{ restaurant.name }}</strong>{% if restaurant.address %}, {{ restaurant.address }}, {{ restaurant.city }}{% endif %}.</p>
+
+{% if order.paymentMethod == 'IN_STORE' %}
+<p style="margin:0 0 16px;color:#666;font-size:14px;">Amount due at pickup: <strong>{{ totals.total }}</strong>.</p>
+{% endif %}
+
+<p style="margin:0;color:#666;font-size:14px;">See you soon!</p>

@@ -1,0 +1,11 @@
+<p style="margin:0 0 16px;">Hi {{ customerFirstName }},</p>
+
+<p style="margin:0 0 16px;font-size:17px;"><strong>Your order is on the way.</strong></p>
+
+<p style="margin:0 0 16px;">A courier just picked up order #{{ order.orderNumber }} from <strong>{{ restaurant.name }}</strong> and is heading to {{ order.deliveryAddress }}.</p>
+
+{% if order.courierTrackingUrl %}
+<p style="margin:0 0 16px;">
+  <a href="{{ order.courierTrackingUrl }}" style="display:inline-block;background:#111;color:#fff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:600;">Track delivery</a>
+</p>
+{% endif %}

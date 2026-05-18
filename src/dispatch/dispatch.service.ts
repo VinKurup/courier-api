@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -7,6 +7,7 @@ import { CreateOrderDto } from './dto/create-order.dto';
 import { DISPATCH_QUEUE } from 'src/queues/queues.module';
 import { DoorDashService } from 'src/doordash/doordash.service';
 import { UberDirectService } from 'src/uber-direct/uber-direct.service';
+import { EmailService } from 'src/notifications/email.service';
 
 /**
  * Active courier provider, selected at boot via `COURIER_PROVIDER` env var.
@@ -41,6 +42,7 @@ export class DispatchService {
     private prisma: PrismaService,
     private doorDashService: DoorDashService,
     private uberDirectService: UberDirectService,
+    private email: EmailService,
     @InjectQueue(DISPATCH_QUEUE) private dispatchQueue: Queue,
   ) {
     const raw = (process.env.COURIER_PROVIDER ?? 'doordash').toLowerCase();
@@ -244,7 +246,13 @@ export class DispatchService {
     });
   }
 
-  /** Queue dispatch for an order (called after payment confirmation) */
+  /**
+   * Queue dispatch for an order (called after payment confirmation). This is the
+   * single funnel for "order is real and going to happen" — it runs for
+   * IN_STORE checkout, ONLINE post-payment, and direct create paths — so the
+   * order-confirmed customer email lives here too. PICKUP and DINE_IN orders
+   * skip the courier queue but still get the email.
+   */
   async dispatchOrder(orderId: string): Promise<void> {
     const order = await this.prisma.order.findUnique({ where: { id: orderId } });
     if (!order) return;
@@ -255,6 +263,34 @@ export class DispatchService {
         { attempts: 3, backoff: { type: 'exponential', delay: 5_000 } },
       );
     }
+    await this.email.sendOrderConfirmed(orderId);
+  }
+
+  /**
+   * Mark a PICKUP order as ready for pickup. Called from the dashboard "Mark
+   * Ready" button. Idempotent: a second call after the first is a no-op (so
+   * the customer doesn't get two ready emails if the staff double-taps).
+   */
+  async markOrderReady(orderId: string, organizationId: string): Promise<Order> {
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: { restaurant: { select: { organizationId: true } } },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.restaurant.organizationId !== organizationId) {
+      throw new NotFoundException('Order not found');
+    }
+    if (order.type !== OrderType.PICKUP) {
+      throw new BadRequestException('Only pickup orders can be marked ready');
+    }
+    if (order.status === OrderStatus.READY) return order;
+
+    const updated = await this.prisma.order.update({
+      where: { id: orderId },
+      data: { status: OrderStatus.READY, readyAt: new Date() },
+    });
+    await this.email.sendOrderReady(orderId);
+    return updated;
   }
 
   /**
@@ -323,6 +359,7 @@ export class DispatchService {
         this.logger.error(
           `Order ${order.id} cancelled — ${this.courierProvider} rejected delivery: ${(err as Error).message}`,
         );
+        await this.email.sendOrderCancelled(order.id);
         return;
       }
       throw err;

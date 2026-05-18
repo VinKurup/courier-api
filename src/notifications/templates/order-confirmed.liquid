@@ -1,0 +1,37 @@
+<p style="margin:0 0 16px;">Hi {{ customerFirstName }},</p>
+
+<p style="margin:0 0 16px;">Thanks for your order at <strong>{{ restaurant.name }}</strong>{% if order.type == 'DINE_IN' %} (dine in){% elsif order.type == 'PICKUP' %} for pickup{% else %} for delivery{% endif %}. We've received it{% if order.paymentMethod == 'ONLINE' %} and your payment was processed successfully{% endif %}.</p>
+
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #eee;border-radius:6px;margin:16px 0;">
+  <tr><td style="padding:14px 16px;border-bottom:1px solid #eee;font-size:13px;color:#666;">Order #{{ order.orderNumber }}</td></tr>
+  {% for item in order.items %}
+  <tr><td style="padding:10px 16px;border-bottom:1px solid #f3f3f3;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td style="vertical-align:top;">
+        <strong>{{ item.quantity }}× {{ item.name }}</strong>
+        {% for mod in item.modifiers %}<br><span style="font-size:13px;color:#666;">+ {{ mod.name }}</span>{% endfor %}
+        {% if item.notes %}<br><span style="font-size:13px;color:#666;font-style:italic;">{{ item.notes }}</span>{% endif %}
+      </td>
+      <td align="right" style="vertical-align:top;white-space:nowrap;">{{ item.totalFormatted }}</td>
+    </tr></table>
+  </td></tr>
+  {% endfor %}
+  <tr><td style="padding:12px 16px;font-size:13px;color:#666;">
+    Subtotal: {{ totals.subtotal }}<br>
+    {% if totals.discount %}Discount: −{{ totals.discount }}<br>{% endif %}
+    Tax: {{ totals.tax }}<br>
+    {% if order.type == 'DELIVERY' %}Delivery: {{ totals.delivery }}<br>{% endif %}
+    {% if totals.tip %}Tip: {{ totals.tip }}<br>{% endif %}
+    <strong style="color:#111;">Total: {{ totals.total }}</strong>
+  </td></tr>
+</table>
+
+{% if order.type == 'PICKUP' %}
+<p style="margin:0 0 16px;">We'll email you again when your order is ready to pick up{% if restaurant.address %} at {{ restaurant.address }}, {{ restaurant.city }}{% endif %}.</p>
+{% elsif order.type == 'DELIVERY' %}
+<p style="margin:0 0 16px;">We'll email you when a courier picks up your order and again when it's delivered.</p>
+{% endif %}
+
+{% if order.paymentMethod == 'IN_STORE' %}
+<p style="margin:0 0 16px;color:#666;font-size:14px;">Payment due at {% if order.type == 'PICKUP' %}pickup{% elsif order.type == 'DELIVERY' %}delivery{% else %}your table{% endif %}: <strong>{{ totals.total }}</strong>.</p>
+{% endif %}

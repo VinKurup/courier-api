@@ -4,6 +4,7 @@ import * as crypto from 'crypto';
 import axios, { AxiosError, AxiosInstance } from 'axios';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
+import { EmailService } from 'src/notifications/email.service';
 import { OrderStatus } from 'src/generated/prisma/client';
 import {
   QuoteParams,
@@ -29,6 +30,7 @@ export class DoorDashService {
   constructor(
     private prisma: PrismaService,
     private loyalty: LoyaltyService,
+    private email: EmailService,
   ) {
     this.developerId = process.env.DOORDASH_DEVELOPER_ID ?? '';
     this.keyId = process.env.DOORDASH_KEY_ID ?? '';
@@ -132,8 +134,13 @@ export class DoorDashService {
     await this.prisma.order.update({ where: { id: order.id }, data });
     this.logger.log(`Order ${order.id} → ${orderStatus} (DoorDash event ${event.event_name})`);
 
-    if (orderStatus === OrderStatus.DELIVERED) {
+    if (orderStatus === OrderStatus.PICKED_UP) {
+      await this.email.sendOrderOutForDelivery(order.id);
+    } else if (orderStatus === OrderStatus.DELIVERED) {
       await this.creditLoyaltyOnDelivery(order.id);
+      await this.email.sendOrderDelivered(order.id);
+    } else if (orderStatus === OrderStatus.CANCELLED) {
+      await this.email.sendOrderCancelled(order.id);
     }
   }
 

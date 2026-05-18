@@ -80,4 +80,14 @@ export class DispatchController {
     if (!restaurant) throw new NotFoundException('Restaurant not found');
     return this.dispatchService.getOrdersByRestaurant(restaurantId, status);
   }
+
+  /**
+   * Mark a pickup order as ready. Triggers the customer "your order is ready"
+   * email. PICKUP-only — delivery orders move to PICKED_UP via DoorDash
+   * webhook, not via this button.
+   */
+  @Post('orders/:orderId/mark-ready')
+  async markReady(@Req() req: Request, @Param('orderId') orderId: string) {
+    return this.dispatchService.markOrderReady(orderId, req.organization!.id);
+  }
 }

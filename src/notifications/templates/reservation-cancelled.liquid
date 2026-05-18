@@ -1,0 +1,9 @@
+<p style="margin:0 0 16px;">Hi {{ customerFirstName }},</p>
+
+<p style="margin:0 0 16px;"><strong>Your reservation at {{ restaurant.name }} on {{ reservation.dateFormatted }} at {{ reservation.timeFormatted }} has been cancelled.</strong></p>
+
+{% if reservation.cancellationReason %}
+<p style="margin:0 0 16px;color:#666;font-size:14px;">Reason: {{ reservation.cancellationReason }}</p>
+{% endif %}
+
+<p style="margin:0;color:#666;font-size:14px;">We hope to see you another time. Reply to this email to rebook.</p>

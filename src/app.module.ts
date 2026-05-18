@@ -30,6 +30,7 @@ import { CouponsModule } from './coupons/coupons.module';
 import { LoyaltyModule } from './loyalty/loyalty.module';
 import { ReservationsModule } from './reservations/reservations.module';
 import { OperatingExceptionsModule } from './operating-exceptions/operating-exceptions.module';
+import { NotificationsModule } from './notifications/notifications.module';
 
 @Module({
   imports: [
@@ -67,6 +68,7 @@ import { OperatingExceptionsModule } from './operating-exceptions/operating-exce
     LoyaltyModule,
     ReservationsModule,
     OperatingExceptionsModule,
+    NotificationsModule,
   ],
   providers: [
     {

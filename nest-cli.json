@@ -4,6 +4,13 @@
   "sourceRoot": "src",
   "compilerOptions": {
     "deleteOutDir": false,
+    "assets": [
+      {
+        "include": "notifications/templates/**/*.liquid",
+        "outDir": "dist/src"
+      }
+    ],
+    "watchAssets": true,
     "plugins": [
       {
         "name": "@nestjs/swagger",

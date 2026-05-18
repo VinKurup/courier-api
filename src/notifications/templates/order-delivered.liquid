@@ -1,0 +1,11 @@
+<p style="margin:0 0 16px;">Hi {{ customerFirstName }},</p>
+
+<p style="margin:0 0 16px;font-size:17px;"><strong>Your order has been delivered.</strong></p>
+
+<p style="margin:0 0 16px;">Order #{{ order.orderNumber }} from <strong>{{ restaurant.name }}</strong> just arrived. Enjoy!</p>
+
+{% if loyaltyEarned %}
+<p style="margin:0 0 16px;color:#666;font-size:14px;">You earned <strong>{{ loyaltyEarned }} points</strong> on this order.</p>
+{% endif %}
+
+<p style="margin:0;color:#666;font-size:14px;">Questions? Reply to this email to reach {{ restaurant.name }} directly.</p>

@@ -1,0 +1,13 @@
+<p style="margin:0 0 16px;">Hi {{ customerFirstName }},</p>
+
+<p style="margin:0 0 16px;"><strong>Order #{{ order.orderNumber }} from {{ restaurant.name }} has been cancelled.</strong></p>
+
+{% if order.cancellationReason %}
+<p style="margin:0 0 16px;color:#666;font-size:14px;">Reason: {{ order.cancellationReason }}</p>
+{% endif %}
+
+{% if order.paymentMethod == 'ONLINE' %}
+<p style="margin:0 0 16px;">If your card was charged, a refund of <strong>{{ totals.total }}</strong> will appear on your statement within a few business days.</p>
+{% endif %}
+
+<p style="margin:0;color:#666;font-size:14px;">Reply to this email if you have any questions.</p>

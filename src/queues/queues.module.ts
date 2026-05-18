@@ -8,6 +8,7 @@ import basicAuth from 'express-basic-auth';
 
 export const DISPATCH_QUEUE = 'dispatch';
 export const SYNC_QUEUE = 'sync-engine';
+export const NOTIFICATION_QUEUE = 'notifications';
 
 @Module({
   imports: [
@@ -43,6 +44,16 @@ export const SYNC_QUEUE = 'sync-engine';
       },
     }),
     BullBoardModule.forFeature({ name: SYNC_QUEUE, adapter: BullMQAdapter }),
+    BullModule.registerQueue({
+      name: NOTIFICATION_QUEUE,
+      defaultJobOptions: {
+        attempts: 5,
+        backoff: { type: 'exponential', delay: 5_000 },
+        removeOnComplete: { count: 500 },
+        removeOnFail: { count: 500 },
+      },
+    }),
+    BullBoardModule.forFeature({ name: NOTIFICATION_QUEUE, adapter: BullMQAdapter }),
   ],
   exports: [BullModule],
 })
