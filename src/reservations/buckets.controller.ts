@@ -1,5 +1,6 @@
 import { Controller, Get, Put, Patch, Post, Body, Param, Req } from '@nestjs/common';
 import type { Request } from 'express';
+import { Roles } from 'src/auth/roles.decorator';
 import { BucketsService } from './buckets.service';
 import { ReservationComposerService } from './reservation-composer.service';
 import {
@@ -23,6 +24,7 @@ export class BucketsController {
   // PUT semantics — replace the entire bucket set so the operator never lands
   // in an overlapping / gap state while editing.
   @Put('restaurants/:restaurantId/reservation-buckets')
+  @Roles('org:admin')
   replace(
     @Req() req: Request,
     @Param('restaurantId') restaurantId: string,
@@ -32,6 +34,7 @@ export class BucketsController {
   }
 
   @Patch('restaurants/:restaurantId/reservation-settings')
+  @Roles('org:admin')
   updateSettings(
     @Req() req: Request,
     @Param('restaurantId') restaurantId: string,
@@ -44,6 +47,7 @@ export class BucketsController {
   // DB — the dashboard applies the proposal to the modal's form state and the
   // operator clicks Save (PUT reservation-buckets + PATCH reservation-settings).
   @Post('restaurants/:restaurantId/reservation-settings/compose')
+  @Roles('org:admin')
   compose(
     @Req() req: Request,
     @Param('restaurantId') restaurantId: string,

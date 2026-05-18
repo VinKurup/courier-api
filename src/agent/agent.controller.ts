@@ -2,6 +2,7 @@ import { Controller, Get, Post, Patch, Body, Param, Req, Res, NotFoundException,
 import { ApiOperation, ApiProduces, ApiResponse } from '@nestjs/swagger';
 import * as Sentry from '@sentry/nestjs';
 import type { Request, Response } from 'express';
+import { Roles } from 'src/auth/roles.decorator';
 import { AgentService } from './agent.service';
 import { AgentChatDto } from './dto/agent-chat.dto';
 import { SetFeedbackDto } from './dto/set-feedback.dto';
@@ -9,6 +10,7 @@ import { ChatSession } from './entities/chat-session.entity';
 import { ChatMessage } from './entities/chat-message.entity';
 
 @Controller('agent')
+@Roles('org:admin')
 export class AgentController {
   constructor(private readonly agentService: AgentService) {}
 

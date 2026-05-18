@@ -118,7 +118,7 @@ export class PaymentsService {
    * Uses Stripe Connect destination charges: restaurant's connected account
    * receives the funds, platform takes no application fee in v1.
    */
-  async checkout(dto: CreateOrderDto): Promise<CheckoutResult> {
+  async checkout(dto: CreateOrderDto, opts?: { accountId?: string }): Promise<CheckoutResult> {
     if (!dto.paymentMethod) {
       throw new BadRequestException('paymentMethod is required');
     }
@@ -140,7 +140,7 @@ export class PaymentsService {
       throw new BadRequestException('Restaurant has not completed Stripe Connect onboarding — cannot accept online payments');
     }
 
-    const order = await this.dispatchService.createOrder(dto);
+    const order = await this.dispatchService.createOrder(dto, { accountId: opts?.accountId });
 
     if (dto.paymentMethod === PaymentMethod.IN_STORE) {
       // Nothing to charge now — kick off dispatch immediately.

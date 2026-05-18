@@ -10,6 +10,7 @@ declare global {
       plan?: string;
       authMethod?: AuthMethod;
       shopper?: { id: string };
+      bridgeSession?: { shopperId: string; organizationId: string; tenantOrigin: string };
     }
   }
 }

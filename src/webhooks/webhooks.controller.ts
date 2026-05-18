@@ -12,6 +12,7 @@ import type { DoorDashWebhookEvent } from 'src/doordash/doordash.types';
 import { UberDirectService } from 'src/uber-direct/uber-direct.service';
 import type { UberDirectWebhookEvent } from 'src/uber-direct/uber-direct.types';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { ShopperBridgeService } from 'src/auth/shopper-bridge.service';
 
 interface ClerkWebhookEvent {
   type: string;
@@ -31,6 +32,7 @@ export class WebhooksController {
     private readonly doorDashService: DoorDashService,
     private readonly uberDirectService: UberDirectService,
     private readonly prisma: PrismaService,
+    private readonly shopperBridge: ShopperBridgeService,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {}
 
@@ -216,6 +218,24 @@ export class WebhooksController {
         data: { accountId: null },
       });
       this.logger.log(`Detached ${result.count} Customer row(s) from deleted shopper ${event.data.id}`);
+      const revoked = await this.shopperBridge.revokeAllForShopper(event.data.id);
+      if (revoked > 0) {
+        this.logger.log(`Revoked ${revoked} bridge session(s) for deleted shopper ${event.data.id}`);
+      }
+    }
+
+    // session.ended fires on explicit sign-out (not natural expiration).
+    // Propagate the sign-out to every tenant origin where the shopper has an
+    // active bridge session — otherwise they'd stay signed in on tenant
+    // pages after signing out from the primary auth domain.
+    if (event.type === 'session.ended' || event.type === 'session.removed' || event.type === 'session.revoked') {
+      const userId = (event.data as { user_id?: string }).user_id;
+      if (userId) {
+        const revoked = await this.shopperBridge.revokeAllForShopper(userId);
+        if (revoked > 0) {
+          this.logger.log(`Revoked ${revoked} bridge session(s) for shopper ${userId} (${event.type})`);
+        }
+      }
     }
 
     return { received: true };

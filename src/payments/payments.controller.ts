@@ -6,22 +6,50 @@ import { Roles } from 'src/auth/roles.decorator';
 import { PaymentsService } from './payments.service';
 import { CreateOrderDto } from 'src/dispatch/dto/create-order.dto';
 import { ConnectOnboardingDto } from './dto/connect-onboarding.dto';
+import { ShopperBridgeService } from 'src/auth/shopper-bridge.service';
+import { SHOPPER_SESSION_COOKIE } from 'src/auth/bridged-shopper-auth.decorator';
 
 @Controller('payments')
 export class PaymentsController {
   private readonly logger = new Logger(PaymentsController.name);
 
-  constructor(private readonly paymentsService: PaymentsService) {}
+  constructor(
+    private readonly paymentsService: PaymentsService,
+    private readonly shopperBridge: ShopperBridgeService,
+  ) {}
 
   /**
    * Storefront customer checkout. Creates the order; for ONLINE returns a
    * PaymentIntent client_secret for the Stripe Payment Element to confirm.
    * For IN_STORE returns just the order id (no Stripe call).
+   *
+   * Optionally accepts a bridge session cookie — if present and valid for
+   * the request Origin, the order's Customer row is linked to the shopper's
+   * accountId so loyalty accrues. Invalid/absent cookie = guest checkout.
    */
   @Post('checkout')
   @Public()
-  async checkout(@Body() dto: CreateOrderDto) {
-    return this.paymentsService.checkout(dto);
+  async checkout(@Req() req: Request, @Body() dto: CreateOrderDto) {
+    const accountId = await this.resolveShopperAccountId(req);
+    return this.paymentsService.checkout(dto, { accountId });
+  }
+
+  private async resolveShopperAccountId(req: Request): Promise<string | undefined> {
+    const cookieHeader = req.headers.cookie;
+    if (!cookieHeader) return undefined;
+    const sessionId = readCookie(cookieHeader, SHOPPER_SESSION_COOKIE);
+    if (!sessionId) return undefined;
+    const session = await this.shopperBridge.getSession(sessionId);
+    if (!session) return undefined;
+    const origin = req.headers.origin;
+    // Tenant binding: refuse to link the order if the request origin doesn't
+    // match the session's bound tenant. Better to silently fall back to
+    // guest than to attribute the order to the wrong tenant.
+    if (origin && origin !== session.tenantOrigin) {
+      this.logger.warn(`Bridge session origin mismatch on checkout: ${origin} vs ${session.tenantOrigin}`);
+      return undefined;
+    }
+    return session.shopperId;
   }
 
   /** Start Stripe Connect onboarding for the current restaurant org */
@@ -62,4 +90,15 @@ export class PaymentsController {
 
     return { received: true };
   }
+}
+
+function readCookie(cookieHeader: string, name: string): string | null {
+  for (const part of cookieHeader.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    if (part.slice(0, eq).trim() === name) {
+      return decodeURIComponent(part.slice(eq + 1).trim());
+    }
+  }
+  return null;
 }

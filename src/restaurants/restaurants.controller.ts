@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { Public } from 'src/auth/public.decorator';
+import { Roles } from 'src/auth/roles.decorator';
 import { RestaurantsService } from './restaurants.service';
 import { RestaurantAvailabilityService } from './restaurant-availability.service';
 import { CreateRestaurantDto } from './dto/create-restaurant.dto';
@@ -93,6 +94,7 @@ export class RestaurantsController {
    * Edmonton city center for the pilot — see CreateRestaurantDto.
    */
   @Post()
+  @Roles('org:admin')
   async create(@Req() req: Request, @Body() dto: CreateRestaurantDto) {
     const orgId = req.organization!.id;
     const restaurant = await this.restaurantsService.create({
@@ -120,6 +122,7 @@ export class RestaurantsController {
   }
 
   @Patch(':id/categories/reorder')
+  @Roles('org:admin')
   reorderCategories(
     @Req() req: Request,
     @Param('id') restaurantId: string,
@@ -129,6 +132,7 @@ export class RestaurantsController {
   }
 
   @Patch('categories/:categoryId/items/reorder')
+  @Roles('org:admin')
   reorderCategoryItems(
     @Req() req: Request,
     @Param('categoryId') categoryId: string,
@@ -147,11 +151,13 @@ export class RestaurantsController {
   }
 
   @Patch(':id')
+  @Roles('org:admin')
   update(@Req() req: Request, @Param('id') id: string, @Body() dto: UpdateRestaurantDto) {
     return this.restaurantsService.update(id, req.organization!.id, dto);
   }
 
   @Delete(':id')
+  @Roles('org:admin')
   remove(@Req() req: Request, @Param('id') id: string) {
     return this.restaurantsService.remove(id, req.organization!.id);
   }
@@ -165,6 +171,7 @@ export class RestaurantsController {
 
   /** Bulk-replace weekly hours. Empty array = closed every day. */
   @Put(':id/operating-hours')
+  @Roles('org:admin')
   setOperatingHours(
     @Req() req: Request,
     @Param('id') id: string,
@@ -191,6 +198,7 @@ export class RestaurantsController {
   }
 
   @Post(':id/operating-exceptions')
+  @Roles('org:admin')
   createOperatingException(
     @Req() req: Request,
     @Param('id') id: string,
@@ -200,6 +208,7 @@ export class RestaurantsController {
   }
 
   @Delete(':id/operating-exceptions/:exceptionId')
+  @Roles('org:admin')
   deleteOperatingException(
     @Req() req: Request,
     @Param('id') id: string,
