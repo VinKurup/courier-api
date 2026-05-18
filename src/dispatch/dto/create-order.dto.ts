@@ -67,13 +67,16 @@ export class CreateOrderDto {
   @IsNotEmpty()
   customerName: string;
 
+  // Email is the primary identifier and required at checkout (we email order
+  // updates via Resend). Phone is operational and optional — only useful if
+  // the restaurant needs to call about an issue.
   @IsString()
   @IsNotEmpty()
-  customerPhone: string;
+  customerEmail: string;
 
   @IsString()
   @IsOptional()
-  customerEmail?: string;
+  customerPhone?: string;
 
   // Delivery fields (required for DELIVERY type)
   @IsString()

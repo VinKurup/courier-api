@@ -7,6 +7,7 @@ import * as crypto from 'crypto';
 import { formatInTimeZone } from 'date-fns-tz';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { NOTIFICATION_QUEUE } from 'src/queues/queues.module';
+import { LoyaltyService } from 'src/loyalty/loyalty.service';
 import { ResendClient, SendInput } from './resend.client';
 
 export const SEND_EMAIL_JOB = 'send';
@@ -48,6 +49,7 @@ export class EmailService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly resend: ResendClient,
+    private readonly loyalty: LoyaltyService,
     @InjectQueue(NOTIFICATION_QUEUE) private readonly queue: Queue,
   ) {
     this.liquid = new Liquid({
@@ -281,6 +283,7 @@ export class EmailService {
     if (ctx.kind === 'order') {
       vars.order = ctx.order;
       vars.totals = ctx.totals;
+      vars.loyalty = ctx.loyalty;
     } else {
       vars.reservation = ctx.reservation;
     }
@@ -316,7 +319,9 @@ export class EmailService {
       where: { id: orderId },
       include: {
         restaurant: true,
-        customer: { select: { id: true, firstName: true, emailOptOut: true, email: true } },
+        customer: {
+          select: { id: true, firstName: true, emailOptOut: true, email: true, accountId: true },
+        },
         items: { include: { modifiers: true } },
       },
     });
@@ -339,6 +344,12 @@ export class EmailService {
     }
 
     const firstName = (order.customer.firstName || order.customerName.split(/\s+/)[0] || 'there').trim();
+
+    // Guests (no accountId) don't accrue loyalty — skip the preview so the
+    // template doesn't render the "you'll earn N points" line for them.
+    const pointsToEarn = order.customer.accountId
+      ? await this.loyalty.previewEarn(order.restaurant.organizationId, order.subtotalInCents)
+      : 0;
 
     return {
       kind: 'order',
@@ -371,6 +382,7 @@ export class EmailService {
         discount: order.discountInCents > 0 ? formatCents(order.discountInCents) : null,
         total: formatCents(order.totalInCents),
       },
+      loyalty: { pointsToEarn },
     };
   }
 
@@ -506,10 +518,15 @@ interface ReservationVars {
   timeFormatted: string;
 }
 
+interface LoyaltyVars {
+  pointsToEarn: number;
+}
+
 interface OrderContext extends BaseContext {
   kind: 'order';
   order: OrderVars;
   totals: TotalsVars;
+  loyalty: LoyaltyVars;
 }
 
 interface ReservationContext extends BaseContext {

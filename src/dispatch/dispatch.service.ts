@@ -8,6 +8,7 @@ import { DISPATCH_QUEUE } from 'src/queues/queues.module';
 import { DoorDashService } from 'src/doordash/doordash.service';
 import { UberDirectService } from 'src/uber-direct/uber-direct.service';
 import { EmailService } from 'src/notifications/email.service';
+import { LoyaltyService } from 'src/loyalty/loyalty.service';
 
 /**
  * Active courier provider, selected at boot via `COURIER_PROVIDER` env var.
@@ -43,6 +44,7 @@ export class DispatchService {
     private doorDashService: DoorDashService,
     private uberDirectService: UberDirectService,
     private email: EmailService,
+    private loyalty: LoyaltyService,
     @InjectQueue(DISPATCH_QUEUE) private dispatchQueue: Queue,
   ) {
     const raw = (process.env.COURIER_PROVIDER ?? 'doordash').toLowerCase();
@@ -143,9 +145,10 @@ export class DispatchService {
    * Create a new order with relational items. Dispatch is triggered separately
    * by `dispatchOrder` after payment confirmation.
    *
-   * Always upserts a `Customer` row keyed by `(organizationId, phone)`. For a
-   * signed-in shopper, `accountId` is set; if a guest row already exists for
-   * that phone, it's adopted (accountId set on first sign-in for that pair).
+   * Upserts a `Customer` row keyed by email first (the durable identifier),
+   * falling back to phone for legacy guests who only ever provided a phone
+   * number. For a signed-in shopper, `accountId` is set; if a guest row
+   * already exists for that email/phone, it's adopted onto the shopper.
    */
   async createOrder(dto: CreateOrderDto, opts?: { accountId?: string }): Promise<Order> {
     return this.prisma.$transaction(async (tx) => {
@@ -154,24 +157,49 @@ export class DispatchService {
         select: { organizationId: true },
       });
 
-      // Upsert Customer keyed by (organizationId, phone). Adopt onto signed-in
-      // shopper if the row was previously a guest record.
       const [firstName, ...rest] = dto.customerName.trim().split(/\s+/);
       const lastName = rest.join(' ') || null;
-      const existing = await tx.customer.findUnique({
-        where: { organizationId_phone: { organizationId: restaurant.organizationId, phone: dto.customerPhone } },
+
+      // Lookup priority: email (new primary), then phone (fallback for
+      // legacy/phone-only guests). Email is more durable — phones get
+      // recycled, emails generally don't.
+      let existing = await tx.customer.findUnique({
+        where: {
+          organizationId_email: {
+            organizationId: restaurant.organizationId,
+            email: dto.customerEmail,
+          },
+        },
       });
+      if (!existing && dto.customerPhone) {
+        existing = await tx.customer.findUnique({
+          where: {
+            organizationId_phone: {
+              organizationId: restaurant.organizationId,
+              phone: dto.customerPhone,
+            },
+          },
+        });
+      }
+
       let customer;
       if (existing) {
-        customer = opts?.accountId && !existing.accountId
-          ? await tx.customer.update({ where: { id: existing.id }, data: { accountId: opts.accountId } })
+        // Patch any missing identifiers + claim the row for the signed-in
+        // shopper if it was previously a guest record. Phone updates if
+        // the shopper provides a new one (operational data, ok to overwrite).
+        const updates: { accountId?: string; email?: string; phone?: string } = {};
+        if (opts?.accountId && !existing.accountId) updates.accountId = opts.accountId;
+        if (!existing.email && dto.customerEmail) updates.email = dto.customerEmail;
+        if (dto.customerPhone && existing.phone !== dto.customerPhone) updates.phone = dto.customerPhone;
+        customer = Object.keys(updates).length
+          ? await tx.customer.update({ where: { id: existing.id }, data: updates })
           : existing;
       } else {
         customer = await tx.customer.create({
           data: {
             organizationId: restaurant.organizationId,
-            phone: dto.customerPhone,
             email: dto.customerEmail,
+            phone: dto.customerPhone ?? null,
             firstName,
             lastName,
             accountId: opts?.accountId ?? null,
@@ -289,8 +317,42 @@ export class DispatchService {
       where: { id: orderId },
       data: { status: OrderStatus.READY, readyAt: new Date() },
     });
+    await this.creditLoyaltyOnPickupReady(orderId);
     await this.email.sendOrderReady(orderId);
     return updated;
+  }
+
+  /**
+   * Pickup orders never reach DELIVERED — fulfillment for pickup = the kitchen
+   * marking the order ready. Credit loyalty here so signed-in customers earn
+   * points on pickup orders, mirroring the delivered-order webhook flow in
+   * DoorDash/UberDirect services. Guests (no accountId) skip.
+   */
+  private async creditLoyaltyOnPickupReady(orderId: string): Promise<void> {
+    const fresh = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      select: {
+        subtotalInCents: true,
+        restaurant: { select: { organizationId: true } },
+        customer: { select: { id: true, accountId: true } },
+      },
+    });
+    if (!fresh?.customer?.accountId) return;
+
+    await this.prisma.customer.update({
+      where: { id: fresh.customer.id },
+      data: {
+        totalOrders: { increment: 1 },
+        totalSpentInCents: { increment: fresh.subtotalInCents },
+      },
+    });
+
+    await this.loyalty.creditOrderEarn({
+      organizationId: fresh.restaurant.organizationId,
+      customerId: fresh.customer.id,
+      orderId,
+      subtotalInCents: fresh.subtotalInCents,
+    });
   }
 
   /**
@@ -315,6 +377,13 @@ export class DispatchService {
     }
     if (!order.deliveryAddress) {
       this.logger.error(`Order ${orderId} has no deliveryAddress; cannot dispatch`);
+      return;
+    }
+    if (!order.customerPhone) {
+      // DoorDash/Uber Direct require a dropoff phone for the courier to call
+      // about the delivery. Pickup orders don't need this; DELIVERY orders
+      // must collect a phone at checkout.
+      this.logger.error(`Order ${orderId} has no customerPhone; cannot dispatch delivery`);
       return;
     }
 

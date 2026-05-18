@@ -9,6 +9,7 @@ import { DoorDashModule } from 'src/doordash/doordash.module';
 import { UberDirectModule } from 'src/uber-direct/uber-direct.module';
 import { AuthModule } from 'src/auth/auth.module';
 import { NotificationsModule } from 'src/notifications/notifications.module';
+import { LoyaltyModule } from 'src/loyalty/loyalty.module';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { NotificationsModule } from 'src/notifications/notifications.module';
     UberDirectModule,
     AuthModule,
     NotificationsModule,
+    LoyaltyModule,
   ],
   controllers: [DispatchController],
   providers: [DispatchService, DispatchProcessor],

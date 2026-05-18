@@ -4,6 +4,7 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import type { Request } from 'express';
 import { Webhook } from 'svix';
+import type Stripe from 'stripe';
 import { Public } from 'src/auth/public.decorator';
 import { OperatorsService } from 'src/operators/operators.service';
 import { OrganizationsService } from 'src/organizations/organizations.service';
@@ -13,6 +14,9 @@ import { UberDirectService } from 'src/uber-direct/uber-direct.service';
 import type { UberDirectWebhookEvent } from 'src/uber-direct/uber-direct.types';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { ShopperBridgeService } from 'src/auth/shopper-bridge.service';
+import { STRIPE_CLIENT } from 'src/stripe/stripe.module';
+import { BillingService } from 'src/billing/billing.service';
+import { PaymentsService } from 'src/payments/payments.service';
 
 interface ClerkWebhookEvent {
   type: string;
@@ -33,8 +37,81 @@ export class WebhooksController {
     private readonly uberDirectService: UberDirectService,
     private readonly prisma: PrismaService,
     private readonly shopperBridge: ShopperBridgeService,
+    private readonly billingService: BillingService,
+    private readonly paymentsService: PaymentsService,
+    @Inject(STRIPE_CLIENT) private readonly stripe: Stripe,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {}
+
+  /**
+   * Single Stripe webhook endpoint. Handles all event types:
+   *   - payment_intent.*           → order payment lifecycle (forwarded to PaymentsService)
+   *   - customer.subscription.*    → subscription lifecycle (BillingService)
+   *   - checkout.session.completed → links Stripe customer to org early
+   *
+   * Stripe Dashboard webhook URL must point to /webhooks/stripe.
+   * Signing secret: STRIPE_WEBHOOK_SECRET.
+   */
+  @Post('stripe')
+  @Public()
+  async handleStripeWebhook(
+    @Req() req: RawBodyRequest<Request>,
+    @Headers('stripe-signature') signature: string,
+  ): Promise<{ received: true }> {
+    const secret = process.env.STRIPE_WEBHOOK_SECRET;
+    if (!secret) {
+      this.logger.error('STRIPE_WEBHOOK_SECRET not set');
+      throw new BadRequestException('Webhook secret not configured');
+    }
+    const rawBody = req.rawBody;
+    if (!rawBody) throw new BadRequestException('Missing raw body');
+    if (!signature) throw new BadRequestException('Missing stripe-signature header');
+
+    let event: Stripe.Event;
+    try {
+      event = this.stripe.webhooks.constructEvent(rawBody, signature, secret);
+    } catch (err) {
+      this.logger.warn(`Invalid Stripe webhook signature: ${(err as Error).message}`);
+      throw new BadRequestException('Invalid webhook signature');
+    }
+
+    // Idempotency: Stripe re-delivers events on failure. Short-circuit duplicates.
+    const cacheKey = `stripe_event:${event.id}`;
+    if (await this.cache.get<boolean>(cacheKey)) {
+      this.logger.debug(`Duplicate Stripe event ${event.id} ignored`);
+      return { received: true };
+    }
+    await this.cache.set(cacheKey, true, 24 * 60 * 60 * 1000);
+
+    this.logger.log(`Stripe webhook: ${event.type} (${event.id})`);
+
+    switch (event.type) {
+      case 'customer.subscription.created':
+      case 'customer.subscription.updated':
+      case 'customer.subscription.trial_will_end':
+        await this.billingService.handleSubscriptionEvent(event.data.object);
+        break;
+      case 'customer.subscription.deleted':
+        await this.billingService.handleSubscriptionDeleted(event.data.object);
+        break;
+      case 'checkout.session.completed':
+        await this.billingService.handleCheckoutCompleted(event.data.object);
+        break;
+      case 'payment_intent.succeeded':
+      case 'payment_intent.payment_failed':
+        await this.paymentsService.handleWebhookEvent(event);
+        break;
+      case 'invoice.paid':
+      case 'invoice.payment_failed':
+        // Subscription state already syncs via customer.subscription.updated;
+        // these arrive alongside (incl. the $0 trial-start invoice). No-op for now.
+        break;
+      default:
+        this.logger.debug(`Unhandled Stripe event: ${event.type}`);
+    }
+
+    return { received: true };
+  }
 
   /** DoorDash Drive sends delivery status updates here. Idempotent on event_id. */
   @Post('doordash')

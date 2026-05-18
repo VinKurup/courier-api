@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from 'src/prisma/prisma.module';
 import { QueuesModule } from 'src/queues/queues.module';
+import { LoyaltyModule } from 'src/loyalty/loyalty.module';
 import { ResendClient } from './resend.client';
 import { EmailService } from './email.service';
 import { NotificationsProcessor } from './notifications.processor';
@@ -8,7 +9,7 @@ import { UnsubscribeController } from './unsubscribe.controller';
 import { ResendWebhooksController } from './resend-webhooks.controller';
 
 @Module({
-  imports: [PrismaModule, QueuesModule],
+  imports: [PrismaModule, QueuesModule, LoyaltyModule],
   controllers: [UnsubscribeController, ResendWebhooksController],
   providers: [ResendClient, EmailService, NotificationsProcessor],
   exports: [EmailService],

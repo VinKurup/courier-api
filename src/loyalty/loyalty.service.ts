@@ -73,6 +73,19 @@ export class LoyaltyService {
   }
 
   /**
+   * Read-only preview of how many points an order would earn under the
+   * current program. Returns 0 if the program is inactive. Used by the
+   * order-confirmed email to show "you'll earn N points" without waiting
+   * for fulfillment.
+   */
+  async previewEarn(organizationId: string, subtotalInCents: number): Promise<number> {
+    const program = await this.getProgram(organizationId);
+    if (!program.isActive) return 0;
+    const dollars = Math.floor(subtotalInCents / 100);
+    return Math.max(0, dollars * program.earnRatePointsPerDollar);
+  }
+
+  /**
    * Credit points for a delivered order. Atomic: increments the customer
    * balance and writes a ledger row in one transaction, so the running
    * balance always reconciles with the sum of transactions.

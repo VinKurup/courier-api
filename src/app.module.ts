@@ -31,6 +31,8 @@ import { LoyaltyModule } from './loyalty/loyalty.module';
 import { ReservationsModule } from './reservations/reservations.module';
 import { OperatingExceptionsModule } from './operating-exceptions/operating-exceptions.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { AnalyticsModule } from './analytics/analytics.module';
+import { StripeModule } from './stripe/stripe.module';
 
 @Module({
   imports: [
@@ -45,6 +47,7 @@ import { NotificationsModule } from './notifications/notifications.module';
       }),
     }),
     PrismaModule,
+    StripeModule,
     OperatorsModule,
     OrganizationsModule,
     HealthModule,
@@ -69,6 +72,7 @@ import { NotificationsModule } from './notifications/notifications.module';
     ReservationsModule,
     OperatingExceptionsModule,
     NotificationsModule,
+    AnalyticsModule,
   ],
   providers: [
     {

@@ -1,9 +1,10 @@
-import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, NotFoundException, Inject } from '@nestjs/common';
 import Stripe from 'stripe';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { DispatchService } from 'src/dispatch/dispatch.service';
 import { CreateOrderDto } from 'src/dispatch/dto/create-order.dto';
 import { PaymentMethod, PaymentStatus } from 'src/generated/prisma/client';
+import { STRIPE_CLIENT } from 'src/stripe/stripe.module';
 
 export type CheckoutResult =
   | { orderId: string; paymentMethod: 'IN_STORE' }
@@ -12,14 +13,12 @@ export type CheckoutResult =
 @Injectable()
 export class PaymentsService {
   private readonly logger = new Logger(PaymentsService.name);
-  private readonly stripe: Stripe;
 
   constructor(
     private prisma: PrismaService,
     private dispatchService: DispatchService,
-  ) {
-    this.stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
-  }
+    @Inject(STRIPE_CLIENT) private readonly stripe: Stripe,
+  ) {}
 
   /**
    * Create a Stripe Connect Account Link for restaurant onboarding.

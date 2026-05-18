@@ -94,6 +94,7 @@ export class RestaurantsService {
             brandProfile: true,
             assets: true,
             storefront: true,
+            loyaltyProgram: { select: { isActive: true } },
           },
         },
       },

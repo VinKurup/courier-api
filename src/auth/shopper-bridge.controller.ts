@@ -93,34 +93,38 @@ export class ShopperBridgeController {
 
   /**
    * Return the current bridge session for the cookie on the request, or
-   * 401 if there's no valid cookie. Used by tenant pages on load to
-   * rehydrate state (csrfToken, identity) without re-redeeming a handoff.
+   * `{ session: null }` if the visitor isn't signed in. Used by tenant
+   * pages on load to rehydrate state (csrfToken, identity) without
+   * re-redeeming a handoff.
    *
-   * The Origin header must match the session's bound tenant origin —
-   * prevents one tenant from reading another tenant's session if cookies
-   * leak across hosts on the same registrable domain.
+   * "Not signed in" is a normal state for an anonymous visitor — we return
+   * 200 with a null session rather than 401 so it doesn't show up as an
+   * error in devtools on every fresh page load. 401 is reserved for the
+   * legitimate security case (cookie present but origin mismatch).
    */
   @Get('session')
   @Public()
   async getSession(
     @Req() req: Request,
-  ): Promise<{ csrfToken: string; shopperId: string; organizationId: string }> {
+  ): Promise<{ session: { csrfToken: string; shopperId: string; organizationId: string } | null }> {
     const sessionId = readCookie(req.headers.cookie, SHOPPER_SESSION_COOKIE);
     if (!sessionId) {
-      throw new UnauthorizedException('No bridge session');
+      return { session: null };
     }
     const session = await this.bridge.getSession(sessionId);
     if (!session) {
-      throw new UnauthorizedException('Bridge session expired');
+      return { session: null };
     }
     const origin = req.headers.origin;
     if (origin && origin !== session.tenantOrigin) {
       throw new UnauthorizedException('Origin mismatch');
     }
     return {
-      csrfToken: session.csrfToken,
-      shopperId: session.shopperId,
-      organizationId: session.organizationId,
+      session: {
+        csrfToken: session.csrfToken,
+        shopperId: session.shopperId,
+        organizationId: session.organizationId,
+      },
     };
   }
 
@@ -144,14 +148,19 @@ export class ShopperBridgeController {
 function cookieOptions() {
   const baseDomain = process.env.STOREFRONT_BASE_DOMAIN ?? 'runyourtable.com';
   const isProd = process.env.NODE_ENV === 'production';
+  // In prod, *.runyourtable.com subdomains are same-site under the
+  // registrable runyourtable.com, so SameSite=Lax + Domain=.runyourtable.com
+  // is enough.
+  // In dev with *.localhost subdomains, each subdomain is treated as its own
+  // site under the Public Suffix List, so Lax blocks the cookie on cross-
+  // subdomain XHRs from saigon-taste.localhost -> localhost:4000. We use
+  // SameSite=None instead; localhost is exempt from the Secure requirement
+  // so it works over http. CSRF protection still comes from our X-CSRF-Token
+  // double-submit (see BridgedShopperAuthGuard), not from SameSite.
   return {
     httpOnly: true,
     secure: isProd,
-    sameSite: 'lax' as const,
-    // Setting Domain to the platform base means the cookie is sent on
-    // requests to api.runyourtable.com from any *.runyourtable.com tenant
-    // (same-site). Custom-domain tenants require a same-origin edge proxy
-    // — see custom-domain.service.ts for provisioning.
+    sameSite: (isProd ? 'lax' : 'none') as 'lax' | 'none',
     domain: isProd ? `.${baseDomain}` : undefined,
     path: '/',
     maxAge: SESSION_MAX_AGE_SECONDS * 1000,

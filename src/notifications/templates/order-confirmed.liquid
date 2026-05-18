@@ -32,6 +32,10 @@
 <p style="margin:0 0 16px;">We'll email you when a courier picks up your order and again when it's delivered.</p>
 {% endif %}
 
+{% if loyalty.pointsToEarn > 0 %}
+<p style="margin:0 0 16px;color:#666;font-size:14px;">You'll earn <strong style="color:#111;">{{ loyalty.pointsToEarn }} point{% if loyalty.pointsToEarn != 1 %}s{% endif %}</strong> when your order is ready.</p>
+{% endif %}
+
 {% if order.paymentMethod == 'IN_STORE' %}
 <p style="margin:0 0 16px;color:#666;font-size:14px;">Payment due at {% if order.type == 'PICKUP' %}pickup{% elsif order.type == 'DELIVERY' %}delivery{% else %}your table{% endif %}: <strong>{{ totals.total }}</strong>.</p>
 {% endif %}

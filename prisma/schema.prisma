@@ -48,6 +48,49 @@ model Organization {
   storefront       Storefront?
   storefrontAssets StorefrontAsset[]
   reservations     Reservation[]
+  subscription     Subscription?
+}
+
+// ─── Billing / Subscriptions ────────────────────────────────────────────────
+
+enum PlanTier {
+  BASE
+  PRO
+}
+
+enum BillingInterval {
+  MONTH
+  YEAR
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  UNPAID
+  INCOMPLETE
+  INCOMPLETE_EXPIRED
+  PAUSED
+}
+
+model Subscription {
+  id                   String             @id @default(cuid())
+  organizationId       String             @unique
+  organization         Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  stripeSubscriptionId String             @unique
+  stripeCustomerId     String
+  stripePriceId        String
+  planTier             PlanTier
+  interval             BillingInterval
+  status               SubscriptionStatus
+  currentPeriodEnd     DateTime           @db.Timestamptz
+  trialEnd             DateTime?          @db.Timestamptz
+  cancelAtPeriodEnd    Boolean            @default(false)
+  updatedAt            DateTime           @updatedAt @db.Timestamptz
+  createdAt            DateTime           @default(now()) @db.Timestamptz
+
+  @@index([stripeCustomerId])
 }
 
 // ─── Auth & API Keys ────────────────────────────────────────────────────────
@@ -383,7 +426,7 @@ model Order {
 
   // Customer snapshot (denormalized — stays even if customer record changes)
   customerName  String
-  customerPhone String
+  customerPhone String?
   customerEmail String?
 
   // Payment
@@ -462,8 +505,11 @@ model Customer {
   organizationId    String
   organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   accountId         String? // shopper Clerk user ID; null for guest orders
+  // Email is the primary identifier (matches our notification channel — we
+  // email order updates via Resend, no SMS today). Required at checkout.
+  // Phone is operational (restaurant calls about issues) and optional.
   email             String?
-  phone             String
+  phone             String?
   firstName         String
   lastName          String?
   loyaltyPoints     Int          @default(0)
@@ -479,10 +525,13 @@ model Customer {
   loyaltyTransactions LoyaltyTransaction[]
   reservations        Reservation[]
 
+  // Both unique constraints stay nullable-aware (Postgres allows multiple
+  // NULLs in a unique index). Lookup prefers email; phone is the fallback
+  // for legacy guests that only ever gave a phone number.
+  @@unique([organizationId, email])
   @@unique([organizationId, phone])
   @@index([organizationId])
   @@index([accountId])
-  @@index([email])
 }
 
 model CustomerAddress {
@@ -601,7 +650,7 @@ model Reservation {
   // Denormalized customer snapshot — matches Order's pattern so the record
   // survives Customer record edits.
   customerName  String
-  customerPhone String
+  customerPhone String?
   customerEmail String?
   notes         String? @db.Text
 
