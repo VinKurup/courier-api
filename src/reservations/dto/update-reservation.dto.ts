@@ -8,10 +8,6 @@ export class UpdateReservationDto {
 
   @IsString()
   @IsOptional()
-  tableId?: string | null;
-
-  @IsString()
-  @IsOptional()
   notes?: string;
 
   @IsString()

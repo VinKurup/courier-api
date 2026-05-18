@@ -219,7 +219,10 @@ Native accordion for the questions a restaurant gets all the time (parking, alle
 \`\`\`
 
 ### reservation
-Tap-to-call or external-widget reservations CTA. Default \`mode\` is "call" and uses the restaurant's phone — works for any restaurant with no setup. Use "external" only if the restaurant has an OpenTable/Resy/Tock URL.
+Reservations CTA with three modes:
+- \`"native"\` — sends customers to our built-in booking page at \`/book\`. Use this when the restaurant has reservations turned on in their dashboard (the dashboard exposes \`acceptsReservations\`). This is the best default for restaurants that don't already use OpenTable/Resy.
+- \`"call"\` — tap-to-call using the restaurant's phone. Works for any restaurant with no setup; good fallback when the restaurant hasn't configured reservation buckets yet.
+- \`"external"\` — only if the restaurant has an existing OpenTable/Resy/Tock URL they want to keep using.
 \`\`\`json
 {
   "type": "reservation",
@@ -227,8 +230,8 @@ Tap-to-call or external-widget reservations CTA. Default \`mode\` is "call" and 
   "props": {
     "heading": "Book a table",
     "text": "Joining us in person? We hold bookings up to 14 days out.",
-    "mode": "call",
-    "buttonText": "optional override; defaults to 'Call <phone>' or 'Reserve a table'",
+    "mode": "native",
+    "buttonText": "optional override; defaults to 'Reserve a table' (native/external) or 'Call <phone>' (call)",
     "externalUrl": "https://www.opentable.com/r/joes-burgers (only if mode=external)"
   }
 }

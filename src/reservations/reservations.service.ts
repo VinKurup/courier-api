@@ -2,7 +2,6 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
-  ConflictException,
   ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -70,15 +69,15 @@ export class ReservationsService {
 
       const durationMinutes = dto.durationMinutes ?? restaurant.defaultTurnTimeMinutes;
 
-      const table = await this.availability.pickAvailableTable(
+      // Snap the requested instant to the restaurant's slot grid + resolve the
+      // matching bucket. Both throw on out-of-hours / unsupported sizes.
+      const { reservedAt: snappedAt, bucket } = await this.availability.resolveSlotAndBucket(
         restaurantId,
         dto.partySize,
         reservedAt,
-        durationMinutes,
+        tx,
       );
-      if (!table) {
-        throw new ConflictException('No tables available for that time and party size');
-      }
+      await this.availability.assertSlotHasCapacity(restaurantId, bucket, snappedAt, tx);
 
       // Customer find-or-create by (org, phone). Mirrors dispatch.service.
       const customerId = await this.upsertCustomer(tx, restaurant.organizationId, {
@@ -92,9 +91,8 @@ export class ReservationsService {
           organizationId: restaurant.organizationId,
           restaurantId: restaurant.id,
           customerId,
-          tableId: table.id,
           partySize: dto.partySize,
-          reservedAt,
+          reservedAt: snappedAt,
           durationMinutes,
           customerName: dto.customerName,
           customerPhone: dto.customerPhone,
@@ -102,7 +100,7 @@ export class ReservationsService {
           notes: dto.notes,
           source,
         },
-        include: { table: true, customer: { select: { id: true, firstName: true, lastName: true } } },
+        include: { customer: { select: { id: true, firstName: true, lastName: true } } },
       });
     });
   }
@@ -122,14 +120,13 @@ export class ReservationsService {
           : {}),
       },
       orderBy: { reservedAt: 'asc' },
-      include: { table: true },
     });
   }
 
   async findOne(id: string, organizationId: string) {
     const reservation = await this.prisma.reservation.findFirst({
       where: { id, organizationId },
-      include: { table: true, customer: true },
+      include: { customer: true },
     });
     if (!reservation) throw new NotFoundException('Reservation not found');
     return reservation;
@@ -153,23 +150,14 @@ export class ReservationsService {
       if (dto.status === ReservationStatus.CANCELLED) {
         data.cancelledAt = new Date();
         data.cancellationReason = dto.cancellationReason ?? null;
-        // Free the table so the slot is immediately re-bookable.
-        data.table = { disconnect: true };
       }
-    }
-    if (dto.tableId !== undefined) {
-      data.table = dto.tableId === null ? { disconnect: true } : { connect: { id: dto.tableId } };
     }
     if (dto.notes !== undefined) data.notes = dto.notes;
     if (dto.reservedAt !== undefined) data.reservedAt = new Date(dto.reservedAt);
     if (dto.partySize !== undefined) data.partySize = dto.partySize;
     if (dto.durationMinutes !== undefined) data.durationMinutes = dto.durationMinutes;
 
-    return this.prisma.reservation.update({
-      where: { id },
-      data,
-      include: { table: true },
-    });
+    return this.prisma.reservation.update({ where: { id }, data });
   }
 
   async cancel(id: string, organizationId: string, reason?: string) {
@@ -187,7 +175,7 @@ export class ReservationsService {
     return this.prisma.reservation.findMany({
       where: { customerId, organizationId },
       orderBy: { reservedAt: 'desc' },
-      include: { table: true, restaurant: { select: { id: true, name: true } } },
+      include: { restaurant: { select: { id: true, name: true } } },
     });
   }
 

@@ -1,26 +1,46 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ConflictException,
+  BadRequestException,
+} from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { ReservationStatus, Table } from 'src/generated/prisma/client';
+import {
+  Prisma,
+  ReservationStatus,
+  ReservationBucket,
+} from 'src/generated/prisma/client';
 import { RestaurantAvailabilityService } from 'src/restaurants/restaurant-availability.service';
 
-const SLOT_GRANULARITY_MINUTES = 15;
 const MAX_RETURNED_SLOTS = 200;
 
 export interface AvailabilitySlot {
-  /** Absolute UTC instant when the reservation would start. */
+  /** Absolute UTC instant of the slot start, aligned to the window grid. */
   time: string;
-  /** Whether at least one qualifying table is free for the full turn-time window. */
+  /** False when this bucket is at capacity for the slot. */
   available: boolean;
 }
 
 export interface AvailabilityResult {
   slots: AvailabilitySlot[];
-  /** True when no active table has enough seats for the requested party size. */
+  /** True when no bucket covers the requested party size. */
   partySizeUnsupported: boolean;
   /** True when the restaurant is fully closed that day (hours or exception). */
   closed: boolean;
 }
 
+/**
+ * Slot-cap / pacing capacity model.
+ *
+ * Restaurants define party-size buckets ([min, max] inclusive) with a
+ * per-window cap. The day's hours are quantized into `reservationWindowMinutes`
+ * slots; each slot in the matching bucket is bookable while
+ * `count(reservations at this exact slot, in this bucket) < cap`.
+ *
+ * The slot grid is anchored at the day's open instant — `openUtc + n*window`.
+ * Reservation rows store `reservedAt` aligned to that grid so the cap check
+ * is a simple equality count rather than a range scan.
+ */
 @Injectable()
 export class AvailabilityService {
   constructor(
@@ -28,25 +48,6 @@ export class AvailabilityService {
     private restaurantAvailability: RestaurantAvailabilityService,
   ) {}
 
-  /**
-   * Compute bookable slots for a (restaurant, date, partySize) tuple.
-   *
-   * Date is the restaurant-local calendar day (YYYY-MM-DD). All wall-clock
-   * times in `OperatingHour`/`OperatingException` are interpreted in
-   * `restaurant.timezone` and converted to UTC instants for comparison.
-   *
-   * Algorithm:
-   *  1. Resolve the day's open window: prefer `OperatingException` over the
-   *     weekday `OperatingHour` row. A closed exception or missing hours = no slots.
-   *  2. Filter `Table` rows by `seats >= partySize AND isActive`. If none,
-   *     return `partySizeUnsupported`.
-   *  3. Build candidate start times at 15-minute granularity from open to
-   *     (close − defaultTurnTimeMinutes).
-   *  4. Load all CONFIRMED/SEATED reservations whose window overlaps the day.
-   *  5. For each candidate slot, mark `available` if at least one qualifying
-   *     table has no overlapping reservation in `[slot, slot+turnTime)`.
-   *  6. Cap to MAX_RETURNED_SLOTS to bound payload.
-   */
   async getAvailability(
     restaurantId: string,
     date: string,
@@ -54,7 +55,11 @@ export class AvailabilityService {
   ): Promise<AvailabilityResult> {
     const restaurant = await this.prisma.restaurant.findUnique({
       where: { id: restaurantId },
-      select: { timezone: true, defaultTurnTimeMinutes: true },
+      select: {
+        timezone: true,
+        reservationWindowMinutes: true,
+        defaultTurnTimeMinutes: true,
+      },
     });
     if (!restaurant) throw new NotFoundException('Restaurant not found');
 
@@ -65,102 +70,133 @@ export class AvailabilityService {
     );
     if (!window) return { slots: [], partySizeUnsupported: false, closed: true };
 
-    const turnMs = restaurant.defaultTurnTimeMinutes * 60_000;
-    const qualifyingTables = await this.prisma.table.findMany({
-      where: { restaurantId, isActive: true, seats: { gte: partySize } },
-      orderBy: { seats: 'asc' },
+    const buckets = await this.prisma.reservationBucket.findMany({
+      where: { restaurantId },
+      orderBy: { minPartySize: 'asc' },
     });
-    if (qualifyingTables.length === 0) {
-      return { slots: [], partySizeUnsupported: true, closed: false };
-    }
+    const bucket = findBucketFor(partySize, buckets);
+    if (!bucket) return { slots: [], partySizeUnsupported: true, closed: false };
 
-    // Load any active reservation on those tables that could overlap today.
-    // Loading by day window + turn time gives us a small slice; we then check
-    // exact overlap per slot in memory.
-    const dayStart = window.openUtc;
-    const dayEnd = new Date(window.closeUtc.getTime() + turnMs);
+    const windowMs = restaurant.reservationWindowMinutes * 60_000;
+    // Last bookable slot leaves room for the informational turn time so the
+    // customer's reservation isn't visually past closing on the confirmation.
+    const lastStart = new Date(
+      window.closeUtc.getTime() - restaurant.defaultTurnTimeMinutes * 60_000,
+    );
+
+    // Pull all active reservations for the day and bucket the counts by slot.
     const existing = await this.prisma.reservation.findMany({
       where: {
         restaurantId,
         status: { in: [ReservationStatus.CONFIRMED, ReservationStatus.SEATED] },
-        // Reservation overlaps the day if it starts before dayEnd AND
-        // (start + duration) is after dayStart. We don't store an explicit
-        // end column, so filter by start-before-end then accept the slight
-        // over-fetch.
-        reservedAt: { gte: new Date(dayStart.getTime() - turnMs), lte: dayEnd },
+        reservedAt: { gte: window.openUtc, lte: window.closeUtc },
+        partySize: { gte: bucket.minPartySize, lte: bucket.maxPartySize },
       },
-      select: { reservedAt: true, durationMinutes: true, tableId: true },
+      select: { reservedAt: true },
     });
+    const countByIso = new Map<string, number>();
+    for (const r of existing) {
+      const k = r.reservedAt.toISOString();
+      countByIso.set(k, (countByIso.get(k) ?? 0) + 1);
+    }
 
     const slots: AvailabilitySlot[] = [];
-    const lastStart = new Date(window.closeUtc.getTime() - turnMs);
     for (
       let t = window.openUtc.getTime();
       t <= lastStart.getTime() && slots.length < MAX_RETURNED_SLOTS;
-      t += SLOT_GRANULARITY_MINUTES * 60_000
+      t += windowMs
     ) {
-      const slotStart = new Date(t);
-      const slotEnd = new Date(t + turnMs);
-      const available = qualifyingTables.some((table) =>
-        !isTableBusy(table, slotStart, slotEnd, existing),
-      );
-      slots.push({ time: slotStart.toISOString(), available });
+      const iso = new Date(t).toISOString();
+      const count = countByIso.get(iso) ?? 0;
+      slots.push({ time: iso, available: count < bucket.capacityPerWindow });
     }
 
     return { slots, partySizeUnsupported: false, closed: false };
   }
 
   /**
-   * Greedy table picker: smallest `seats >= partySize` table that's free for
-   * the full window. Returns `null` if none. Used at booking time to assign
-   * a `tableId` deterministically.
+   * Quantize a desired booking instant to the restaurant's slot grid for the
+   * day it falls in. Returns the snapped instant + the matching bucket, or
+   * throws when the request is outside operating hours or no bucket matches.
+   * Called from ReservationsService.create inside its transaction.
    */
-  async pickAvailableTable(
+  async resolveSlotAndBucket(
     restaurantId: string,
     partySize: number,
     reservedAt: Date,
-    durationMinutes: number,
-  ): Promise<Table | null> {
-    const qualifying = await this.prisma.table.findMany({
-      where: { restaurantId, isActive: true, seats: { gte: partySize } },
-      orderBy: [{ seats: 'asc' }, { sortOrder: 'asc' }],
+    tx: Prisma.TransactionClient,
+  ): Promise<{ reservedAt: Date; bucket: ReservationBucket }> {
+    const restaurant = await tx.restaurant.findUnique({
+      where: { id: restaurantId },
+      select: { timezone: true, reservationWindowMinutes: true },
     });
-    if (qualifying.length === 0) return null;
+    if (!restaurant) throw new NotFoundException('Restaurant not found');
 
-    const slotStart = reservedAt;
-    const slotEnd = new Date(reservedAt.getTime() + durationMinutes * 60_000);
-    // Load any reservation in the window that could overlap, on any of our tables.
-    const tableIds = qualifying.map((t) => t.id);
-    const candidates = await this.prisma.reservation.findMany({
-      where: {
-        tableId: { in: tableIds },
-        status: { in: [ReservationStatus.CONFIRMED, ReservationStatus.SEATED] },
-        // Same broad pre-filter as getAvailability; exact overlap check below.
-        reservedAt: { lte: slotEnd },
-      },
-      select: { reservedAt: true, durationMinutes: true, tableId: true },
-    });
-
-    for (const table of qualifying) {
-      if (!isTableBusy(table, slotStart, slotEnd, candidates)) return table;
+    const dateStr = formatDateInTz(reservedAt, restaurant.timezone);
+    const window = await this.restaurantAvailability.resolveOpenWindow(
+      restaurantId,
+      dateStr,
+      restaurant.timezone,
+    );
+    if (!window) {
+      throw new BadRequestException('Restaurant is closed on that date');
     }
-    return null;
+
+    const buckets = await tx.reservationBucket.findMany({ where: { restaurantId } });
+    const bucket = findBucketFor(partySize, buckets);
+    if (!bucket) {
+      throw new BadRequestException('Party size is not supported');
+    }
+
+    const windowMs = restaurant.reservationWindowMinutes * 60_000;
+    const offset = reservedAt.getTime() - window.openUtc.getTime();
+    if (offset < 0 || reservedAt >= window.closeUtc) {
+      throw new BadRequestException('Time is outside operating hours');
+    }
+    const snappedMs = window.openUtc.getTime() + Math.round(offset / windowMs) * windowMs;
+    return { reservedAt: new Date(snappedMs), bucket };
   }
 
+  /**
+   * Check that the slot has remaining capacity for the bucket and throw 409
+   * otherwise. Caller passes the already-snapped slot + bucket from
+   * resolveSlotAndBucket so we don't recompute the grid.
+   */
+  async assertSlotHasCapacity(
+    restaurantId: string,
+    bucket: ReservationBucket,
+    reservedAt: Date,
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    const count = await tx.reservation.count({
+      where: {
+        restaurantId,
+        reservedAt,
+        partySize: { gte: bucket.minPartySize, lte: bucket.maxPartySize },
+        status: { in: [ReservationStatus.CONFIRMED, ReservationStatus.SEATED] },
+      },
+    });
+    if (count >= bucket.capacityPerWindow) {
+      throw new ConflictException('No availability for that time and party size');
+    }
+  }
 }
 
-function isTableBusy(
-  table: { id: string },
-  slotStart: Date,
-  slotEnd: Date,
-  reservations: { reservedAt: Date; durationMinutes: number; tableId: string | null }[],
-): boolean {
-  for (const r of reservations) {
-    if (r.tableId !== table.id) continue;
-    const rStart = r.reservedAt.getTime();
-    const rEnd = rStart + r.durationMinutes * 60_000;
-    // Overlap if rStart < slotEnd AND rEnd > slotStart.
-    if (rStart < slotEnd.getTime() && rEnd > slotStart.getTime()) return true;
-  }
-  return false;
+function findBucketFor(partySize: number, buckets: ReservationBucket[]): ReservationBucket | null {
+  return (
+    buckets.find((b) => partySize >= b.minPartySize && partySize <= b.maxPartySize) ?? null
+  );
+}
+
+// Format an absolute instant as YYYY-MM-DD in the given IANA tz. Used to look
+// up the operating-hour row for the calendar day the reservation falls on.
+function formatDateInTz(instant: Date, timezone: string): string {
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  // en-CA emits YYYY-MM-DD directly.
+  return fmt.format(instant);
 }

@@ -162,11 +162,15 @@ model Restaurant {
   // Storefront filters the customer's payment options against this list.
   acceptedPaymentMethods PaymentMethod[] @default([ONLINE, IN_STORE])
 
-  // Reservations config. acceptsReservations gates the public booking page;
-  // defaultTurnTimeMinutes is the per-reservation table-block window (platform
-  // default 90; operator can adjust per restaurant).
-  acceptsReservations    Boolean @default(false)
-  defaultTurnTimeMinutes Int     @default(90)
+  // Reservations config. acceptsReservations gates the public booking page.
+  // reservationWindowMinutes is the slot granularity AND the cap window —
+  // bookable times are quantized to this interval and each ReservationBucket
+  // enforces capacityPerWindow against bookings inside the same window.
+  // defaultTurnTimeMinutes is informational only (shown on the customer
+  // confirmation as the expected table-hold time); not used in capacity math.
+  acceptsReservations      Boolean @default(false)
+  reservationWindowMinutes Int     @default(30)
+  defaultTurnTimeMinutes   Int     @default(90)
 
   updatedAt DateTime @updatedAt @db.Timestamptz
   createdAt DateTime @default(now()) @db.Timestamptz
@@ -175,8 +179,8 @@ model Restaurant {
   menuCategories      MenuCategory[]
   operatingHours      OperatingHour[]
   operatingExceptions OperatingException[]
-  tables              Table[]
   reservations        Reservation[]
+  reservationBuckets  ReservationBucket[]
 
   @@unique([organizationId, slug])
   @@index([organizationId])
@@ -544,20 +548,22 @@ model OperatingException {
 
 // ─── Reservations ───────────────────────────────────────────────────────────
 
-// Bookable tables in a restaurant. Capacity = `seats`. Soft-disable via
-// `isActive` so historical reservations keep their reference.
-model Table {
-  id           String     @id @default(cuid())
-  restaurantId String
-  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  name         String // "T1", "Patio 3", "Bar 2"
-  seats        Int
-  isActive     Boolean    @default(true)
-  sortOrder    Int        @default(0)
-  updatedAt    DateTime   @updatedAt @db.Timestamptz
-  createdAt    DateTime   @default(now()) @db.Timestamptz
-
-  reservations Reservation[]
+// Party-size buckets with per-window capacity caps. Each bucket defines a
+// contiguous range of party sizes and how many reservations are allowed in
+// any single `reservationWindowMinutes` slot for that range. The buckets
+// must cover all bookable sizes for the restaurant; a party outside every
+// bucket's [min, max] is treated as not supported.
+model ReservationBucket {
+  id                String     @id @default(cuid())
+  restaurantId      String
+  restaurant        Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  label             String // "Small (3-5)" — display only
+  minPartySize      Int
+  maxPartySize      Int
+  capacityPerWindow Int        @default(2)
+  sortOrder         Int        @default(0)
+  updatedAt         DateTime   @updatedAt @db.Timestamptz
+  createdAt         DateTime   @default(now()) @db.Timestamptz
 
   @@index([restaurantId])
 }
@@ -583,15 +589,12 @@ model Reservation {
   restaurant     Restaurant   @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   customerId     String?
   customer       Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  // Assigned at booking time so capacity math is consistent. Nullable so a
-  // cancellation can free the table without losing the reservation history.
-  tableId        String?
-  table          Table?       @relation(fields: [tableId], references: [id], onDelete: SetNull)
 
   partySize       Int
-  reservedAt      DateTime @db.Timestamptz // start time
-  // Copied from Restaurant.defaultTurnTimeMinutes at create; operator can
-  // override per-reservation (e.g. a tasting menu that blocks the table longer).
+  reservedAt      DateTime @db.Timestamptz // start time, aligned to the restaurant's reservationWindowMinutes grid
+  // Informational: shown on the customer confirmation as the expected
+  // table-hold duration. Capacity math uses reservationWindowMinutes from
+  // the Restaurant row, not this value.
   durationMinutes Int
 
   // Denormalized customer snapshot — matches Order's pattern so the record
@@ -612,7 +615,6 @@ model Reservation {
   updatedAt DateTime @updatedAt @db.Timestamptz
 
   @@index([restaurantId, reservedAt])
-  @@index([tableId, reservedAt])
   @@index([customerId])
   @@index([organizationId])
   @@index([status])
