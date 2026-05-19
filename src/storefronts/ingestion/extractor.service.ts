@@ -374,9 +374,7 @@ export class ExtractorService {
   private normalize(parsed: unknown, pages: CrawledPage[]): ExtractedSite {
     const obj = (parsed ?? {}) as Record<string, unknown>;
     const brand = (obj.brand as { name?: string; tagline?: string }) ?? {};
-    const sourceUrls = Array.isArray(obj.sourceUrls)
-      ? (obj.sourceUrls as string[])
-      : pages.map((p) => p.url);
+    const sourceUrls = Array.isArray(obj.sourceUrls) ? (obj.sourceUrls as string[]) : pages.map((p) => p.url);
 
     const validSnippetKinds = new Set<ExtractedTextSnippet['kind']>([
       'heading',

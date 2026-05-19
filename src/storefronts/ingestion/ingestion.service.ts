@@ -67,11 +67,7 @@ export class IngestionService {
    *
    * Org isolation is enforced on every check, not just the first one.
    */
-  async getJob(
-    organizationId: string,
-    jobId: string,
-    opts: { waitForCompletion?: boolean; maxWaitMs?: number } = {},
-  ) {
+  async getJob(organizationId: string, jobId: string, opts: { waitForCompletion?: boolean; maxWaitMs?: number } = {}) {
     const waitForCompletion = opts.waitForCompletion ?? false;
     const maxWaitMs = opts.maxWaitMs ?? 25_000;
     const pollIntervalMs = 750;
@@ -167,11 +163,7 @@ export class IngestionService {
    * Image rehosting failures are logged at warn level (not debug) so the
    * "wrong/missing images" failure mode surfaces during pilot ingests.
    */
-  private async persistAssets(
-    organizationId: string,
-    jobId: string,
-    extracted: ExtractedSite,
-  ): Promise<IngestSummary> {
+  private async persistAssets(organizationId: string, jobId: string, extracted: ExtractedSite): Promise<IngestSummary> {
     let imageFetchFailures = 0;
     const imagePayloads: Prisma.StorefrontAssetCreateManyInput[] = [];
 

@@ -46,5 +46,4 @@ export class OrganizationsService {
   async remove(where: Prisma.OrganizationWhereUniqueInput): Promise<Organization> {
     return this.prisma.organization.delete({ where });
   }
-
 }

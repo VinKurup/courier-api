@@ -7,8 +7,20 @@ import { PaymentMethod, PaymentStatus } from 'src/generated/prisma/client';
 import { STRIPE_CLIENT } from 'src/stripe/stripe.module';
 
 export type CheckoutResult =
-  | { orderId: string; paymentMethod: 'IN_STORE' }
-  | { orderId: string; paymentMethod: 'ONLINE'; clientSecret: string; paymentIntentId: string };
+  | {
+      orderId: string;
+      paymentMethod: 'IN_STORE';
+      totalInCents: number;
+      discountInCents: number;
+    }
+  | {
+      orderId: string;
+      paymentMethod: 'ONLINE';
+      clientSecret: string;
+      paymentIntentId: string;
+      totalInCents: number;
+      discountInCents: number;
+    };
 
 @Injectable()
 export class PaymentsService {
@@ -130,13 +142,13 @@ export class PaymentsService {
 
     // Enforce per-restaurant accepted payment methods
     if (!restaurant.acceptedPaymentMethods.includes(dto.paymentMethod)) {
-      throw new BadRequestException(
-        `This restaurant does not accept ${dto.paymentMethod} payments`,
-      );
+      throw new BadRequestException(`This restaurant does not accept ${dto.paymentMethod} payments`);
     }
 
     if (dto.paymentMethod === PaymentMethod.ONLINE && !restaurant.organization.stripeConnectAccountId) {
-      throw new BadRequestException('Restaurant has not completed Stripe Connect onboarding — cannot accept online payments');
+      throw new BadRequestException(
+        'Restaurant has not completed Stripe Connect onboarding — cannot accept online payments',
+      );
     }
 
     const order = await this.dispatchService.createOrder(dto, { accountId: opts?.accountId });
@@ -144,12 +156,18 @@ export class PaymentsService {
     if (dto.paymentMethod === PaymentMethod.IN_STORE) {
       // Nothing to charge now — kick off dispatch immediately.
       await this.dispatchService.dispatchOrder(order.id);
-      return { orderId: order.id, paymentMethod: 'IN_STORE' };
+      return {
+        orderId: order.id,
+        paymentMethod: 'IN_STORE',
+        totalInCents: order.totalInCents,
+        discountInCents: order.discountInCents,
+      };
     }
 
-    // ONLINE: create PaymentIntent
+    // ONLINE: create PaymentIntent using the server-validated total (the order's
+    // total may differ from dto.totalInCents if a coupon was applied).
     const paymentIntent = await this.stripe.paymentIntents.create({
-      amount: dto.totalInCents,
+      amount: order.totalInCents,
       currency: 'cad',
       automatic_payment_methods: { enabled: true },
       metadata: { orderId: order.id },
@@ -170,6 +188,8 @@ export class PaymentsService {
       paymentMethod: 'ONLINE',
       clientSecret: paymentIntent.client_secret!,
       paymentIntentId: paymentIntent.id,
+      totalInCents: order.totalInCents,
+      discountInCents: order.discountInCents,
     };
   }
 

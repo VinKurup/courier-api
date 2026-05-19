@@ -1,12 +1,4 @@
-import {
-  BadRequestException,
-  Body,
-  Controller,
-  Post,
-  Req,
-  UploadedFile,
-  UseInterceptors,
-} from '@nestjs/common';
+import { BadRequestException, Body, Controller, Post, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request } from 'express';
 import { Roles } from 'src/auth/roles.decorator';
@@ -28,11 +20,7 @@ export class UploadsController {
     @UploadedFile() file: Express.Multer.File,
   ): Promise<{ url: string; width?: number; height?: number }> {
     if (!file) throw new BadRequestException('No file uploaded');
-    const { url, width, height } = await this.uploads.uploadBuffer(
-      req.organization!.id,
-      file.buffer,
-      file.mimetype,
-    );
+    const { url, width, height } = await this.uploads.uploadBuffer(req.organization!.id, file.buffer, file.mimetype);
     return { url, width, height };
   }
 
@@ -49,11 +37,7 @@ export class UploadsController {
     @UploadedFile() file: Express.Multer.File,
   ): Promise<{ url: string; kind: 'pdf' | 'image' }> {
     if (!file) throw new BadRequestException('No file uploaded');
-    const url = await this.uploads.uploadMenuSource(
-      req.organization!.id,
-      file.buffer,
-      file.mimetype,
-    );
+    const url = await this.uploads.uploadMenuSource(req.organization!.id, file.buffer, file.mimetype);
     const kind = file.mimetype === 'application/pdf' ? 'pdf' : 'image';
     return { url, kind };
   }
@@ -70,10 +54,7 @@ export class UploadsController {
     @Body() body: { url?: string },
   ): Promise<{ url: string; width?: number; height?: number }> {
     if (!body.url) throw new BadRequestException('Missing "url"');
-    const { url, width, height } = await this.uploads.uploadFromUrl(
-      req.organization!.id,
-      body.url,
-    );
+    const { url, width, height } = await this.uploads.uploadFromUrl(req.organization!.id, body.url);
     return { url, width, height };
   }
 }

@@ -1,4 +1,5 @@
-import { IsBoolean, IsInt, IsOptional, IsString, MaxLength, Min, Max } from 'class-validator';
+import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, MaxLength, Min, Max } from 'class-validator';
+import { LoyaltyEarnMode } from 'src/generated/prisma/client';
 
 export class UpdateLoyaltyProgramDto {
   @IsOptional()
@@ -11,6 +12,10 @@ export class UpdateLoyaltyProgramDto {
   isActive?: boolean;
 
   @IsOptional()
+  @IsEnum(LoyaltyEarnMode)
+  earnMode?: LoyaltyEarnMode;
+
+  @IsOptional()
   @IsInt()
   @Min(0)
   @Max(100)
@@ -19,12 +24,6 @@ export class UpdateLoyaltyProgramDto {
   @IsOptional()
   @IsInt()
   @Min(1)
-  @Max(100)
-  redemptionRateCentsPerPoint?: number;
-
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Max(100000)
-  minRedemptionPoints?: number;
+  @Max(1000)
+  earnPointsPerOrder?: number;
 }

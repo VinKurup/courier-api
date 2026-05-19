@@ -44,7 +44,7 @@ export class CustomDomainService {
       },
     });
     return {
-      cfHostnameId: res.result.id as string,
+      cfHostnameId: res.result.id,
       status: this.normalizeStatus(res.result),
       cnameTarget: this.fallbackHostname,
     };
@@ -56,10 +56,7 @@ export class CustomDomainService {
    */
   async getStatus(cfHostnameId: string): Promise<DomainStatus> {
     this.assertConfigured();
-    const res = await this.cf(
-      'GET',
-      `/zones/${this.zoneId}/custom_hostnames/${cfHostnameId}`,
-    );
+    const res = await this.cf('GET', `/zones/${this.zoneId}/custom_hostnames/${cfHostnameId}`);
     return this.normalizeStatus(res.result);
   }
 
@@ -72,9 +69,7 @@ export class CustomDomainService {
 
   private assertConfigured() {
     if (!this.isConfigured()) {
-      throw new Error(
-        'Cloudflare for SaaS is not configured. Set CF_ZONE_ID, CF_API_TOKEN, CF_FALLBACK_HOSTNAME.',
-      );
+      throw new Error('Cloudflare for SaaS is not configured. Set CF_ZONE_ID, CF_API_TOKEN, CF_FALLBACK_HOSTNAME.');
     }
   }
 

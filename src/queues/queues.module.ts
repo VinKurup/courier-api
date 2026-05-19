@@ -9,6 +9,7 @@ import basicAuth from 'express-basic-auth';
 export const DISPATCH_QUEUE = 'dispatch';
 export const SYNC_QUEUE = 'sync-engine';
 export const NOTIFICATION_QUEUE = 'notifications';
+export const STOREFRONT_MAINTENANCE_QUEUE = 'storefront-maintenance';
 
 @Module({
   imports: [
@@ -54,6 +55,15 @@ export const NOTIFICATION_QUEUE = 'notifications';
       },
     }),
     BullBoardModule.forFeature({ name: NOTIFICATION_QUEUE, adapter: BullMQAdapter }),
+    BullModule.registerQueue({
+      name: STOREFRONT_MAINTENANCE_QUEUE,
+      defaultJobOptions: {
+        attempts: 1,
+        removeOnComplete: { count: 50 },
+        removeOnFail: { count: 50 },
+      },
+    }),
+    BullBoardModule.forFeature({ name: STOREFRONT_MAINTENANCE_QUEUE, adapter: BullMQAdapter }),
   ],
   exports: [BullModule],
 })

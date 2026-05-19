@@ -193,16 +193,12 @@ export class EmailService {
       return;
     }
     const delayMs = Math.max(REMINDER_MIN_DELAY_MS, leadMs - REMINDER_LEAD_MS);
-    await this.queue.add(
-      RESERVATION_REMINDER_JOB,
-      { reservationId } satisfies ReservationReminderJobData,
-      {
-        delay: delayMs,
-        jobId: reminderJobId(reservationId),
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 10_000 },
-      },
-    );
+    await this.queue.add(RESERVATION_REMINDER_JOB, { reservationId } satisfies ReservationReminderJobData, {
+      delay: delayMs,
+      jobId: reminderJobId(reservationId),
+      attempts: 3,
+      backoff: { type: 'exponential', delay: 10_000 },
+    });
     this.logger.log(`Scheduled reminder for reservation ${reservationId} in ${Math.round(delayMs / 60000)}min`);
   }
 

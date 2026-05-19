@@ -44,11 +44,7 @@ export class BucketsService {
     });
   }
 
-  async updateSettings(
-    restaurantId: string,
-    organizationId: string,
-    dto: UpdateReservationSettingsDto,
-  ) {
+  async updateSettings(restaurantId: string, organizationId: string, dto: UpdateReservationSettingsDto) {
     await this.assertRestaurantBelongs(restaurantId, organizationId);
     return this.prisma.restaurant.update({
       where: { id: restaurantId },
@@ -56,12 +52,8 @@ export class BucketsService {
         ...(dto.reservationWindowMinutes !== undefined
           ? { reservationWindowMinutes: dto.reservationWindowMinutes }
           : {}),
-        ...(dto.defaultTurnTimeMinutes !== undefined
-          ? { defaultTurnTimeMinutes: dto.defaultTurnTimeMinutes }
-          : {}),
-        ...(dto.acceptsReservations !== undefined
-          ? { acceptsReservations: dto.acceptsReservations }
-          : {}),
+        ...(dto.defaultTurnTimeMinutes !== undefined ? { defaultTurnTimeMinutes: dto.defaultTurnTimeMinutes } : {}),
+        ...(dto.acceptsReservations !== undefined ? { acceptsReservations: dto.acceptsReservations } : {}),
       },
       select: {
         reservationWindowMinutes: true,
@@ -75,9 +67,7 @@ export class BucketsService {
     const sorted = [...dto.buckets].sort((a, b) => a.minPartySize - b.minPartySize);
     for (const b of sorted) {
       if (b.minPartySize > b.maxPartySize) {
-        throw new BadRequestException(
-          `Bucket "${b.label}" has minPartySize > maxPartySize`,
-        );
+        throw new BadRequestException(`Bucket "${b.label}" has minPartySize > maxPartySize`);
       }
     }
     for (let i = 1; i < sorted.length; i++) {

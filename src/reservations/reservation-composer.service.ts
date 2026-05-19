@@ -72,11 +72,7 @@ export class ReservationComposerService {
    * or an operator-facing error with rephrase suggestions (ok=false). Never
    * writes to the DB — the operator clicks Save in the modal to persist.
    */
-  async compose(
-    restaurantId: string,
-    organizationId: string,
-    input: ComposerInput,
-  ): Promise<ComposerResult> {
+  async compose(restaurantId: string, organizationId: string, input: ComposerInput): Promise<ComposerResult> {
     const apiKey = process.env.OPENROUTER_API_KEY;
     if (!apiKey) throw new BadRequestException('OPENROUTER_API_KEY is not configured');
 
@@ -179,9 +175,7 @@ function parseLLMResponse(raw: string): LLMSuccess | LLMError {
   if (typeof obj.error === 'string') {
     return {
       error: obj.error,
-      suggestions: Array.isArray(obj.suggestions)
-        ? (obj.suggestions.filter((s) => typeof s === 'string') as string[])
-        : [],
+      suggestions: Array.isArray(obj.suggestions) ? obj.suggestions.filter((s) => typeof s === 'string') : [],
     };
   }
   return obj as unknown as LLMSuccess;

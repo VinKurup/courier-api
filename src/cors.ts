@@ -45,11 +45,7 @@ export function buildCorsOriginChecker(prisma: PrismaService) {
         where: { customDomain: { not: null } },
         select: { customDomain: true },
       });
-      customDomains = new Set(
-        storefronts
-          .map((s) => s.customDomain!)
-          .flatMap((d) => [`https://${d}`, `http://${d}`]),
-      );
+      customDomains = new Set(storefronts.map((s) => s.customDomain!).flatMap((d) => [`https://${d}`, `http://${d}`]));
     } catch (err) {
       logger.warn(`Failed to refresh custom domains: ${err}`);
     }
@@ -58,10 +54,7 @@ export function buildCorsOriginChecker(prisma: PrismaService) {
   // Warm the cache at startup
   void refreshCustomDomains();
 
-  return async (
-    origin: string | undefined,
-    callback: (err: Error | null, allow?: boolean) => void,
-  ) => {
+  return async (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
     // Non-browser requests (curl, mobile apps, server-to-server)
     if (!origin) return callback(null, true);
 

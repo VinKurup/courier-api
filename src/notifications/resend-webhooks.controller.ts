@@ -1,12 +1,4 @@
-import {
-  Controller,
-  Post,
-  Req,
-  Headers,
-  BadRequestException,
-  Logger,
-  Inject,
-} from '@nestjs/common';
+import { Controller, Post, Req, Headers, BadRequestException, Logger, Inject } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
@@ -117,5 +109,5 @@ export class ResendWebhooksController {
 
 function normalizeRecipient(to: string | string[] | undefined): string | null {
   if (!to) return null;
-  return Array.isArray(to) ? to[0] ?? null : to;
+  return Array.isArray(to) ? (to[0] ?? null) : to;
 }

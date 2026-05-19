@@ -49,11 +49,7 @@ export class RestaurantAvailabilityService {
    *
    * Past-midnight closes (e.g. "02:00") bump to the next UTC day.
    */
-  async resolveOpenWindow(
-    restaurantId: string,
-    date: string,
-    timezone: string,
-  ): Promise<OpenWindow | null> {
+  async resolveOpenWindow(restaurantId: string, date: string, timezone: string): Promise<OpenWindow | null> {
     const dayStartUtc = fromZonedTime(`${date}T00:00:00`, timezone);
     const dayOfWeek = DAY_OF_WEEK[this.weekdayIndex(dayStartUtc, timezone)];
 

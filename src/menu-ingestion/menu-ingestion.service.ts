@@ -1,11 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CrawlerService } from 'src/storefronts/ingestion/crawler.service';
-import {
-  MenuExtractorService,
-  type ExtractedMenu,
-  type MenuExtractionInput,
-} from './menu-extractor.service';
+import { MenuExtractorService, type ExtractedMenu, type MenuExtractionInput } from './menu-extractor.service';
 
 // Fetched-and-base64ed sources are passed inline to the LLM. Cap so we don't
 // blow up an OpenRouter request body. 20 MB matches typical PDF menus.
@@ -62,11 +58,7 @@ export class MenuIngestionService {
    * terminal state (`ready` / `failed` / `applied`) or `maxWaitMs` elapses.
    * Org isolation is checked on every iteration.
    */
-  async getJob(
-    orgId: string,
-    jobId: string,
-    opts: { waitForCompletion?: boolean; maxWaitMs?: number } = {},
-  ) {
+  async getJob(orgId: string, jobId: string, opts: { waitForCompletion?: boolean; maxWaitMs?: number } = {}) {
     const waitForCompletion = opts.waitForCompletion ?? false;
     const maxWaitMs = opts.maxWaitMs ?? 25_000;
     const pollIntervalMs = 750;
@@ -223,11 +215,7 @@ export class MenuIngestionService {
 // Helper: fetch a URL → base64 data URI suitable for OpenRouter image_url or
 // file content parts. `expectedMime` is enforced when set; otherwise we trust
 // the server's content-type (image case — could be jpg/png/webp/etc).
-async function fetchAsDataUrl(
-  url: string,
-  expectedMime: string | null,
-  maxBytes: number,
-): Promise<string> {
+async function fetchAsDataUrl(url: string, expectedMime: string | null, maxBytes: number): Promise<string> {
   let parsed: URL;
   try {
     parsed = new URL(url);

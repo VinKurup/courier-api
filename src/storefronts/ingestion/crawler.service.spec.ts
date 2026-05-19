@@ -73,8 +73,7 @@ describe('CrawlerService', () => {
     globalThis.fetch = buildFetchMock({
       'https://volcano.test/': () => mockResponse({ body: HOME_HTML }),
       'https://volcano.test/robots.txt': () => mockResponse({ status: 404 }),
-      'https://volcano.test/sitemap.xml': () =>
-        mockResponse({ contentType: 'application/xml', body: sitemap }),
+      'https://volcano.test/sitemap.xml': () => mockResponse({ contentType: 'application/xml', body: sitemap }),
       'https://volcano.test/sitemap_index.xml': () => mockResponse({ status: 404 }),
       'https://volcano.test/menu': () => mockResponse({ body: MENU_HTML }),
       'https://volcano.test/about': () => mockResponse({ body: ABOUT_HTML }),
@@ -99,10 +98,8 @@ describe('CrawlerService', () => {
 
     globalThis.fetch = buildFetchMock({
       'https://volcano.test/': () => mockResponse({ body: HOME_HTML }),
-      'https://volcano.test/robots.txt': () =>
-        mockResponse({ contentType: 'text/plain', body: robots }),
-      'https://volcano.test/custom/sitemap.xml': () =>
-        mockResponse({ contentType: 'application/xml', body: sitemap }),
+      'https://volcano.test/robots.txt': () => mockResponse({ contentType: 'text/plain', body: robots }),
+      'https://volcano.test/custom/sitemap.xml': () => mockResponse({ contentType: 'application/xml', body: sitemap }),
       'https://volcano.test/menu': () => mockResponse({ body: MENU_HTML }),
     }) as unknown as typeof globalThis.fetch;
 
@@ -123,10 +120,8 @@ describe('CrawlerService', () => {
     globalThis.fetch = buildFetchMock({
       'https://volcano.test/': () => mockResponse({ body: HOME_HTML }),
       'https://volcano.test/robots.txt': () => mockResponse({ status: 404 }),
-      'https://volcano.test/sitemap.xml': () =>
-        mockResponse({ contentType: 'application/xml', body: index }),
-      'https://volcano.test/sitemaps/pages.xml': () =>
-        mockResponse({ contentType: 'application/xml', body: inner }),
+      'https://volcano.test/sitemap.xml': () => mockResponse({ contentType: 'application/xml', body: index }),
+      'https://volcano.test/sitemaps/pages.xml': () => mockResponse({ contentType: 'application/xml', body: inner }),
       'https://volcano.test/menu': () => mockResponse({ body: MENU_HTML }),
     }) as unknown as typeof globalThis.fetch;
 
@@ -143,8 +138,7 @@ describe('CrawlerService', () => {
       'https://volcano.test/menu': () => mockResponse({ body: MENU_HTML }),
       'https://volcano.test/about': () => mockResponse({ body: ABOUT_HTML }),
       'https://volcano.test/contact': () => mockResponse({ body: CONTACT_HTML }),
-      'https://volcano.test/blog/2024-01': () =>
-        mockResponse({ body: '<html><body>Old post</body></html>' }),
+      'https://volcano.test/blog/2024-01': () => mockResponse({ body: '<html><body>Old post</body></html>' }),
     }) as unknown as typeof globalThis.fetch;
 
     const pages = await service.crawl('https://volcano.test/');
@@ -177,8 +171,7 @@ describe('CrawlerService', () => {
     const routes: Record<string, () => Response | null> = {
       'https://big.test/': () => mockResponse({ body: home }),
       'https://big.test/robots.txt': () => mockResponse({ status: 404 }),
-      'https://big.test/sitemap.xml': () =>
-        mockResponse({ contentType: 'application/xml', body: sitemap }),
+      'https://big.test/sitemap.xml': () => mockResponse({ contentType: 'application/xml', body: sitemap }),
     };
     for (let i = 0; i < 50; i++) {
       routes[`https://big.test/page-${i}`] = () => mockResponse({ body: '<html><body>x</body></html>' });
@@ -319,8 +312,7 @@ describe('CrawlerService', () => {
       'https://volcano.test/sitemap_index.xml': () => mockResponse({ status: 404 }),
       'https://static1.squarespace.com/static/site.css': () =>
         mockResponse({ contentType: 'text/css', body: externalCss }),
-      'https://volcano.test/local.css': () =>
-        mockResponse({ contentType: 'text/css', body: localCss }),
+      'https://volcano.test/local.css': () => mockResponse({ contentType: 'text/css', body: localCss }),
     }) as unknown as typeof globalThis.fetch;
 
     const pages = await service.crawl('https://volcano.test/');

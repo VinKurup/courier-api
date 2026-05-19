@@ -1,10 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { OperatingException, OperatingHour, Prisma, Restaurant } from 'src/generated/prisma/client';
-import type {
-  CreateOperatingExceptionDto,
-  OperatingHourInput,
-} from './dto/operating-hours.dto';
+import type { CreateOperatingExceptionDto, OperatingHourInput } from './dto/operating-hours.dto';
 
 // Edmonton city center — placeholder for the pilot until we add geocoding.
 // See CreateRestaurantDto + DispatchService.getDeliveryQuote for context.
@@ -25,10 +22,12 @@ function slugify(s: string): string {
 export class RestaurantsService {
   constructor(private prisma: PrismaService) {}
 
-  async create(data: Omit<Prisma.RestaurantUncheckedCreateInput, 'lat' | 'lng'> & {
-    lat?: number;
-    lng?: number;
-  }): Promise<Restaurant> {
+  async create(
+    data: Omit<Prisma.RestaurantUncheckedCreateInput, 'lat' | 'lng'> & {
+      lat?: number;
+      lng?: number;
+    },
+  ): Promise<Restaurant> {
     return this.prisma.restaurant.create({
       data: {
         ...data,
@@ -110,7 +109,9 @@ export class RestaurantsService {
             item: {
               include: {
                 modifierGroups: {
-                  include: { group: { include: { modifiers: { where: { isAvailable: true }, orderBy: { sortOrder: 'asc' } } } } },
+                  include: {
+                    group: { include: { modifiers: { where: { isAvailable: true }, orderBy: { sortOrder: 'asc' } } } },
+                  },
                   orderBy: { sortOrder: 'asc' },
                 },
               },
@@ -123,11 +124,7 @@ export class RestaurantsService {
     });
   }
 
-  async reorderCategories(
-    restaurantId: string,
-    organizationId: string,
-    categoryIds: string[],
-  ) {
+  async reorderCategories(restaurantId: string, organizationId: string, categoryIds: string[]) {
     await this.prisma.restaurant.findFirstOrThrow({
       where: { id: restaurantId, organizationId },
     });
@@ -141,11 +138,7 @@ export class RestaurantsService {
     );
   }
 
-  async reorderCategoryItems(
-    categoryId: string,
-    organizationId: string,
-    itemIds: string[],
-  ) {
+  async reorderCategoryItems(categoryId: string, organizationId: string, itemIds: string[]) {
     const category = await this.prisma.menuCategory.findFirstOrThrow({
       where: { id: categoryId },
       include: { restaurant: { select: { organizationId: true } } },
@@ -163,11 +156,7 @@ export class RestaurantsService {
     );
   }
 
-  async updateMenuItemStatus(
-    itemId: string,
-    organizationId: string,
-    status: 'ACTIVE' | 'OUT_OF_STOCK',
-  ) {
+  async updateMenuItemStatus(itemId: string, organizationId: string, status: 'ACTIVE' | 'OUT_OF_STOCK') {
     const item = await this.prisma.menuItem.findFirst({
       where: { id: itemId, organizationId },
     });
@@ -186,11 +175,7 @@ export class RestaurantsService {
     });
   }
 
-  async update(
-    id: string,
-    organizationId: string,
-    data: Prisma.RestaurantUpdateInput,
-  ): Promise<Restaurant> {
+  async update(id: string, organizationId: string, data: Prisma.RestaurantUpdateInput): Promise<Restaurant> {
     // Ensure the restaurant belongs to this org
     await this.prisma.restaurant.findFirstOrThrow({
       where: { id, organizationId },
@@ -286,9 +271,7 @@ export class RestaurantsService {
     await this.assertRestaurantOwnership(restaurantId, organizationId);
 
     if (!input.isClosed && (!input.openTime || !input.closeTime)) {
-      throw new BadRequestException(
-        'openTime and closeTime are required when isClosed is false',
-      );
+      throw new BadRequestException('openTime and closeTime are required when isClosed is false');
     }
 
     const date = new Date(`${input.date.slice(0, 10)}T00:00:00Z`);

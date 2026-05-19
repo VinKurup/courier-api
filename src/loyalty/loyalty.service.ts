@@ -3,8 +3,9 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
-import type { LoyaltyProgram } from 'src/generated/prisma/client';
+import { LoyaltyEarnMode, type LoyaltyProgram, type LoyaltyReward } from 'src/generated/prisma/client';
 import { UpdateLoyaltyProgramDto } from './dto/update-program.dto';
+import { UpdateLoyaltyRewardDto } from './dto/update-reward.dto';
 
 export interface CreditEarnParams {
   organizationId: string;
@@ -18,6 +19,12 @@ export interface CreditEarnResult {
   programActive: boolean;
 }
 
+export interface DraftReward {
+  name: string;
+  menuItemId: string;
+  pointCost: number;
+}
+
 /**
  * The shape the composer stages and the operator confirms. Mirrors the
  * promo composer pattern — operator never tampers with field values; the
@@ -28,14 +35,18 @@ export interface LoyaltyDraft {
   organizationId: string;
   name: string;
   isActive: boolean;
+  earnMode: LoyaltyEarnMode;
   earnRatePointsPerDollar: number;
-  redemptionRateCentsPerPoint: number;
-  minRedemptionPoints: number;
+  earnPointsPerOrder: number;
+  rewards: DraftReward[];
+  riskFlags: string[];
   summary: string;
 }
 
 const DRAFT_TTL_MS = 10 * 60 * 1000;
 const DRAFT_KEY_PREFIX = 'loyalty-draft:';
+
+type DraftValues = Omit<LoyaltyDraft, 'draftId' | 'organizationId' | 'summary'>;
 
 @Injectable()
 export class LoyaltyService {
@@ -61,15 +72,45 @@ export class LoyaltyService {
     });
   }
 
-  async updateProgram(
-    organizationId: string,
-    dto: UpdateLoyaltyProgramDto,
-  ): Promise<LoyaltyProgram> {
+  async updateProgram(organizationId: string, dto: UpdateLoyaltyProgramDto): Promise<LoyaltyProgram> {
     return this.prisma.loyaltyProgram.upsert({
       where: { organizationId },
       create: { organizationId, ...dto },
       update: dto,
     });
+  }
+
+  async listRewards(organizationId: string): Promise<LoyaltyReward[]> {
+    const program = await this.getProgram(organizationId);
+    return this.prisma.loyaltyReward.findMany({
+      where: { programId: program.id },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+    });
+  }
+
+  async updateReward(organizationId: string, rewardId: string, dto: UpdateLoyaltyRewardDto): Promise<LoyaltyReward> {
+    const reward = await this.prisma.loyaltyReward.findUnique({
+      where: { id: rewardId },
+      include: { program: { select: { organizationId: true } } },
+    });
+    if (!reward || reward.program.organizationId !== organizationId) {
+      throw new NotFoundException('Reward not found');
+    }
+    return this.prisma.loyaltyReward.update({
+      where: { id: rewardId },
+      data: dto,
+    });
+  }
+
+  async deleteReward(organizationId: string, rewardId: string): Promise<void> {
+    const reward = await this.prisma.loyaltyReward.findUnique({
+      where: { id: rewardId },
+      include: { program: { select: { organizationId: true } } },
+    });
+    if (!reward || reward.program.organizationId !== organizationId) {
+      throw new NotFoundException('Reward not found');
+    }
+    await this.prisma.loyaltyReward.delete({ where: { id: rewardId } });
   }
 
   /**
@@ -81,8 +122,7 @@ export class LoyaltyService {
   async previewEarn(organizationId: string, subtotalInCents: number): Promise<number> {
     const program = await this.getProgram(organizationId);
     if (!program.isActive) return 0;
-    const dollars = Math.floor(subtotalInCents / 100);
-    return Math.max(0, dollars * program.earnRatePointsPerDollar);
+    return this.computeEarn(program, subtotalInCents);
   }
 
   /**
@@ -97,8 +137,7 @@ export class LoyaltyService {
     const program = await this.getProgram(params.organizationId);
     if (!program.isActive) return { pointsCredited: 0, programActive: false };
 
-    const dollars = Math.floor(params.subtotalInCents / 100);
-    const points = dollars * program.earnRatePointsPerDollar;
+    const points = this.computeEarn(program, params.subtotalInCents);
     if (points <= 0) return { pointsCredited: 0, programActive: true };
 
     await this.prisma.$transaction([
@@ -116,18 +155,21 @@ export class LoyaltyService {
       }),
     ]);
 
-    this.logger.log(
-      `Credited ${points} pt to customer ${params.customerId} for order ${params.orderId}`,
-    );
+    this.logger.log(`Credited ${points} pt to customer ${params.customerId} for order ${params.orderId}`);
     return { pointsCredited: points, programActive: true };
+  }
+
+  private computeEarn(program: LoyaltyProgram, subtotalInCents: number): number {
+    if (program.earnMode === LoyaltyEarnMode.PER_ORDER) {
+      return Math.max(0, program.earnPointsPerOrder);
+    }
+    const dollars = Math.floor(subtotalInCents / 100);
+    return Math.max(0, dollars * program.earnRatePointsPerDollar);
   }
 
   // ─── Draft staging (used by the magic composer) ───────────────────────────
 
-  async createDraft(
-    organizationId: string,
-    values: Omit<LoyaltyDraft, 'draftId' | 'organizationId' | 'summary'>,
-  ): Promise<LoyaltyDraft> {
+  async createDraft(organizationId: string, values: DraftValues): Promise<LoyaltyDraft> {
     const draft: LoyaltyDraft = {
       draftId: this.generateDraftId(),
       organizationId,
@@ -141,6 +183,13 @@ export class LoyaltyService {
   async getDraft(draftId: string, organizationId: string): Promise<LoyaltyDraft | null> {
     const draft = await this.cache.get<LoyaltyDraft>(DRAFT_KEY_PREFIX + draftId);
     if (!draft) return null;
+    // Schema migration safety: old-shape drafts from before the rewards
+    // catalog land in cache for up to 10 min after deploy. Treat them as
+    // expired so the UI re-prompts cleanly.
+    if (!('earnMode' in draft) || !('rewards' in draft) || !Array.isArray(draft.rewards)) {
+      await this.cache.del(DRAFT_KEY_PREFIX + draftId);
+      return null;
+    }
     if (draft.organizationId !== organizationId) {
       throw new ForbiddenException('Draft does not belong to this organization');
     }
@@ -148,46 +197,84 @@ export class LoyaltyService {
   }
 
   /**
-   * Look up the cached draft and apply it as the program config. The confirm
-   * payload only carries the draftId — the operator can't tamper with values
-   * between preview and write.
+   * Look up the cached draft and apply it: update the program row, then
+   * sync rewards (create new, update existing pointCost/name, delete missing).
+   * Reward identity = (menuItemId) within a program — that's what lets the
+   * operator inline-edit a row between drafts without losing the edit when
+   * they tweak via composer.
    */
   async confirmDraft(draftId: string, organizationId: string): Promise<LoyaltyProgram> {
     const draft = await this.getDraft(draftId, organizationId);
     if (!draft) throw new NotFoundException('Draft not found or expired');
 
-    const updated = await this.prisma.loyaltyProgram.upsert({
-      where: { organizationId },
-      create: {
-        organizationId,
-        name: draft.name,
-        isActive: draft.isActive,
-        earnRatePointsPerDollar: draft.earnRatePointsPerDollar,
-        redemptionRateCentsPerPoint: draft.redemptionRateCentsPerPoint,
-        minRedemptionPoints: draft.minRedemptionPoints,
-      },
-      update: {
-        name: draft.name,
-        isActive: draft.isActive,
-        earnRatePointsPerDollar: draft.earnRatePointsPerDollar,
-        redemptionRateCentsPerPoint: draft.redemptionRateCentsPerPoint,
-        minRedemptionPoints: draft.minRedemptionPoints,
-      },
+    const program = await this.getProgram(organizationId);
+    const existingRewards = await this.prisma.loyaltyReward.findMany({
+      where: { programId: program.id },
     });
+
+    const draftByMenuItem = new Map(draft.rewards.map((r) => [r.menuItemId, r]));
+    const existingByMenuItem = new Map(
+      existingRewards.filter((r) => r.menuItemId !== null).map((r) => [r.menuItemId!, r]),
+    );
+
+    const toDelete = existingRewards.filter((r) => r.menuItemId === null || !draftByMenuItem.has(r.menuItemId));
+    const toUpdate: Array<{ id: string; data: { name: string; pointCost: number } }> = [];
+    const toCreate: DraftReward[] = [];
+    for (const draftReward of draft.rewards) {
+      const match = existingByMenuItem.get(draftReward.menuItemId);
+      if (match) {
+        if (match.name !== draftReward.name || match.pointCost !== draftReward.pointCost) {
+          toUpdate.push({
+            id: match.id,
+            data: { name: draftReward.name, pointCost: draftReward.pointCost },
+          });
+        }
+      } else {
+        toCreate.push(draftReward);
+      }
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.loyaltyProgram.update({
+        where: { organizationId },
+        data: {
+          name: draft.name,
+          isActive: draft.isActive,
+          earnMode: draft.earnMode,
+          earnRatePointsPerDollar: draft.earnRatePointsPerDollar,
+          earnPointsPerOrder: draft.earnPointsPerOrder,
+        },
+      }),
+      ...toDelete.map((r) => this.prisma.loyaltyReward.delete({ where: { id: r.id } })),
+      ...toUpdate.map((u) => this.prisma.loyaltyReward.update({ where: { id: u.id }, data: u.data })),
+      ...toCreate.map((c) =>
+        this.prisma.loyaltyReward.create({
+          data: {
+            programId: program.id,
+            name: c.name,
+            menuItemId: c.menuItemId,
+            pointCost: c.pointCost,
+          },
+        }),
+      ),
+    ]);
+
     await this.cache.del(DRAFT_KEY_PREFIX + draftId);
-    return updated;
+    return this.prisma.loyaltyProgram.findUniqueOrThrow({ where: { organizationId } });
   }
 
   private generateDraftId(): string {
     return `ld_${randomBytes(8).toString('hex')}`;
   }
 
-  private summarize(v: Omit<LoyaltyDraft, 'draftId' | 'organizationId' | 'summary'>): string {
-    const earnPart = `${v.earnRatePointsPerDollar} pt/$1`;
-    const redeemValueCents = 100 * v.redemptionRateCentsPerPoint;
-    const redeemPart = `100 pt = $${(redeemValueCents / 100).toFixed(2)}`;
-    const minPart = `min ${v.minRedemptionPoints} to redeem`;
+  private summarize(v: DraftValues): string {
+    const earnPart =
+      v.earnMode === LoyaltyEarnMode.PER_ORDER
+        ? `${v.earnPointsPerOrder} pt/order`
+        : `${v.earnRatePointsPerDollar} pt/$1`;
+    const rewardCount = v.rewards.length;
+    const rewardsPart = rewardCount === 0 ? 'no rewards' : `${rewardCount} reward${rewardCount === 1 ? '' : 's'}`;
     const status = v.isActive ? 'active' : 'off';
-    return `${v.name} — ${status} · ${earnPart} · ${redeemPart} · ${minPart}`;
+    return `${v.name} — ${status} · ${earnPart} · ${rewardsPart}`;
   }
 }

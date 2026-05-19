@@ -240,7 +240,8 @@ export class UberDirectService {
       pickup_business_name: params.pickupBusinessName,
       pickup_address: params.pickupAddress,
       pickup_phone_number: toE164(params.pickupPhoneNumber),
-      dropoff_name: [params.dropoffContactGivenName, params.dropoffContactFamilyName].filter(Boolean).join(' ') || 'Customer',
+      dropoff_name:
+        [params.dropoffContactGivenName, params.dropoffContactFamilyName].filter(Boolean).join(' ') || 'Customer',
       dropoff_address: params.dropoffAddress,
       dropoff_phone_number: toE164(params.dropoffPhoneNumber),
       manifest_items: [{ name: 'Food order', quantity: 1, size: 'small' }],

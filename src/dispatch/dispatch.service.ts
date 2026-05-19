@@ -9,6 +9,7 @@ import { DoorDashService } from 'src/doordash/doordash.service';
 import { UberDirectService } from 'src/uber-direct/uber-direct.service';
 import { EmailService } from 'src/notifications/email.service';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
+import { CouponRedemptionService } from 'src/coupons/coupon-redemption.service';
 
 /**
  * Active courier provider, selected at boot via `COURIER_PROVIDER` env var.
@@ -45,6 +46,7 @@ export class DispatchService {
     private uberDirectService: UberDirectService,
     private email: EmailService,
     private loyalty: LoyaltyService,
+    private couponRedemption: CouponRedemptionService,
     @InjectQueue(DISPATCH_QUEUE) private dispatchQueue: Queue,
   ) {
     const raw = (process.env.COURIER_PROVIDER ?? 'doordash').toLowerCase();
@@ -103,10 +105,11 @@ export class DispatchService {
       );
       // Couriers return their own out-of-range error as a thrown exception in
       // some SDK versions; surface that the same as any other unavailable case.
-      const reason: NonNullable<DeliveryQuoteResult['reason']> =
-        /out.of.range|too far|outside/i.test((err as Error).message)
-          ? 'out_of_range'
-          : 'courier_unavailable';
+      const reason: NonNullable<DeliveryQuoteResult['reason']> = /out.of.range|too far|outside/i.test(
+        (err as Error).message,
+      )
+        ? 'out_of_range'
+        : 'courier_unavailable';
       return this.unavailable(reason, 0);
     }
 
@@ -215,6 +218,35 @@ export class DispatchService {
       });
       const orderNumber = (lastOrder?.orderNumber ?? 0) + 1;
 
+      // If a coupon code is on the order, validate + price it server-side.
+      // Server is source of truth — any client-sent discountInCents is ignored
+      // and totalInCents is recomputed from validated discount.
+      let couponId: string | null = null;
+      let discountInCents = dto.discountInCents ?? 0;
+      let totalInCents = dto.totalInCents;
+      if (dto.couponCode) {
+        const quote = await this.couponRedemption.quote(
+          {
+            organizationId: restaurant.organizationId,
+            code: dto.couponCode,
+            items: dto.items,
+            subtotalInCents: dto.subtotalInCents,
+            customerId: customer.id,
+          },
+          tx,
+        );
+        couponId = quote.coupon.id;
+        discountInCents = quote.discountInCents;
+        // Pre-tax discount: subtract from subtotal, tax stays as-sent (matches
+        // existing client trust model; tax-on-discount math is out of scope).
+        totalInCents =
+          dto.subtotalInCents +
+          dto.taxInCents +
+          (dto.deliveryFeeInCents ?? 0) +
+          (dto.tipInCents ?? 0) -
+          discountInCents;
+      }
+
       const order = await tx.order.create({
         data: {
           orderNumber,
@@ -235,8 +267,8 @@ export class DispatchService {
           deliveryFeeInCents: dto.deliveryFeeInCents ?? 0,
           courierCostInCents: dto.courierCostInCents ?? 0,
           tipInCents: dto.tipInCents ?? 0,
-          discountInCents: dto.discountInCents ?? 0,
-          totalInCents: dto.totalInCents,
+          discountInCents,
+          totalInCents,
           notes: dto.notes,
           scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : null,
           paymentMethod: dto.paymentMethod,
@@ -269,6 +301,15 @@ export class DispatchService {
           items: { include: { modifiers: true } },
         },
       });
+
+      if (couponId) {
+        await this.couponRedemption.recordUsage(tx, {
+          couponId,
+          orderId: order.id,
+          customerId: customer.id,
+          amountInCents: discountInCents,
+        });
+      }
 
       return order;
     });
@@ -449,7 +490,6 @@ export class DispatchService {
     });
   }
 }
-
 
 /**
  * Apply the restaurant's delivery-offset policy to DoorDash's quote

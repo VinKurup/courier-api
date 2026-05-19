@@ -45,15 +45,14 @@ export function buildOperatingExceptionComposerSystemPrompt(args: {
   };
 }): string {
   const weeklyList = args.weeklyHours.length
-    ? args.weeklyHours
-        .map((h) => `- ${h.dayOfWeek}: ${h.openTime}–${h.closeTime}`)
-        .join('\n')
+    ? args.weeklyHours.map((h) => `- ${h.dayOfWeek}: ${h.openTime}–${h.closeTime}`).join('\n')
     : '(no weekly hours configured — the restaurant is closed by default every day)';
 
   const recentList = args.recentExceptions.length
     ? args.recentExceptions
-        .map((e) =>
-          `- ${e.date}: ${e.isClosed ? 'closed' : `${e.openTime ?? '?'}–${e.closeTime ?? '?'}`}${e.reason ? ` (${e.reason})` : ''}`,
+        .map(
+          (e) =>
+            `- ${e.date}: ${e.isClosed ? 'closed' : `${e.openTime ?? '?'}–${e.closeTime ?? '?'}`}${e.reason ? ` (${e.reason})` : ''}`,
         )
         .join('\n')
     : '(none)';

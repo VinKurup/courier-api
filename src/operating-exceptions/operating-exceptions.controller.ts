@@ -2,10 +2,7 @@ import { Body, Controller, HttpCode, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Roles } from 'src/auth/roles.decorator';
-import {
-  OperatingExceptionsComposerService,
-  type ComposerResult,
-} from './operating-exceptions-composer.service';
+import { OperatingExceptionsComposerService, type ComposerResult } from './operating-exceptions-composer.service';
 import { ComposeExceptionDto } from './dto/compose-exception.dto';
 import { ConfirmExceptionDraftDto } from './dto/confirm-exception-draft.dto';
 

@@ -1,13 +1,4 @@
-import {
-  IsString,
-  IsNotEmpty,
-  IsInt,
-  Min,
-  Max,
-  IsISO8601,
-  IsOptional,
-  IsEmail,
-} from 'class-validator';
+import { IsString, IsNotEmpty, IsInt, Min, Max, IsISO8601, IsOptional, IsEmail } from 'class-validator';
 
 /**
  * Shared by operator (staff manual entry) and public storefront booking.

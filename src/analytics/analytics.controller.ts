@@ -14,10 +14,7 @@ export class AnalyticsController {
   /** Dashboard home stats. Admin-only — revenue isn't floor information. */
   @Get('summary')
   @Roles('org:admin')
-  async getSummary(
-    @Req() req: Request,
-    @Param('restaurantId') restaurantId: string,
-  ): Promise<AnalyticsSummary> {
+  async getSummary(@Req() req: Request, @Param('restaurantId') restaurantId: string): Promise<AnalyticsSummary> {
     const restaurant = await this.restaurants.findOne(restaurantId, req.organization!.id);
     if (!restaurant) throw new NotFoundException('Restaurant not found');
     return this.analytics.getSummary(restaurantId, restaurant.timezone);

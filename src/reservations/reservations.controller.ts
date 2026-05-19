@@ -1,14 +1,4 @@
-import {
-  Controller,
-  Get,
-  Post,
-  Body,
-  Param,
-  Patch,
-  Delete,
-  Req,
-  Query,
-} from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Patch, Delete, Req, Query } from '@nestjs/common';
 import type { Request } from 'express';
 import { ReservationStatus, ReservationSource } from 'src/generated/prisma/client';
 import { ReservationsService } from './reservations.service';
@@ -38,11 +28,7 @@ export class ReservationsController {
 
   // Operator: manual entry (call-in, walk-in confirmation).
   @Post('restaurants/:restaurantId/reservations')
-  create(
-    @Req() req: Request,
-    @Param('restaurantId') restaurantId: string,
-    @Body() dto: CreateReservationDto,
-  ) {
+  create(@Req() req: Request, @Param('restaurantId') restaurantId: string, @Body() dto: CreateReservationDto) {
     return this.reservations.create(restaurantId, dto, ReservationSource.STAFF, {
       enforceAcceptsReservations: false,
       expectedOrganizationId: req.organization!.id,
@@ -55,11 +41,7 @@ export class ReservationsController {
   }
 
   @Patch('reservations/:id')
-  update(
-    @Req() req: Request,
-    @Param('id') id: string,
-    @Body() dto: UpdateReservationDto,
-  ) {
+  update(@Req() req: Request, @Param('id') id: string, @Body() dto: UpdateReservationDto) {
     return this.reservations.update(id, req.organization!.id, dto);
   }
 

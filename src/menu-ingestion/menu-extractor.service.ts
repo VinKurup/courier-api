@@ -145,13 +145,9 @@ export class MenuExtractorService {
           const item = it as { name?: unknown; description?: unknown; priceInCents?: unknown };
           if (typeof item.name !== 'string' || !item.name.trim()) continue;
           const description =
-            typeof item.description === 'string' && item.description.trim()
-              ? item.description.trim()
-              : undefined;
+            typeof item.description === 'string' && item.description.trim() ? item.description.trim() : undefined;
           const priceInCents =
-            typeof item.priceInCents === 'number' && item.priceInCents >= 0
-              ? Math.round(item.priceInCents)
-              : undefined;
+            typeof item.priceInCents === 'number' && item.priceInCents >= 0 ? Math.round(item.priceInCents) : undefined;
           items.push({ name: item.name.trim(), description, priceInCents });
         }
       }

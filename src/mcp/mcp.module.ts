@@ -11,7 +11,16 @@ import { CouponsModule } from '../coupons/coupons.module';
 import { MenuIngestionModule } from '../menu-ingestion/menu-ingestion.module';
 
 @Module({
-  imports: [FeedbackModule, PrismaModule, DispatchModule, UploadsModule, IngestionModule, StorefrontsModule, CouponsModule, MenuIngestionModule],
+  imports: [
+    FeedbackModule,
+    PrismaModule,
+    DispatchModule,
+    UploadsModule,
+    IngestionModule,
+    StorefrontsModule,
+    CouponsModule,
+    MenuIngestionModule,
+  ],
   controllers: [McpController],
   providers: [McpService],
   exports: [McpService],

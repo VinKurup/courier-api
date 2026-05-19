@@ -22,6 +22,7 @@ import { StorageService } from 'src/storage/storage.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CustomDomainService } from 'src/storefronts/custom-domain.service';
 import { IngestionService } from 'src/storefronts/ingestion/ingestion.service';
+import { StorefrontsService, type StorefrontContentPatch } from 'src/storefronts/storefronts.service';
 
 class BrandResponse {
   @ApiProperty({ type: Object, nullable: true })
@@ -55,6 +56,7 @@ export class BrandController {
     private readonly prisma: PrismaService,
     private readonly customDomainService: CustomDomainService,
     private readonly ingestionService: IngestionService,
+    private readonly storefrontsService: StorefrontsService,
   ) {}
 
   /** Get the org's brand settings */
@@ -73,7 +75,10 @@ export class BrandController {
   @Patch('profile')
   @Roles('org:admin')
   @ApiResponse({ status: 200, type: BrandProfileResponse })
-  async updateProfile(@Req() req: Request, @Body() body: { brandProfile: Record<string, unknown> }): Promise<BrandProfileResponse> {
+  async updateProfile(
+    @Req() req: Request,
+    @Body() body: { brandProfile: Record<string, unknown> },
+  ): Promise<BrandProfileResponse> {
     const org = await this.organizationsService.update({
       where: { id: req.organization!.id },
       data: { brandProfile: body.brandProfile as unknown as Prisma.InputJsonValue },
@@ -101,9 +106,11 @@ export class BrandController {
   /** Validate variant key is shape-mode format, e.g. "default-dark" */
   private static isValidLogoVariant(variant: string): boolean {
     const parts = variant.split('-');
-    return parts.length === 2
-      && BrandController.LOGO_SHAPES.includes(parts[0])
-      && BrandController.LOGO_MODES.includes(parts[1]);
+    return (
+      parts.length === 2 &&
+      BrandController.LOGO_SHAPES.includes(parts[0]) &&
+      BrandController.LOGO_MODES.includes(parts[1])
+    );
   }
 
   /** Upload logo — variant is shape-mode, e.g. "square-dark", "wide-light" */
@@ -168,55 +175,112 @@ export class BrandController {
     return { assets: updatedOrg.assets };
   }
 
-  /** Get the org's storefront config */
+  /**
+   * Get the org's storefront config. The response merges any pending draft
+   * over published values so the dashboard always renders the working state.
+   * `hasDraft` / `draftUpdatedAt` drive the "Unpublished changes" banner.
+   */
   @Get('storefront')
   async getStorefront(@Req() req: Request) {
-    const storefront = await this.prisma.storefront.findUnique({
-      where: { organizationId: req.organization!.id },
-    });
-    return storefront ?? { isLive: false, subdomain: null, theme: null };
+    const orgId = req.organization!.id;
+    const sf = await this.prisma.storefront.findUnique({ where: { organizationId: orgId } });
+    if (!sf) return { isLive: false, subdomain: null, theme: null, hasDraft: false };
+    const merged = await this.storefrontsService.getEffectiveStorefront(orgId);
+    return {
+      ...merged,
+      hasDraft: sf.draft !== null,
+      draftUpdatedAt: sf.draftUpdatedAt,
+    };
   }
 
-  /** Update storefront config */
+  /**
+   * Update storefront config. Content fields (theme, sections, header, footer,
+   * seo, favicon) flow through the draft. Settings (subdomain, customDomain,
+   * isLive) update published directly because they're configuration, not
+   * content the operator needs to review before customers see it.
+   */
   @Patch('storefront')
   @Roles('org:admin')
   async updateStorefront(
     @Req() req: Request,
-    @Body() body: {
-      subdomain?: string
-      customDomain?: string
-      theme?: Record<string, unknown>
-      sections?: Array<{ id: string; type: string; props: Record<string, unknown> }>
-      header?: Record<string, unknown> | null
-      footer?: Record<string, unknown> | null
-      seoTitle?: string
-      seoDescription?: string
-      faviconUrl?: string
-      isLive?: boolean
+    @Body()
+    body: {
+      subdomain?: string;
+      customDomain?: string;
+      theme?: Record<string, unknown>;
+      sections?: Array<{ id: string; type: string; props: Record<string, unknown> }>;
+      header?: Record<string, unknown> | null;
+      footer?: Record<string, unknown> | null;
+      seoTitle?: string;
+      seoDescription?: string;
+      faviconUrl?: string;
+      isLive?: boolean;
     },
   ) {
     const orgId = req.organization!.id;
-    const data: Record<string, unknown> = {};
-    if (body.subdomain !== undefined) data.subdomain = body.subdomain;
-    if (body.customDomain !== undefined) data.customDomain = body.customDomain;
-    if (body.theme !== undefined) data.theme = body.theme;
-    if (body.sections !== undefined) data.sections = body.sections;
-    if (body.header !== undefined) data.header = body.header;
-    if (body.footer !== undefined) data.footer = body.footer;
-    if (body.seoTitle !== undefined) data.seoTitle = body.seoTitle;
-    if (body.seoDescription !== undefined) data.seoDescription = body.seoDescription;
-    if (body.faviconUrl !== undefined) data.faviconUrl = body.faviconUrl;
-    if (body.isLive !== undefined) data.isLive = body.isLive;
 
-    return this.prisma.storefront.upsert({
-      where: { organizationId: orgId },
-      create: {
-        organizationId: orgId,
-        subdomain: (body.subdomain as string) ?? orgId,
-        ...data,
-      },
-      update: data,
-    });
+    const patch: StorefrontContentPatch = {};
+    if (body.theme !== undefined) patch.theme = body.theme;
+    if (body.sections !== undefined) patch.sections = body.sections;
+    if (body.header !== undefined) patch.header = body.header;
+    if (body.footer !== undefined) patch.footer = body.footer;
+    if (body.seoTitle !== undefined) patch.seoTitle = body.seoTitle;
+    if (body.seoDescription !== undefined) patch.seoDescription = body.seoDescription;
+    if (body.faviconUrl !== undefined) patch.faviconUrl = body.faviconUrl;
+
+    if (Object.keys(patch).length > 0) {
+      await this.storefrontsService.applyDraftPatch(orgId, patch);
+    }
+
+    const settings: Record<string, unknown> = {};
+    if (body.subdomain !== undefined) settings.subdomain = body.subdomain;
+    if (body.customDomain !== undefined) settings.customDomain = body.customDomain;
+    if (body.isLive !== undefined) settings.isLive = body.isLive;
+
+    if (Object.keys(settings).length > 0) {
+      await this.prisma.storefront.upsert({
+        where: { organizationId: orgId },
+        create: {
+          organizationId: orgId,
+          subdomain: (body.subdomain as string) ?? orgId,
+          ...settings,
+        },
+        update: settings,
+      });
+    }
+
+    return this.getStorefront(req);
+  }
+
+  /** Promote the storefront's draft to published. Idempotent if no draft. */
+  @Post('storefront/publish')
+  @Roles('org:admin')
+  async publishStorefront(@Req() req: Request) {
+    const orgId = req.organization!.id;
+    await this.storefrontsService.publishDraft(orgId);
+    return this.getStorefront(req);
+  }
+
+  /** Drop any pending draft and snap the operator preview back to published. */
+  @Post('storefront/discard')
+  @Roles('org:admin')
+  async discardStorefrontDraft(@Req() req: Request) {
+    const orgId = req.organization!.id;
+    await this.storefrontsService.discardDraft(orgId);
+    return this.getStorefront(req);
+  }
+
+  /**
+   * Mint a short-lived preview token for embedding the org's draft storefront
+   * in an iframe on the tenant subdomain. The dashboard navigates the iframe
+   * to `<tenant-host>/preview?token=<token>`; the public preview endpoint
+   * resolves the token back to this org and returns the draft data.
+   */
+  @Post('storefront/preview-token')
+  async mintStorefrontPreviewToken(@Req() req: Request): Promise<{ token: string; ttlSeconds: number }> {
+    const orgId = req.organization!.id;
+    const token = await this.storefrontsService.mintPreviewToken(orgId);
+    return { token, ttlSeconds: 60 * 60 };
   }
 
   // ─── Storefront asset library ────────────────────────────────────────────

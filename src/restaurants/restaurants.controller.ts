@@ -1,16 +1,4 @@
-import {
-  Controller,
-  Get,
-  Post,
-  Body,
-  Patch,
-  Param,
-  Put,
-  Query,
-  Delete,
-  Req,
-  NotFoundException,
-} from '@nestjs/common';
+import { Controller, Get, Post, Body, Patch, Param, Put, Query, Delete, Req, NotFoundException } from '@nestjs/common';
 import type { Request } from 'express';
 import { Public } from 'src/auth/public.decorator';
 import { Roles } from 'src/auth/roles.decorator';
@@ -18,10 +6,7 @@ import { RestaurantsService } from './restaurants.service';
 import { RestaurantAvailabilityService } from './restaurant-availability.service';
 import { CreateRestaurantDto } from './dto/create-restaurant.dto';
 import { UpdateRestaurantDto } from './dto/update-restaurant.dto';
-import {
-  CreateOperatingExceptionDto,
-  SetOperatingHoursDto,
-} from './dto/operating-hours.dto';
+import { CreateOperatingExceptionDto, SetOperatingHoursDto } from './dto/operating-hours.dto';
 
 @Controller('restaurants')
 export class RestaurantsController {
@@ -123,11 +108,7 @@ export class RestaurantsController {
 
   @Patch(':id/categories/reorder')
   @Roles('org:admin')
-  reorderCategories(
-    @Req() req: Request,
-    @Param('id') restaurantId: string,
-    @Body() dto: { categoryIds: string[] },
-  ) {
+  reorderCategories(@Req() req: Request, @Param('id') restaurantId: string, @Body() dto: { categoryIds: string[] }) {
     return this.restaurantsService.reorderCategories(restaurantId, req.organization!.id, dto.categoryIds);
   }
 
@@ -172,11 +153,7 @@ export class RestaurantsController {
   /** Bulk-replace weekly hours. Empty array = closed every day. */
   @Put(':id/operating-hours')
   @Roles('org:admin')
-  setOperatingHours(
-    @Req() req: Request,
-    @Param('id') id: string,
-    @Body() dto: SetOperatingHoursDto,
-  ) {
+  setOperatingHours(@Req() req: Request, @Param('id') id: string, @Body() dto: SetOperatingHoursDto) {
     return this.restaurantsService.setOperatingHours(id, req.organization!.id, dto.hours);
   }
 
@@ -189,35 +166,18 @@ export class RestaurantsController {
     @Query('from') from?: string,
     @Query('to') to?: string,
   ) {
-    return this.restaurantsService.listOperatingExceptions(
-      id,
-      req.organization!.id,
-      from,
-      to,
-    );
+    return this.restaurantsService.listOperatingExceptions(id, req.organization!.id, from, to);
   }
 
   @Post(':id/operating-exceptions')
   @Roles('org:admin')
-  createOperatingException(
-    @Req() req: Request,
-    @Param('id') id: string,
-    @Body() dto: CreateOperatingExceptionDto,
-  ) {
+  createOperatingException(@Req() req: Request, @Param('id') id: string, @Body() dto: CreateOperatingExceptionDto) {
     return this.restaurantsService.createOperatingException(id, req.organization!.id, dto);
   }
 
   @Delete(':id/operating-exceptions/:exceptionId')
   @Roles('org:admin')
-  deleteOperatingException(
-    @Req() req: Request,
-    @Param('id') id: string,
-    @Param('exceptionId') exceptionId: string,
-  ) {
-    return this.restaurantsService.deleteOperatingException(
-      id,
-      req.organization!.id,
-      exceptionId,
-    );
+  deleteOperatingException(@Req() req: Request, @Param('id') id: string, @Param('exceptionId') exceptionId: string) {
+    return this.restaurantsService.deleteOperatingException(id, req.organization!.id, exceptionId);
   }
 }

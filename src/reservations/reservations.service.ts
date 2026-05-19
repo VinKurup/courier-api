@@ -1,15 +1,6 @@
-import {
-  Injectable,
-  NotFoundException,
-  BadRequestException,
-  ForbiddenException,
-} from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
-import {
-  ReservationStatus,
-  ReservationSource,
-  Prisma,
-} from 'src/generated/prisma/client';
+import { ReservationStatus, ReservationSource, Prisma } from 'src/generated/prisma/client';
 import { CreateReservationDto } from './dto/create-reservation.dto';
 import { UpdateReservationDto } from './dto/update-reservation.dto';
 import { AvailabilityService } from './availability.service';
@@ -51,66 +42,68 @@ export class ReservationsService {
       throw new BadRequestException('reservedAt must be in the future');
     }
 
-    return this.prisma.$transaction(async (tx) => {
-      const restaurant = await tx.restaurant.findUnique({
-        where: { id: restaurantId },
-        select: {
-          id: true,
-          organizationId: true,
-          defaultTurnTimeMinutes: true,
-          acceptsReservations: true,
-        },
+    return this.prisma
+      .$transaction(async (tx) => {
+        const restaurant = await tx.restaurant.findUnique({
+          where: { id: restaurantId },
+          select: {
+            id: true,
+            organizationId: true,
+            defaultTurnTimeMinutes: true,
+            acceptsReservations: true,
+          },
+        });
+        if (!restaurant) throw new NotFoundException('Restaurant not found');
+        if (opts.expectedOrganizationId && restaurant.organizationId !== opts.expectedOrganizationId) {
+          throw new NotFoundException('Restaurant not found');
+        }
+        if (opts.enforceAcceptsReservations && !restaurant.acceptsReservations) {
+          throw new ForbiddenException('This restaurant is not accepting reservations');
+        }
+
+        const durationMinutes = dto.durationMinutes ?? restaurant.defaultTurnTimeMinutes;
+
+        // Snap the requested instant to the restaurant's slot grid + resolve the
+        // matching bucket. Both throw on out-of-hours / unsupported sizes.
+        const { reservedAt: snappedAt, bucket } = await this.availability.resolveSlotAndBucket(
+          restaurantId,
+          dto.partySize,
+          reservedAt,
+          tx,
+        );
+        await this.availability.assertSlotHasCapacity(restaurantId, bucket, snappedAt, tx);
+
+        // Customer find-or-create by (org, phone). Mirrors dispatch.service.
+        const customerId = await this.upsertCustomer(tx, restaurant.organizationId, {
+          name: dto.customerName,
+          phone: dto.customerPhone,
+          email: dto.customerEmail,
+        });
+
+        return tx.reservation.create({
+          data: {
+            organizationId: restaurant.organizationId,
+            restaurantId: restaurant.id,
+            customerId,
+            partySize: dto.partySize,
+            reservedAt: snappedAt,
+            durationMinutes,
+            customerName: dto.customerName,
+            customerPhone: dto.customerPhone,
+            customerEmail: dto.customerEmail,
+            notes: dto.notes,
+            source,
+          },
+          include: { customer: { select: { id: true, firstName: true, lastName: true } } },
+        });
+      })
+      .then(async (reservation) => {
+        // Confirmation + 24h reminder fire outside the transaction so a Resend
+        // outage or Redis hiccup can't roll the booking back.
+        await this.email.sendReservationConfirmed(reservation.id);
+        await this.email.scheduleReservationReminder(reservation.id, reservation.reservedAt);
+        return reservation;
       });
-      if (!restaurant) throw new NotFoundException('Restaurant not found');
-      if (opts.expectedOrganizationId && restaurant.organizationId !== opts.expectedOrganizationId) {
-        throw new NotFoundException('Restaurant not found');
-      }
-      if (opts.enforceAcceptsReservations && !restaurant.acceptsReservations) {
-        throw new ForbiddenException('This restaurant is not accepting reservations');
-      }
-
-      const durationMinutes = dto.durationMinutes ?? restaurant.defaultTurnTimeMinutes;
-
-      // Snap the requested instant to the restaurant's slot grid + resolve the
-      // matching bucket. Both throw on out-of-hours / unsupported sizes.
-      const { reservedAt: snappedAt, bucket } = await this.availability.resolveSlotAndBucket(
-        restaurantId,
-        dto.partySize,
-        reservedAt,
-        tx,
-      );
-      await this.availability.assertSlotHasCapacity(restaurantId, bucket, snappedAt, tx);
-
-      // Customer find-or-create by (org, phone). Mirrors dispatch.service.
-      const customerId = await this.upsertCustomer(tx, restaurant.organizationId, {
-        name: dto.customerName,
-        phone: dto.customerPhone,
-        email: dto.customerEmail,
-      });
-
-      return tx.reservation.create({
-        data: {
-          organizationId: restaurant.organizationId,
-          restaurantId: restaurant.id,
-          customerId,
-          partySize: dto.partySize,
-          reservedAt: snappedAt,
-          durationMinutes,
-          customerName: dto.customerName,
-          customerPhone: dto.customerPhone,
-          customerEmail: dto.customerEmail,
-          notes: dto.notes,
-          source,
-        },
-        include: { customer: { select: { id: true, firstName: true, lastName: true } } },
-      });
-    }).then(async (reservation) => {
-      // Confirmation + 24h reminder fire outside the transaction so a Resend
-      // outage or Redis hiccup can't roll the booking back.
-      await this.email.sendReservationConfirmed(reservation.id);
-      await this.email.scheduleReservationReminder(reservation.id, reservation.reservedAt);
-      return reservation;
-    });
   }
 
   async listByRestaurant(

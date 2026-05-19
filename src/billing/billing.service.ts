@@ -2,12 +2,7 @@ import { BadRequestException, Inject, Injectable, Logger, NotFoundException } fr
 import Stripe from 'stripe';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { STRIPE_CLIENT } from 'src/stripe/stripe.module';
-import {
-  BillingInterval,
-  PlanTier,
-  Subscription,
-  SubscriptionStatus,
-} from 'src/generated/prisma/client';
+import { BillingInterval, PlanTier, Subscription, SubscriptionStatus } from 'src/generated/prisma/client';
 
 type LookupKey = 'base_monthly' | 'base_yearly' | 'pro_monthly' | 'pro_yearly';
 
@@ -140,9 +135,7 @@ export class BillingService {
     }
     const lookupKey = item.price.lookup_key as LookupKey | null;
     if (!lookupKey || !(lookupKey in LOOKUP_TO_PLAN)) {
-      this.logger.warn(
-        `Subscription ${stripeSub.id} price has unknown lookup_key "${lookupKey}" — skipping`,
-      );
+      this.logger.warn(`Subscription ${stripeSub.id} price has unknown lookup_key "${lookupKey}" — skipping`);
       return;
     }
     const { planTier, interval } = LOOKUP_TO_PLAN[lookupKey];
@@ -167,9 +160,7 @@ export class BillingService {
       create: { organizationId: orgId, ...data },
     });
 
-    this.logger.log(
-      `Synced subscription ${stripeSub.id} for org ${orgId}: ${planTier}/${interval} (${data.status})`,
-    );
+    this.logger.log(`Synced subscription ${stripeSub.id} for org ${orgId}: ${planTier}/${interval} (${data.status})`);
   }
 
   /** When Stripe deletes a subscription (period end after cancel), mark it CANCELED. */
@@ -192,12 +183,14 @@ export class BillingService {
     const orgId = session.metadata?.organizationId;
     const customerId = typeof session.customer === 'string' ? session.customer : session.customer?.id;
     if (!orgId || !customerId) return;
-    await this.prisma.organization.update({
-      where: { id: orgId },
-      data: { stripeCustomerId: customerId },
-    }).catch(() => {
-      // Already linked or org gone; not fatal.
-    });
+    await this.prisma.organization
+      .update({
+        where: { id: orgId },
+        data: { stripeCustomerId: customerId },
+      })
+      .catch(() => {
+        // Already linked or org gone; not fatal.
+      });
   }
 
   // ─── internals ────────────────────────────────────────────────────────────
@@ -223,9 +216,7 @@ export class BillingService {
     const prices = await this.stripe.prices.list({ lookup_keys: [lookupKey], active: true, limit: 1 });
     const price = prices.data[0];
     if (!price) {
-      throw new Error(
-        `No active Stripe price with lookup_key "${lookupKey}" — create it in the Stripe dashboard`,
-      );
+      throw new Error(`No active Stripe price with lookup_key "${lookupKey}" — create it in the Stripe dashboard`);
     }
     this.priceIdCache.set(lookupKey, price.id);
     return price.id;

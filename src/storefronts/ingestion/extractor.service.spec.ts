@@ -18,10 +18,7 @@ describe('ExtractorService.allocateBudget', () => {
   });
 
   it('returns full text length when total fits in the budget', () => {
-    const pages = [
-      page('https://r.test/', 1000),
-      page('https://r.test/about', 2000),
-    ];
+    const pages = [page('https://r.test/', 1000), page('https://r.test/about', 2000)];
     const allocs = service.allocateBudget(pages);
     expect(allocs).toEqual([1000, 2000]);
   });
@@ -32,9 +29,7 @@ describe('ExtractorService.allocateBudget', () => {
 
   it('sums to at most the total budget (150k)', () => {
     // 10 pages of 100k chars each = 1M chars wanted, well over budget.
-    const pages = Array.from({ length: 10 }, (_, i) =>
-      page(`https://r.test/p${i}`, 100_000),
-    );
+    const pages = Array.from({ length: 10 }, (_, i) => page(`https://r.test/p${i}`, 100_000));
     const allocs = service.allocateBudget(pages);
     const total = allocs.reduce((a, b) => a + b, 0);
     expect(total).toBeLessThanOrEqual(150_000);
@@ -50,10 +45,7 @@ describe('ExtractorService.allocateBudget', () => {
 
   it('caps menu-shaped pages hard regardless of length', () => {
     // A 200k-char menu page should still be capped at MENU_PAGE_TEXT_CAP_CHARS (1500).
-    const pages = [
-      page('https://r.test/', 50_000),
-      page('https://r.test/menu', 200_000),
-    ];
+    const pages = [page('https://r.test/', 50_000), page('https://r.test/menu', 200_000)];
     const allocs = service.allocateBudget(pages);
     expect(allocs[1]).toBeLessThanOrEqual(1_500);
     // Non-menu page gets its full content.
@@ -65,7 +57,7 @@ describe('ExtractorService.allocateBudget', () => {
     const dollarsy: CrawledPage = {
       url: 'https://r.test/our-eats',
       title: 'Our Eats',
-      text: ('Pizza $12 Salad $8 Pasta $15 Wine $9 Beer $6 Bread $4 Dessert $7 ').repeat(50),
+      text: 'Pizza $12 Salad $8 Pasta $15 Wine $9 Beer $6 Bread $4 Dessert $7 '.repeat(50),
       imageUrls: [],
     };
     const allocs = service.allocateBudget([dollarsy]);
@@ -105,10 +97,7 @@ describe('ExtractorService.allocateBudget', () => {
 
   it('non-menu pages keep their full content under budget pressure', () => {
     // One large menu page + one large about page. About should win the budget.
-    const pages = [
-      page('https://r.test/about', 100_000),
-      page('https://r.test/menu', 100_000),
-    ];
+    const pages = [page('https://r.test/about', 100_000), page('https://r.test/menu', 100_000)];
     const allocs = service.allocateBudget(pages);
     expect(allocs[1]).toBeLessThanOrEqual(1_500);
     expect(allocs[0]).toBeGreaterThan(allocs[1]);

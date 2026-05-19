@@ -15,6 +15,7 @@ import { DispatchService } from '../dispatch/dispatch.service';
 import { UploadsService } from '../uploads/uploads.service';
 import { IngestionService } from '../storefronts/ingestion/ingestion.service';
 import { CustomDomainService } from '../storefronts/custom-domain.service';
+import { StorefrontsService, type StorefrontContentPatch } from '../storefronts/storefronts.service';
 import { CouponsService } from '../coupons/coupons.service';
 import { MenuIngestionService } from '../menu-ingestion/menu-ingestion.service';
 import { validateAvailabilityWindow } from '../menu/menu-availability';
@@ -41,6 +42,7 @@ export class McpService implements OnModuleInit {
     private readonly uploadsService: UploadsService,
     private readonly ingestionService: IngestionService,
     private readonly customDomainService: CustomDomainService,
+    private readonly storefrontsService: StorefrontsService,
     private readonly couponsService: CouponsService,
     private readonly menuIngestionService: MenuIngestionService,
   ) {}
@@ -63,10 +65,7 @@ export class McpService implements OnModuleInit {
   }
 
   createServer(ctx: McpRequestContext): Server {
-    const server = new Server(
-      { name: 'runyourtable', version: '1.0.0' },
-      { capabilities: { tools: {} } },
-    );
+    const server = new Server({ name: 'runyourtable', version: '1.0.0' }, { capabilities: { tools: {} } });
 
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: this.toolDefs,
@@ -158,7 +157,7 @@ export class McpService implements OnModuleInit {
         type: 'object' as const,
         properties: {
           restaurant_id: { type: 'string', description: 'Restaurant ID to bootstrap the menu into.' },
-          url: { type: 'string', description: "URL of the page containing the menu (e.g. https://example.com/menu)." },
+          url: { type: 'string', description: 'URL of the page containing the menu (e.g. https://example.com/menu).' },
         },
         required: ['restaurant_id', 'url'],
       },
@@ -346,15 +345,18 @@ export class McpService implements OnModuleInit {
           image_url: { type: 'string', description: 'Optional category image URL' },
           is_orderable: {
             type: 'boolean',
-            description: 'When false, the category is visible on the menu showcase but hidden from the cart. Use for alcohol or in-store-only categories. Defaults to true.',
+            description:
+              'When false, the category is visible on the menu showcase but hidden from the cart. Use for alcohol or in-store-only categories. Defaults to true.',
           },
           available_from: {
             type: 'string',
-            description: '"HH:MM" 24h in the restaurant\'s local timezone. Omit (or pass with available_to omitted) for "always available". Required if available_to is set.',
+            description:
+              '"HH:MM" 24h in the restaurant\'s local timezone. Omit (or pass with available_to omitted) for "always available". Required if available_to is set.',
           },
           available_to: {
             type: 'string',
-            description: '"HH:MM" 24h. If less than available_from, the window crosses midnight (e.g. 23:00–03:00 = late-night). Required if available_from is set.',
+            description:
+              '"HH:MM" 24h. If less than available_from, the window crosses midnight (e.g. 23:00–03:00 = late-night). Required if available_from is set.',
           },
         },
         required: ['restaurant_id', 'name'],
@@ -400,11 +402,13 @@ export class McpService implements OnModuleInit {
           is_active: { type: 'boolean', description: 'Show/hide category everywhere (true by default)' },
           is_orderable: {
             type: 'boolean',
-            description: 'When false, the category is visible on the menu showcase but hidden from the cart. Use for alcohol, in-store-only items, or anything that needs staff guidance to order. Defaults to true.',
+            description:
+              'When false, the category is visible on the menu showcase but hidden from the cart. Use for alcohol, in-store-only items, or anything that needs staff guidance to order. Defaults to true.',
           },
           available_from: {
             type: 'string',
-            description: '"HH:MM" 24h in the restaurant\'s local timezone. Pass null to clear. Must be paired with available_to.',
+            description:
+              '"HH:MM" 24h in the restaurant\'s local timezone. Pass null to clear. Must be paired with available_to.',
           },
           available_to: {
             type: 'string',
@@ -475,7 +479,11 @@ export class McpService implements OnModuleInit {
         type: 'object' as const,
         properties: {
           category_id: { type: 'string', description: 'Filter by category ID (optional)' },
-          status: { type: 'string', enum: ['ACTIVE', 'ARCHIVED', 'OUT_OF_STOCK'], description: 'Filter by status (optional)' },
+          status: {
+            type: 'string',
+            enum: ['ACTIVE', 'ARCHIVED', 'OUT_OF_STOCK'],
+            description: 'Filter by status (optional)',
+          },
           limit: { type: 'number', description: 'Max items to return (default 50)' },
         },
       },
@@ -508,11 +516,19 @@ export class McpService implements OnModuleInit {
           description: { type: 'string', description: 'Item description' },
           price_in_cents: { type: 'number', description: 'Price in cents (1299 = $12.99)' },
           image_url: { type: 'string', description: 'Product image URL' },
-          tags: { type: 'array', items: { type: 'string' }, description: 'Tags like "vegetarian", "gluten-free", "spicy"' },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Tags like "vegetarian", "gluten-free", "spicy"',
+          },
           calories: { type: 'number', description: 'Calorie count' },
           prep_time_min: { type: 'number', description: 'Estimated prep time in minutes' },
           tax_rate_percent: { type: 'number', description: 'Tax rate (5.0 = 5% GST). Default 0.' },
-          category_ids: { type: 'array', items: { type: 'string' }, description: 'Category IDs to assign this item to' },
+          category_ids: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Category IDs to assign this item to',
+          },
           modifier_group_ids: { type: 'array', items: { type: 'string' }, description: 'Modifier group IDs to attach' },
         },
         required: ['name', 'price_in_cents'],
@@ -593,7 +609,11 @@ export class McpService implements OnModuleInit {
         type: 'object' as const,
         properties: {
           item_id: { type: 'string', description: 'Menu item ID' },
-          category_ids: { type: 'array', items: { type: 'string' }, description: 'Category IDs to assign (replaces current)' },
+          category_ids: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Category IDs to assign (replaces current)',
+          },
         },
         required: ['item_id', 'category_ids'],
       },
@@ -664,7 +684,8 @@ export class McpService implements OnModuleInit {
         required: ['name'],
       },
       async (args, ctx) => {
-        const modifiers = (args.modifiers as Array<{ name: string; price_in_cents?: number; is_default?: boolean }>) ?? [];
+        const modifiers =
+          (args.modifiers as Array<{ name: string; price_in_cents?: number; is_default?: boolean }>) ?? [];
         const itemIds = (args.item_ids as string[]) ?? [];
         const group = await this.prisma.modifierGroup.create({
           data: {
@@ -815,7 +836,9 @@ export class McpService implements OnModuleInit {
             attached++;
           }
         }
-        return this.ok(`Modifier group "${group.name}" attached to ${attached} new items (${itemIds.length - attached} already had it)`);
+        return this.ok(
+          `Modifier group "${group.name}" attached to ${attached} new items (${itemIds.length - attached} already had it)`,
+        );
       },
     );
 
@@ -866,7 +889,8 @@ export class McpService implements OnModuleInit {
           },
           delivery_offset_amount_in_cents: {
             type: 'number',
-            description: 'For FIXED_OFFSET: amount restaurant absorbs. For FREE_OVER_THRESHOLD: subtotal threshold for free delivery.',
+            description:
+              'For FIXED_OFFSET: amount restaurant absorbs. For FREE_OVER_THRESHOLD: subtotal threshold for free delivery.',
           },
         },
         required: ['restaurant_id'],
@@ -885,7 +909,8 @@ export class McpService implements OnModuleInit {
         if (args.is_active !== undefined) data.isActive = args.is_active;
         if (args.delivery_enabled !== undefined) data.deliveryEnabled = args.delivery_enabled;
         if (args.delivery_offset_mode !== undefined) data.deliveryOffsetMode = args.delivery_offset_mode;
-        if (args.delivery_offset_amount_in_cents !== undefined) data.deliveryOffsetAmountInCents = args.delivery_offset_amount_in_cents;
+        if (args.delivery_offset_amount_in_cents !== undefined)
+          data.deliveryOffsetAmountInCents = args.delivery_offset_amount_in_cents;
         const updated = await this.prisma.restaurant.update({ where: { id: args.restaurant_id as string }, data });
         return this.ok(`Restaurant "${updated.name}" updated`);
       },
@@ -928,7 +953,10 @@ export class McpService implements OnModuleInit {
             items: {
               type: 'object',
               properties: {
-                day: { type: 'string', enum: ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'] },
+                day: {
+                  type: 'string',
+                  enum: ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'],
+                },
                 open_time: { type: 'string', description: 'Opening time in 24h format (e.g., "09:00")' },
                 close_time: { type: 'string', description: 'Closing time in 24h format (e.g., "22:00")' },
                 is_delivery: { type: 'boolean', description: 'Delivery available? Default true.' },
@@ -944,8 +972,12 @@ export class McpService implements OnModuleInit {
       async (args, ctx) => {
         await this.verifyRestaurant(args.restaurant_id as string, ctx.organization.id);
         const hours = args.hours as Array<{
-          day: string; open_time: string; close_time: string;
-          is_delivery?: boolean; is_pickup?: boolean; is_dine_in?: boolean;
+          day: string;
+          open_time: string;
+          close_time: string;
+          is_delivery?: boolean;
+          is_pickup?: boolean;
+          is_dine_in?: boolean;
         }>;
         await this.prisma.$transaction([
           this.prisma.operatingHour.deleteMany({ where: { restaurantId: args.restaurant_id as string } }),
@@ -979,9 +1011,10 @@ export class McpService implements OnModuleInit {
         properties: {},
       },
       async (_args, ctx) => {
-        const storefront = await this.prisma.storefront.findUnique({
-          where: { organizationId: ctx.organization.id },
-        });
+        // Return the effective working state — draft on top of published —
+        // so successive agent edits compound instead of stomping over each
+        // other. The operator publishes when they're ready.
+        const storefront = await this.storefrontsService.getEffectiveStorefront(ctx.organization.id);
         if (!storefront) return this.ok('No storefront configured yet. Use UpdateStorefront to create one.');
         return this.json(storefront);
       },
@@ -993,32 +1026,51 @@ export class McpService implements OnModuleInit {
       {
         type: 'object' as const,
         properties: {
-          subdomain: { type: 'string', description: 'URL-friendly subdomain (e.g., "joes-burgers" → joes-burgers.courier.ca)' },
+          subdomain: {
+            type: 'string',
+            description: 'URL-friendly subdomain (e.g., "joes-burgers" → joes-burgers.courier.ca)',
+          },
           custom_domain: { type: 'string', description: 'Custom domain (e.g., "order.joesburgers.ca")' },
           theme: {
             type: 'object',
             description: 'Global theme settings applied across all sections.',
             properties: {
-              primaryColor: { type: 'string', description: 'Main brand color (hex). Used for headings, buttons, accents.' },
+              primaryColor: {
+                type: 'string',
+                description: 'Main brand color (hex). Used for headings, buttons, accents.',
+              },
               secondaryColor: { type: 'string', description: 'Secondary brand color (hex).' },
               backgroundColor: { type: 'string', description: 'Page background color (hex).' },
               textColor: { type: 'string', description: 'Body text color (hex).' },
               accentColor: { type: 'string', description: 'Accent color for highlights, badges, CTAs (hex).' },
-              headingFont: { type: 'string', description: 'Google Fonts name for headings (e.g., "Playfair Display").' },
+              headingFont: {
+                type: 'string',
+                description: 'Google Fonts name for headings (e.g., "Playfair Display").',
+              },
               bodyFont: { type: 'string', description: 'Google Fonts name for body text (e.g., "Inter").' },
               heroImageUrl: { type: 'string', description: 'URL for the hero background image.' },
-              borderRadius: { type: 'string', enum: ['none', 'sm', 'md', 'lg', 'full'], description: 'Border radius style for cards and buttons.' },
-              spacing: { type: 'string', enum: ['compact', 'normal', 'spacious'], description: 'Overall spacing density.' },
+              borderRadius: {
+                type: 'string',
+                enum: ['none', 'sm', 'md', 'lg', 'full'],
+                description: 'Border radius style for cards and buttons.',
+              },
+              spacing: {
+                type: 'string',
+                enum: ['compact', 'normal', 'spacious'],
+                description: 'Overall spacing density.',
+              },
               headingStyle: {
                 type: 'string',
                 enum: ['editorial', 'modern', 'friendly', 'classic'],
-                description: 'Typography voice preset applied to ALL headings/subheadings/body across every section. Bundles size, weight, case, and tracking. "editorial" = display-scale uppercase headings, dramatic (best for storytelling/heritage restaurants). "modern" = semibold tight tracking, sleek (best for contemporary/upscale). "friendly" = bold rounded (default; best for casual/family). "classic" = lighter weight, wide tracking, italic accents (best for fine dining). This is a brand-level choice — pick once based on the restaurant\'s identity.',
+                description:
+                  'Typography voice preset applied to ALL headings/subheadings/body across every section. Bundles size, weight, case, and tracking. "editorial" = display-scale uppercase headings, dramatic (best for storytelling/heritage restaurants). "modern" = semibold tight tracking, sleek (best for contemporary/upscale). "friendly" = bold rounded (default; best for casual/family). "classic" = lighter weight, wide tracking, italic accents (best for fine dining). This is a brand-level choice — pick once based on the restaurant\'s identity.',
               },
             },
           },
           sections: {
             type: 'array',
-            description: 'Page sections in display order. Must include exactly one section with type "menu". Each section has a type, unique id, and props object.',
+            description:
+              'Page sections in display order. Must include exactly one section with type "menu". Each section has a type, unique id, and props object.',
             items: {
               type: 'object',
               properties: {
@@ -1060,26 +1112,42 @@ export class McpService implements OnModuleInit {
         },
       },
       async (args, ctx) => {
-        const data: Record<string, unknown> = {};
-        if (args.subdomain !== undefined) data.subdomain = args.subdomain;
-        if (args.custom_domain !== undefined) data.customDomain = args.custom_domain;
-        if (args.theme !== undefined) data.theme = args.theme;
-        if (args.sections !== undefined) data.sections = args.sections;
-        if (args.seo_title !== undefined) data.seoTitle = args.seo_title;
-        if (args.seo_description !== undefined) data.seoDescription = args.seo_description;
-        if (args.favicon_url !== undefined) data.faviconUrl = args.favicon_url;
-        if (args.is_live !== undefined) data.isLive = args.is_live;
+        // Settings (subdomain, customDomain, isLive) bypass the draft and go
+        // straight to published — they're configuration, not content. Content
+        // fields (theme, sections, seo, favicon) go through the draft so the
+        // operator can review before customers see them.
+        const settings: Record<string, unknown> = {};
+        if (args.subdomain !== undefined) settings.subdomain = args.subdomain;
+        if (args.custom_domain !== undefined) settings.customDomain = args.custom_domain;
+        if (args.is_live !== undefined) settings.isLive = args.is_live;
 
-        const storefront = await this.prisma.storefront.upsert({
-          where: { organizationId: ctx.organization.id },
-          create: {
-            organizationId: ctx.organization.id,
-            subdomain: (args.subdomain as string) ?? ctx.organization.id,
-            ...data,
-          },
-          update: data,
-        });
-        return this.ok(`Storefront updated (subdomain: ${storefront.subdomain}, live: ${storefront.isLive}, sections: ${Array.isArray(args.sections) ? args.sections.length : 'unchanged'})`);
+        const patch: StorefrontContentPatch = {};
+        if (args.theme !== undefined) patch.theme = args.theme;
+        if (args.sections !== undefined) patch.sections = args.sections;
+        if (args.seo_title !== undefined) patch.seoTitle = args.seo_title;
+        if (args.seo_description !== undefined) patch.seoDescription = args.seo_description;
+        if (args.favicon_url !== undefined) patch.faviconUrl = args.favicon_url;
+
+        let storefront = Object.keys(patch).length > 0
+          ? await this.storefrontsService.applyDraftPatch(ctx.organization.id, patch)
+          : await this.prisma.storefront.findUnique({ where: { organizationId: ctx.organization.id } });
+
+        if (Object.keys(settings).length > 0) {
+          storefront = await this.prisma.storefront.upsert({
+            where: { organizationId: ctx.organization.id },
+            create: {
+              organizationId: ctx.organization.id,
+              subdomain: (args.subdomain as string) ?? ctx.organization.id,
+              ...settings,
+            },
+            update: settings,
+          });
+        }
+
+        const draftPending = Boolean(storefront?.draft);
+        return this.ok(
+          `Storefront updated (subdomain: ${storefront?.subdomain}, live: ${storefront?.isLive}, sections: ${Array.isArray(args.sections) ? args.sections.length : 'unchanged'})${draftPending ? '. Saved as draft — operator must click Publish to make changes visible to customers.' : ''}`,
+        );
       },
     );
 
@@ -1089,8 +1157,15 @@ export class McpService implements OnModuleInit {
       {
         type: 'object' as const,
         properties: {
-          logoUrl: { type: 'string', description: 'Direct URL of the logo image. Prefer an IMAGE asset URL from the library.' },
-          logoAssetId: { type: 'string', description: 'Optional: ID of a StorefrontAsset (kind=IMAGE) to use as logo. The renderer resolves it to a URL.' },
+          logoUrl: {
+            type: 'string',
+            description: 'Direct URL of the logo image. Prefer an IMAGE asset URL from the library.',
+          },
+          logoAssetId: {
+            type: 'string',
+            description:
+              'Optional: ID of a StorefrontAsset (kind=IMAGE) to use as logo. The renderer resolves it to a URL.',
+          },
           navItems: {
             type: 'array',
             description: 'Ordered list of header nav items. Each anchor must match an existing section id.',
@@ -1098,7 +1173,10 @@ export class McpService implements OnModuleInit {
               type: 'object',
               properties: {
                 label: { type: 'string' },
-                anchor: { type: 'string', description: 'A section.id from the storefront (the public page uses this as an in-page anchor).' },
+                anchor: {
+                  type: 'string',
+                  description: 'A section.id from the storefront (the public page uses this as an in-page anchor).',
+                },
               },
               required: ['label', 'anchor'],
             },
@@ -1107,24 +1185,20 @@ export class McpService implements OnModuleInit {
         },
       },
       async (args, ctx) => {
-        const current = await this.prisma.storefront.findUnique({ where: { organizationId: ctx.organization.id } });
-        const currentHeader = (current?.header as Record<string, unknown>) ?? {};
+        // Read working state (draft on top of published) so successive header
+        // edits compound, then write the result back into the draft.
+        const effective = await this.storefrontsService.getEffectiveStorefront(ctx.organization.id);
+        const currentHeader = (effective?.header as Record<string, unknown>) ?? {};
         const merged: Record<string, unknown> = { ...currentHeader };
         if (args.logoUrl !== undefined) merged.logoUrl = args.logoUrl;
         if (args.logoAssetId !== undefined) merged.logoAssetId = args.logoAssetId;
         if (args.navItems !== undefined) merged.navItems = args.navItems;
         if (args.sticky !== undefined) merged.sticky = args.sticky;
-        await this.prisma.storefront.upsert({
-          where: { organizationId: ctx.organization.id },
-          create: {
-            organizationId: ctx.organization.id,
-            subdomain: ctx.organization.id,
-            header: merged as never,
-          },
-          update: { header: merged as never },
-        });
+        await this.storefrontsService.applyDraftPatch(ctx.organization.id, { header: merged });
         const navCount = Array.isArray(merged.navItems) ? (merged.navItems as unknown[]).length : 0;
-        return this.ok(`Header updated (${navCount} nav items, logo: ${merged.logoUrl ? 'set' : 'none'}).`);
+        return this.ok(
+          `Header updated (${navCount} nav items, logo: ${merged.logoUrl ? 'set' : 'none'}). Saved as draft — operator must click Publish to make changes visible.`,
+        );
       },
     );
 
@@ -1151,28 +1225,20 @@ export class McpService implements OnModuleInit {
         },
       },
       async (args, ctx) => {
-        const current = await this.prisma.storefront.findUnique({ where: { organizationId: ctx.organization.id } });
-        const currentFooter = (current?.footer as Record<string, unknown>) ?? {};
+        const effective = await this.storefrontsService.getEffectiveStorefront(ctx.organization.id);
+        const currentFooter = (effective?.footer as Record<string, unknown>) ?? {};
         const merged: Record<string, unknown> = { ...currentFooter };
         if (args.text !== undefined) merged.text = args.text;
         if (args.socialLinks !== undefined) merged.socialLinks = args.socialLinks;
         if (args.showPoweredBy !== undefined) merged.showPoweredBy = args.showPoweredBy;
-        await this.prisma.storefront.upsert({
-          where: { organizationId: ctx.organization.id },
-          create: {
-            organizationId: ctx.organization.id,
-            subdomain: ctx.organization.id,
-            footer: merged as never,
-          },
-          update: { footer: merged as never },
-        });
-        return this.ok('Footer updated.');
+        await this.storefrontsService.applyDraftPatch(ctx.organization.id, { footer: merged });
+        return this.ok('Footer updated. Saved as draft — operator must click Publish to make changes visible.');
       },
     );
 
     this.register(
       'ConnectCustomDomain',
-      "Connect a custom domain (e.g. order.theirbiz.com) to this storefront via Cloudflare for SaaS. Registers the hostname with Cloudflare, persists the registration, and returns CNAME instructions the restaurant must set at their DNS provider. SSL is provisioned automatically once DNS resolves (usually 5-15 min). Use when a restaurant says they want to use their own domain.",
+      'Connect a custom domain (e.g. order.theirbiz.com) to this storefront via Cloudflare for SaaS. Registers the hostname with Cloudflare, persists the registration, and returns CNAME instructions the restaurant must set at their DNS provider. SSL is provisioned automatically once DNS resolves (usually 5-15 min). Use when a restaurant says they want to use their own domain.',
       {
         type: 'object' as const,
         properties: {
@@ -1395,7 +1461,9 @@ export class McpService implements OnModuleInit {
         if (!jobId) return this.err('Missing jobId');
         try {
           await this.ingestionService.apply(ctx.organization.id, jobId);
-          return this.ok('Job marked applied. Assets are in the library; the developer composes the storefront in the dashboard.');
+          return this.ok(
+            'Job marked applied. Assets are in the library; the developer composes the storefront in the dashboard.',
+          );
         } catch (err) {
           return this.err(`Apply failed: ${(err as Error).message}`);
         }
@@ -1475,10 +1543,7 @@ export class McpService implements OnModuleInit {
         const sourceUrl = args.url as string;
         if (!sourceUrl) return this.err('Missing url');
         try {
-          const { url, width, height } = await this.uploadsService.uploadFromUrl(
-            ctx.organization.id,
-            sourceUrl,
-          );
+          const { url, width, height } = await this.uploadsService.uploadFromUrl(ctx.organization.id, sourceUrl);
           return this.json({ url, width, height });
         } catch (err) {
           return this.err(`Upload failed: ${(err as Error).message}`);
@@ -1523,11 +1588,13 @@ export class McpService implements OnModuleInit {
           discount_type: {
             type: 'string',
             enum: ['PERCENTAGE', 'FIXED_AMOUNT', 'BOGO'],
-            description: 'PERCENTAGE = % off subtotal. FIXED_AMOUNT = flat dollars off (in cents). BOGO = buy-X-get-Y; pair with free_item.',
+            description:
+              'PERCENTAGE = % off subtotal. FIXED_AMOUNT = flat dollars off (in cents). BOGO = buy-X-get-Y; pair with free_item.',
           },
           discount_value: {
             type: 'number',
-            description: 'For PERCENTAGE: integer 1-100 (20 = 20% off). For FIXED_AMOUNT: cents (1000 = $10.00). For BOGO: integer 1-100 (% off the free item; use 100 for "free").',
+            description:
+              'For PERCENTAGE: integer 1-100 (20 = 20% off). For FIXED_AMOUNT: cents (1000 = $10.00). For BOGO: integer 1-100 (% off the free item; use 100 for "free").',
           },
           min_order_in_cents: {
             type: 'number',
@@ -1539,11 +1606,13 @@ export class McpService implements OnModuleInit {
           },
           per_customer_limit: {
             type: 'number',
-            description: 'How many times a single customer may redeem. Default 1 unless the user explicitly says otherwise.',
+            description:
+              'How many times a single customer may redeem. Default 1 unless the user explicitly says otherwise.',
           },
           item_restrictions: {
             type: 'object',
-            description: 'Restricts which items the discount applies to. Omit for whole-order discounts. menuItemIds and categoryIds must be valid IDs from this org.',
+            description:
+              'Restricts which items the discount applies to. Omit for whole-order discounts. menuItemIds and categoryIds must be valid IDs from this org.',
             properties: {
               menu_item_ids: { type: 'array', items: { type: 'string' } },
               category_ids: { type: 'array', items: { type: 'string' } },
@@ -1628,12 +1697,14 @@ export class McpService implements OnModuleInit {
         });
         if (!existing) return this.err('Coupon not found');
 
-        const newRestrictions = args.item_restrictions !== undefined
-          ? this.parseItemRestrictions(args.item_restrictions)
-          : (existing.itemRestrictions as { menuItemIds?: string[]; categoryIds?: string[] } | null);
-        const newFreeItem = args.free_item !== undefined
-          ? this.parseFreeItem(args.free_item)
-          : (existing.freeItem as { menuItemId: string; quantity: number } | null);
+        const newRestrictions =
+          args.item_restrictions !== undefined
+            ? this.parseItemRestrictions(args.item_restrictions)
+            : (existing.itemRestrictions as { menuItemIds?: string[]; categoryIds?: string[] } | null);
+        const newFreeItem =
+          args.free_item !== undefined
+            ? this.parseFreeItem(args.free_item)
+            : (existing.freeItem as { menuItemId: string; quantity: number } | null);
 
         const draft = await this.couponsService.createDraft(ctx.organization.id, {
           updateOfCouponId: existing.id,
@@ -1641,8 +1712,7 @@ export class McpService implements OnModuleInit {
           description: (args.description as string | undefined) ?? existing.description ?? undefined,
           discountType: (args.discount_type as 'PERCENTAGE' | 'FIXED_AMOUNT' | 'BOGO') ?? existing.discountType,
           discountValue: args.discount_value != null ? Number(args.discount_value) : existing.discountValue,
-          minOrderInCents:
-            args.min_order_in_cents != null ? Number(args.min_order_in_cents) : existing.minOrderInCents,
+          minOrderInCents: args.min_order_in_cents != null ? Number(args.min_order_in_cents) : existing.minOrderInCents,
           maxUsages: args.max_usages != null ? Number(args.max_usages) : existing.maxUsages,
           perCustomerLimit:
             args.per_customer_limit != null ? Number(args.per_customer_limit) : existing.perCustomerLimit,
@@ -1733,7 +1803,14 @@ export class McpService implements OnModuleInit {
           subtotal_in_cents: { type: 'number' },
           dropoff_phone: { type: 'string' },
         },
-        required: ['restaurant_id', 'delivery_address', 'delivery_lat', 'delivery_lng', 'subtotal_in_cents', 'dropoff_phone'],
+        required: [
+          'restaurant_id',
+          'delivery_address',
+          'delivery_lat',
+          'delivery_lng',
+          'subtotal_in_cents',
+          'dropoff_phone',
+        ],
       },
       async (args, ctx) => {
         await this.verifyRestaurant(args.restaurant_id as string, ctx.organization.id);

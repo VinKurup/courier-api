@@ -70,12 +70,8 @@ export class AnalyticsService {
       },
     });
 
-    const todayOrders = recentOrders.filter(
-      (o) => o.createdAt >= todayStart && o.createdAt < tomorrowStart,
-    );
-    const yesterdayOrders = recentOrders.filter(
-      (o) => o.createdAt >= yesterdayStart && o.createdAt < todayStart,
-    );
+    const todayOrders = recentOrders.filter((o) => o.createdAt >= todayStart && o.createdAt < tomorrowStart);
+    const yesterdayOrders = recentOrders.filter((o) => o.createdAt >= yesterdayStart && o.createdAt < todayStart);
 
     const dailyRevenue = this.buildDailyRevenue(recentOrders, todayDate, timezone);
     const ordersByHour = this.buildHourlyDistribution(todayOrders, timezone);
@@ -121,10 +117,7 @@ export class AnalyticsService {
     return [...buckets.entries()].map(([date, b]) => ({ date, ...b }));
   }
 
-  private buildHourlyDistribution(
-    orders: { createdAt: Date }[],
-    timezone: string,
-  ): HourlyOrderPoint[] {
+  private buildHourlyDistribution(orders: { createdAt: Date }[], timezone: string): HourlyOrderPoint[] {
     const counts = new Array(24).fill(0);
     const hourFmt = new Intl.DateTimeFormat('en-US', {
       timeZone: timezone,
@@ -140,11 +133,7 @@ export class AnalyticsService {
     return counts.map((count, hour) => ({ hour, count }));
   }
 
-  private async getTopItems(
-    restaurantId: string,
-    startUtc: Date,
-    endUtc: Date,
-  ): Promise<TopItem[]> {
+  private async getTopItems(restaurantId: string, startUtc: Date, endUtc: Date): Promise<TopItem[]> {
     const grouped = await this.prisma.orderItem.groupBy({
       by: ['name'],
       where: {

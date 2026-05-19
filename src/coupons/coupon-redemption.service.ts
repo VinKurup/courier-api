@@ -1,0 +1,152 @@
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { PrismaService } from 'src/prisma/prisma.service';
+import { Prisma, type Coupon } from 'src/generated/prisma/client';
+import { isCouponLive } from './coupons.service';
+import type { CouponItemRestrictions, CouponFreeItem } from './entities/coupon.entity';
+
+export interface CouponQuoteItem {
+  menuItemId?: string;
+  quantity: number;
+  unitPriceInCents: number;
+}
+
+export interface CouponQuoteInput {
+  organizationId: string;
+  code: string;
+  items: CouponQuoteItem[];
+  subtotalInCents: number;
+  /** Pass when known (signed-in checkout or after customer resolution in createOrder).
+   *  Null/undefined skips perCustomerLimit. */
+  customerId?: string | null;
+}
+
+export interface CouponQuoteResult {
+  coupon: Coupon;
+  discountInCents: number;
+}
+
+/**
+ * Both a Prisma client and a transaction client expose the same model methods
+ * we use (findUnique, findMany, count, create, update). Accept either so this
+ * service can be called from a preview endpoint (regular client) or inside
+ * the createOrder transaction.
+ */
+type PrismaLike = PrismaService | Prisma.TransactionClient;
+
+/**
+ * Validates a coupon code against a cart and computes the discount. Pure
+ * read-only on `quote()`. Side effects (CouponUsage insert + usageCount
+ * increment) live on `recordUsage()` and must run inside the same transaction
+ * as order creation.
+ */
+@Injectable()
+export class CouponRedemptionService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async quote(args: CouponQuoteInput, client?: PrismaLike): Promise<CouponQuoteResult> {
+    const db = client ?? this.prisma;
+    const code = args.code.trim().toUpperCase();
+    if (!code) throw new BadRequestException('Promo code is required');
+
+    const coupon = await db.coupon.findUnique({
+      where: { organizationId_code: { organizationId: args.organizationId, code } },
+    });
+    if (!coupon) throw new BadRequestException('Promo code not found');
+    if (!isCouponLive(coupon)) {
+      throw new BadRequestException('Promo code is not active');
+    }
+    if (coupon.maxUsages != null && coupon.usageCount >= coupon.maxUsages) {
+      throw new BadRequestException('Promo code has reached its usage limit');
+    }
+    if (coupon.perCustomerLimit != null && args.customerId) {
+      const used = await db.couponUsage.count({
+        where: { couponId: coupon.id, customerId: args.customerId },
+      });
+      if (used >= coupon.perCustomerLimit) {
+        throw new BadRequestException('You have reached the per-customer limit on this promo');
+      }
+    }
+    if (coupon.minOrderInCents != null && args.subtotalInCents < coupon.minOrderInCents) {
+      const min = (coupon.minOrderInCents / 100).toFixed(2);
+      throw new BadRequestException(`Order must be at least $${min} to use this promo`);
+    }
+
+    const eligibleSubtotal = await this.computeEligibleSubtotal(db, coupon, args.items);
+    if (eligibleSubtotal === 0 && coupon.discountType !== 'BOGO') {
+      throw new BadRequestException('Promo does not apply to any items in your cart');
+    }
+
+    let discountInCents = 0;
+    if (coupon.discountType === 'PERCENTAGE') {
+      discountInCents = Math.floor((eligibleSubtotal * coupon.discountValue) / 100);
+    } else if (coupon.discountType === 'FIXED_AMOUNT') {
+      discountInCents = Math.min(coupon.discountValue, eligibleSubtotal);
+    } else if (coupon.discountType === 'BOGO') {
+      discountInCents = this.computeBogoDiscount(coupon, args.items);
+    }
+
+    discountInCents = Math.min(discountInCents, args.subtotalInCents);
+    if (discountInCents <= 0) {
+      throw new BadRequestException('Promo does not produce a discount on this order');
+    }
+
+    return { coupon, discountInCents };
+  }
+
+  async recordUsage(
+    tx: Prisma.TransactionClient,
+    args: { couponId: string; orderId: string; customerId: string | null; amountInCents: number },
+  ): Promise<void> {
+    await tx.couponUsage.create({
+      data: {
+        couponId: args.couponId,
+        orderId: args.orderId,
+        customerId: args.customerId,
+        amountInCents: args.amountInCents,
+      },
+    });
+    await tx.coupon.update({
+      where: { id: args.couponId },
+      data: { usageCount: { increment: 1 } },
+    });
+  }
+
+  private async computeEligibleSubtotal(db: PrismaLike, coupon: Coupon, items: CouponQuoteItem[]): Promise<number> {
+    const restrictions = coupon.itemRestrictions as CouponItemRestrictions | null;
+    const noRestrictions =
+      !restrictions ||
+      ((!restrictions.menuItemIds || restrictions.menuItemIds.length === 0) &&
+        (!restrictions.categoryIds || restrictions.categoryIds.length === 0));
+
+    if (noRestrictions) {
+      return items.reduce((sum, it) => sum + it.unitPriceInCents * it.quantity, 0);
+    }
+
+    const allowedItemIds = new Set(restrictions?.menuItemIds ?? []);
+    if (restrictions?.categoryIds?.length) {
+      const fromCategories = await db.menuItem.findMany({
+        where: {
+          categories: { some: { categoryId: { in: restrictions.categoryIds } } },
+        },
+        select: { id: true },
+      });
+      for (const m of fromCategories) allowedItemIds.add(m.id);
+    }
+
+    return items
+      .filter((it) => it.menuItemId && allowedItemIds.has(it.menuItemId))
+      .reduce((sum, it) => sum + it.unitPriceInCents * it.quantity, 0);
+  }
+
+  private computeBogoDiscount(coupon: Coupon, items: CouponQuoteItem[]): number {
+    const freeItem = coupon.freeItem as CouponFreeItem | null;
+    if (!freeItem?.menuItemId) {
+      throw new BadRequestException('Promo configuration error: missing free item');
+    }
+    const inCart = items.find((it) => it.menuItemId === freeItem.menuItemId);
+    if (!inCart || inCart.quantity < freeItem.quantity) {
+      throw new BadRequestException('Add the qualifying item to your cart to use this promo');
+    }
+    return Math.floor((inCart.unitPriceInCents * freeItem.quantity * coupon.discountValue) / 100);
+  }
+}

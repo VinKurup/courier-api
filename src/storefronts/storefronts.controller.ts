@@ -1,10 +1,4 @@
-import {
-  Controller,
-  Get,
-  NotFoundException,
-  Query,
-  Req,
-} from '@nestjs/common';
+import { Controller, Get, NotFoundException, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { Public } from 'src/auth/public.decorator';
 import { StorefrontsService } from './storefronts.service';
@@ -28,6 +22,23 @@ export class StorefrontsController {
     const host = (hostParam ?? req.headers.host ?? '').toString();
     if (!host) throw new NotFoundException();
     const result = await this.storefronts.findByHost(host);
+    if (!result) throw new NotFoundException();
+    return result;
+  }
+
+  /**
+   * Public-route, token-gated: resolve the draft storefront for the org
+   * encoded in the preview token. Used by the operator dashboard's iframe
+   * preview so the operator sees their unpublished draft on the tenant
+   * subdomain (where dashboard auth cookies don't reach). The token is
+   * minted by POST /v1/brand/storefront/preview-token (operator-auth) and
+   * stored in cache with a short TTL.
+   */
+  @Get('preview')
+  @Public()
+  async preview(@Query('token') token?: string) {
+    const orgId = await this.storefronts.resolvePreviewToken((token ?? '').toString());
+    const result = await this.storefronts.getPreviewForOrg(orgId);
     if (!result) throw new NotFoundException();
     return result;
   }

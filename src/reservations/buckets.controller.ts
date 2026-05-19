@@ -3,11 +3,7 @@ import type { Request } from 'express';
 import { Roles } from 'src/auth/roles.decorator';
 import { BucketsService } from './buckets.service';
 import { ReservationComposerService } from './reservation-composer.service';
-import {
-  ReplaceBucketsDto,
-  UpdateReservationSettingsDto,
-  ComposeReservationSettingsDto,
-} from './dto/bucket.dto';
+import { ReplaceBucketsDto, UpdateReservationSettingsDto, ComposeReservationSettingsDto } from './dto/bucket.dto';
 
 @Controller()
 export class BucketsController {
@@ -25,11 +21,7 @@ export class BucketsController {
   // in an overlapping / gap state while editing.
   @Put('restaurants/:restaurantId/reservation-buckets')
   @Roles('org:admin')
-  replace(
-    @Req() req: Request,
-    @Param('restaurantId') restaurantId: string,
-    @Body() dto: ReplaceBucketsDto,
-  ) {
+  replace(@Req() req: Request, @Param('restaurantId') restaurantId: string, @Body() dto: ReplaceBucketsDto) {
     return this.buckets.replace(restaurantId, req.organization!.id, dto);
   }
 

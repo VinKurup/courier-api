@@ -1,15 +1,6 @@
-import {
-  Injectable,
-  NotFoundException,
-  ConflictException,
-  BadRequestException,
-} from '@nestjs/common';
+import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
-import {
-  Prisma,
-  ReservationStatus,
-  ReservationBucket,
-} from 'src/generated/prisma/client';
+import { Prisma, ReservationStatus, ReservationBucket } from 'src/generated/prisma/client';
 import { RestaurantAvailabilityService } from 'src/restaurants/restaurant-availability.service';
 
 const MAX_RETURNED_SLOTS = 200;
@@ -48,11 +39,7 @@ export class AvailabilityService {
     private restaurantAvailability: RestaurantAvailabilityService,
   ) {}
 
-  async getAvailability(
-    restaurantId: string,
-    date: string,
-    partySize: number,
-  ): Promise<AvailabilityResult> {
+  async getAvailability(restaurantId: string, date: string, partySize: number): Promise<AvailabilityResult> {
     const restaurant = await this.prisma.restaurant.findUnique({
       where: { id: restaurantId },
       select: {
@@ -63,11 +50,7 @@ export class AvailabilityService {
     });
     if (!restaurant) throw new NotFoundException('Restaurant not found');
 
-    const window = await this.restaurantAvailability.resolveOpenWindow(
-      restaurantId,
-      date,
-      restaurant.timezone,
-    );
+    const window = await this.restaurantAvailability.resolveOpenWindow(restaurantId, date, restaurant.timezone);
     if (!window) return { slots: [], partySizeUnsupported: false, closed: true };
 
     const buckets = await this.prisma.reservationBucket.findMany({
@@ -80,9 +63,7 @@ export class AvailabilityService {
     const windowMs = restaurant.reservationWindowMinutes * 60_000;
     // Last bookable slot leaves room for the informational turn time so the
     // customer's reservation isn't visually past closing on the confirmation.
-    const lastStart = new Date(
-      window.closeUtc.getTime() - restaurant.defaultTurnTimeMinutes * 60_000,
-    );
+    const lastStart = new Date(window.closeUtc.getTime() - restaurant.defaultTurnTimeMinutes * 60_000);
 
     // Pull all active reservations for the day and bucket the counts by slot.
     const existing = await this.prisma.reservation.findMany({
@@ -133,11 +114,7 @@ export class AvailabilityService {
     if (!restaurant) throw new NotFoundException('Restaurant not found');
 
     const dateStr = formatDateInTz(reservedAt, restaurant.timezone);
-    const window = await this.restaurantAvailability.resolveOpenWindow(
-      restaurantId,
-      dateStr,
-      restaurant.timezone,
-    );
+    const window = await this.restaurantAvailability.resolveOpenWindow(restaurantId, dateStr, restaurant.timezone);
     if (!window) {
       throw new BadRequestException('Restaurant is closed on that date');
     }
@@ -183,9 +160,7 @@ export class AvailabilityService {
 }
 
 function findBucketFor(partySize: number, buckets: ReservationBucket[]): ReservationBucket | null {
-  return (
-    buckets.find((b) => partySize >= b.minPartySize && partySize <= b.maxPartySize) ?? null
-  );
+  return buckets.find((b) => partySize >= b.minPartySize && partySize <= b.maxPartySize) ?? null;
 }
 
 // Format an absolute instant as YYYY-MM-DD in the given IANA tz. Used to look

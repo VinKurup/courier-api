@@ -1,10 +1,4 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  Inject,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { randomBytes } from 'node:crypto';
@@ -315,7 +309,9 @@ export class CouponsService {
       parts.push(`$${(input.discountValue / 100).toFixed(2)} off`);
     } else if (input.discountType === 'BOGO') {
       const qty = input.freeItem?.quantity ?? 1;
-      parts.push(input.discountValue === 100 ? `${qty} free` : `${input.discountValue}% off ${qty} item${qty > 1 ? 's' : ''}`);
+      parts.push(
+        input.discountValue === 100 ? `${qty} free` : `${input.discountValue}% off ${qty} item${qty > 1 ? 's' : ''}`,
+      );
     }
     if (input.itemRestrictions) {
       const items = input.itemRestrictions.menuItemIds?.length ?? 0;
@@ -357,9 +353,12 @@ export class CouponsService {
     if (input.maxUsages == null) flags.push('UNLIMITED_USES');
 
     const hasMinOrder = (input.minOrderInCents ?? 0) > 0;
-    const hasItemScope =
-      !!input.itemRestrictions?.menuItemIds?.length || !!input.itemRestrictions?.categoryIds?.length;
-    if (!hasMinOrder && !hasItemScope && (isFullDiscount || (input.discountType === 'PERCENTAGE' && input.discountValue >= 50))) {
+    const hasItemScope = !!input.itemRestrictions?.menuItemIds?.length || !!input.itemRestrictions?.categoryIds?.length;
+    if (
+      !hasMinOrder &&
+      !hasItemScope &&
+      (isFullDiscount || (input.discountType === 'PERCENTAGE' && input.discountValue >= 50))
+    ) {
       flags.push('BROAD_SCOPE');
     }
 
@@ -369,4 +368,18 @@ export class CouponsService {
   private isUniqueViolation(e: unknown): boolean {
     return typeof e === 'object' && e !== null && 'code' in e && (e as { code: string }).code === 'P2002';
   }
+}
+
+/**
+ * Live = currently usable. Used by storefront render filter and the
+ * carousel-cleanup sweep job. Pure function, no DI.
+ */
+export function isCouponLive(
+  coupon: { isActive: boolean; startsAt: Date | null; expiresAt: Date | null },
+  now: Date = new Date(),
+): boolean {
+  if (!coupon.isActive) return false;
+  if (coupon.startsAt && coupon.startsAt > now) return false;
+  if (coupon.expiresAt && coupon.expiresAt <= now) return false;
+  return true;
 }

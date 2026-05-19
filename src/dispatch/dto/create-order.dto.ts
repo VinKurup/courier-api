@@ -149,4 +149,13 @@ export class CreateOrderDto {
   @IsEnum(PaymentMethod)
   @IsOptional()
   paymentMethod?: PaymentMethod;
+
+  /**
+   * Optional coupon code. When set, the server re-validates and computes the
+   * discount; any client-sent `discountInCents` is ignored. `totalInCents`
+   * is recomputed server-side from the validated discount.
+   */
+  @IsString()
+  @IsOptional()
+  couponCode?: string;
 }

@@ -82,9 +82,7 @@ export class CouponComposerService {
         select: { id: true, name: true },
         take: 50,
       }),
-      input.priorDraftId
-        ? this.couponsService.getDraft(input.priorDraftId, organizationId)
-        : Promise.resolve(null),
+      input.priorDraftId ? this.couponsService.getDraft(input.priorDraftId, organizationId) : Promise.resolve(null),
     ]);
 
     const systemPrompt = buildPromoComposerSystemPrompt({
@@ -224,9 +222,7 @@ export class CouponComposerService {
     if (typeof obj.error === 'string') {
       return {
         error: obj.error,
-        suggestions: Array.isArray(obj.suggestions)
-          ? (obj.suggestions.filter((s) => typeof s === 'string') as string[])
-          : [],
+        suggestions: Array.isArray(obj.suggestions) ? obj.suggestions.filter((s) => typeof s === 'string') : [],
       };
     }
 

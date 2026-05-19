@@ -1,12 +1,16 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { LoyaltyService, type LoyaltyDraft } from './loyalty.service';
+import { PrismaService } from 'src/prisma/prisma.service';
+import { LoyaltyService, type DraftReward, type LoyaltyDraft } from './loyalty.service';
 import { buildLoyaltyComposerSystemPrompt } from 'src/agent/prompts/loyalty.prompt';
+import { LoyaltyEarnMode } from 'src/generated/prisma/client';
 
 const COMPOSER_MODEL = 'moonshotai/kimi-k2';
 const COMPOSER_TIMEOUT_MS = 30_000;
+const FALLBACK_SUBTOTAL_CENTS = 2500; // $25 default when org has no order history
 
 interface ComposerInput {
   prompt: string;
+  priorDraftId?: string;
 }
 
 interface ComposerSuccess {
@@ -25,9 +29,10 @@ export type ComposerResult = ComposerSuccess | ComposerError;
 interface LLMSuccess {
   name: string;
   is_active: boolean;
+  earn_mode: 'PER_DOLLAR' | 'PER_ORDER';
   earn_rate_points_per_dollar: number;
-  redemption_rate_cents_per_point: number;
-  min_redemption_points: number;
+  earn_points_per_order: number;
+  rewards: Array<{ name: string; menu_item_id: string; point_cost: number }>;
 }
 
 interface LLMError {
@@ -35,14 +40,14 @@ interface LLMError {
   suggestions?: string[];
 }
 
-const FALLBACK_SUGGESTIONS = [
-  'Set up a simple rewards program',
-  '1 point per dollar, 100 points for $5 off',
-];
+const FALLBACK_SUGGESTIONS = ['Set up a simple rewards program', 'Free fries at 100 points, 1 point per dollar'];
 
 @Injectable()
 export class LoyaltyComposerService {
-  constructor(private readonly loyalty: LoyaltyService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly loyalty: LoyaltyService,
+  ) {}
 
   async compose(organizationId: string, input: ComposerInput): Promise<ComposerResult> {
     const apiKey = process.env.OPENROUTER_API_KEY;
@@ -51,15 +56,54 @@ export class LoyaltyComposerService {
     const prompt = input.prompt?.trim();
     if (!prompt) throw new BadRequestException('prompt is required');
 
-    const current = await this.loyalty.getProgram(organizationId);
+    // Load org context for the prompt. Menu items resolve the LLM's
+    // free-text item names to IDs (mirrors coupon composer).
+    const [current, currentRewards, menuItems, priorDraft] = await Promise.all([
+      this.loyalty.getProgram(organizationId),
+      this.loyalty.listRewards(organizationId),
+      this.prisma.menuItem.findMany({
+        where: { organizationId, archivedAt: null },
+        select: {
+          id: true,
+          name: true,
+          priceInCents: true,
+          categories: { select: { category: { select: { name: true } } } },
+        },
+        take: 200,
+      }),
+      input.priorDraftId ? this.loyalty.getDraft(input.priorDraftId, organizationId) : Promise.resolve(null),
+    ]);
+
+    const menuItemsForPrompt = menuItems.map((m) => ({
+      id: m.id,
+      name: m.name,
+      priceInCents: m.priceInCents,
+      categoryNames: m.categories.map((c) => c.category.name),
+    }));
+    const menuItemIds = new Set(menuItems.map((m) => m.id));
+
     const systemPrompt = buildLoyaltyComposerSystemPrompt({
       current: {
         name: current.name,
         isActive: current.isActive,
+        earnMode: current.earnMode,
         earnRatePointsPerDollar: current.earnRatePointsPerDollar,
-        redemptionRateCentsPerPoint: current.redemptionRateCentsPerPoint,
-        minRedemptionPoints: current.minRedemptionPoints,
+        earnPointsPerOrder: current.earnPointsPerOrder,
+        rewards: currentRewards
+          .filter((r) => r.menuItemId !== null)
+          .map((r) => ({ name: r.name, menuItemId: r.menuItemId!, pointCost: r.pointCost })),
       },
+      menuItems: menuItemsForPrompt,
+      priorDraft: priorDraft
+        ? {
+            name: priorDraft.name,
+            isActive: priorDraft.isActive,
+            earnMode: priorDraft.earnMode,
+            earnRatePointsPerDollar: priorDraft.earnRatePointsPerDollar,
+            earnPointsPerOrder: priorDraft.earnPointsPerOrder,
+            rewards: priorDraft.rewards,
+          }
+        : undefined,
     });
 
     const llmResponse = await this.callLLM(apiKey, systemPrompt, prompt);
@@ -69,23 +113,32 @@ export class LoyaltyComposerService {
       return { ok: false, error: parsed.error, suggestions: parsed.suggestions ?? FALLBACK_SUGGESTIONS };
     }
 
-    const validation = this.validate(parsed);
+    const validation = this.validate(parsed, menuItemIds);
     if (validation) {
-      return { ok: false, error: validation, suggestions: FALLBACK_SUGGESTIONS };
+      return { ok: false, error: validation.error, suggestions: validation.suggestions };
     }
+
+    const rewards: DraftReward[] = parsed.rewards.map((r) => ({
+      name: r.name.slice(0, 80),
+      menuItemId: r.menu_item_id,
+      pointCost: r.point_cost,
+    }));
+
+    const riskFlags = await this.computeRiskFlags(organizationId, parsed, rewards);
 
     const draft = await this.loyalty.createDraft(organizationId, {
       name: parsed.name.slice(0, 60),
       isActive: parsed.is_active,
+      earnMode: parsed.earn_mode === 'PER_ORDER' ? LoyaltyEarnMode.PER_ORDER : LoyaltyEarnMode.PER_DOLLAR,
       earnRatePointsPerDollar: parsed.earn_rate_points_per_dollar,
-      redemptionRateCentsPerPoint: parsed.redemption_rate_cents_per_point,
-      minRedemptionPoints: parsed.min_redemption_points,
+      earnPointsPerOrder: parsed.earn_points_per_order,
+      rewards,
+      riskFlags,
     });
 
     return { ok: true, draft };
   }
 
-  /** Single-shot OpenRouter call. No streaming, no tools. */
   private async callLLM(apiKey: string, systemPrompt: string, userPrompt: string): Promise<string> {
     const signal = AbortSignal.timeout(COMPOSER_TIMEOUT_MS);
     const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -103,7 +156,7 @@ export class LoyaltyComposerService {
         // kimi-k2's OpenRouter providers don't support json_object response_format;
         // rely on the system prompt's JSON-only instruction and recover wrapped output.
         temperature: 0.2,
-        max_tokens: 512,
+        max_tokens: 1024,
       }),
       signal,
     });
@@ -139,38 +192,127 @@ export class LoyaltyComposerService {
     if (typeof obj.error === 'string') {
       return {
         error: obj.error,
-        suggestions: Array.isArray(obj.suggestions)
-          ? (obj.suggestions.filter((s) => typeof s === 'string') as string[])
-          : [],
+        suggestions: Array.isArray(obj.suggestions) ? obj.suggestions.filter((s) => typeof s === 'string') : [],
       };
     }
 
     if (
       typeof obj.name !== 'string' ||
       typeof obj.is_active !== 'boolean' ||
+      (obj.earn_mode !== 'PER_DOLLAR' && obj.earn_mode !== 'PER_ORDER') ||
       typeof obj.earn_rate_points_per_dollar !== 'number' ||
-      typeof obj.redemption_rate_cents_per_point !== 'number' ||
-      typeof obj.min_redemption_points !== 'number'
+      typeof obj.earn_points_per_order !== 'number' ||
+      !Array.isArray(obj.rewards)
     ) {
       return { error: this.fallbackError() };
+    }
+
+    for (const r of obj.rewards) {
+      if (
+        !r ||
+        typeof r !== 'object' ||
+        typeof (r as Record<string, unknown>).name !== 'string' ||
+        typeof (r as Record<string, unknown>).menu_item_id !== 'string' ||
+        typeof (r as Record<string, unknown>).point_cost !== 'number'
+      ) {
+        return { error: this.fallbackError() };
+      }
     }
 
     return obj as unknown as LLMSuccess;
   }
 
-  /** Server-side guardrails — defense against an LLM producing out-of-range values. */
-  private validate(v: LLMSuccess): string | null {
-    if (!v.name.trim()) return 'Program name cannot be empty.';
-    if (!Number.isInteger(v.earn_rate_points_per_dollar) || v.earn_rate_points_per_dollar < 0 || v.earn_rate_points_per_dollar > 100) {
-      return 'Earn rate must be 0–100 points per dollar.';
+  /**
+   * Server-side guardrails. The LLM produces structured output; this is the
+   * second line of defense — anything out of range, duplicates, or unknown
+   * menu item IDs bounces back as an error to the operator.
+   */
+  private validate(v: LLMSuccess, menuItemIds: Set<string>): { error: string; suggestions: string[] } | null {
+    if (!v.name.trim()) {
+      return { error: 'Program name cannot be empty.', suggestions: FALLBACK_SUGGESTIONS };
     }
-    if (!Number.isInteger(v.redemption_rate_cents_per_point) || v.redemption_rate_cents_per_point < 1 || v.redemption_rate_cents_per_point > 100) {
-      return 'Redemption value must be 1–100 cents per point.';
+    if (
+      !Number.isInteger(v.earn_rate_points_per_dollar) ||
+      v.earn_rate_points_per_dollar < 0 ||
+      v.earn_rate_points_per_dollar > 100
+    ) {
+      return { error: 'Earn rate must be 0–100 points per dollar.', suggestions: FALLBACK_SUGGESTIONS };
     }
-    if (!Number.isInteger(v.min_redemption_points) || v.min_redemption_points < 1 || v.min_redemption_points > 100000) {
-      return 'Minimum redemption must be between 1 and 100,000 points.';
+    if (!Number.isInteger(v.earn_points_per_order) || v.earn_points_per_order < 1 || v.earn_points_per_order > 1000) {
+      return { error: 'Earn-per-order must be between 1 and 1000 points.', suggestions: FALLBACK_SUGGESTIONS };
     }
+
+    const seenMenuItemIds = new Set<string>();
+    for (const r of v.rewards) {
+      if (!r.name.trim()) {
+        return { error: 'Every reward needs a name.', suggestions: FALLBACK_SUGGESTIONS };
+      }
+      if (!Number.isInteger(r.point_cost) || r.point_cost < 1) {
+        return { error: `Reward "${r.name}" needs a positive point cost.`, suggestions: FALLBACK_SUGGESTIONS };
+      }
+      if (!menuItemIds.has(r.menu_item_id)) {
+        return {
+          error: `Reward "${r.name}" references a menu item that's not on the menu.`,
+          suggestions: FALLBACK_SUGGESTIONS,
+        };
+      }
+      if (seenMenuItemIds.has(r.menu_item_id)) {
+        return {
+          error: `Reward "${r.name}" duplicates another reward for the same menu item.`,
+          suggestions: FALLBACK_SUGGESTIONS,
+        };
+      }
+      seenMenuItemIds.add(r.menu_item_id);
+    }
+
     return null;
+  }
+
+  /**
+   * Risk flags surface as amber chips on the draft card. None are blocking —
+   * operator can confirm anyway. Hard caps are deliberately avoided
+   * (RBAC + confirm steps + audit logs are the safety model).
+   */
+  private async computeRiskFlags(
+    organizationId: string,
+    parsed: LLMSuccess,
+    rewards: DraftReward[],
+  ): Promise<string[]> {
+    const flags: string[] = [];
+    if (rewards.length === 0) return flags;
+
+    const recentMedianSubtotalCents = await this.getMedianRecentSubtotalCents(organizationId);
+    const typicalSubtotalDollars = Math.max(1, Math.floor(recentMedianSubtotalCents / 100));
+
+    const pointsPerTypicalOrder =
+      parsed.earn_mode === 'PER_ORDER'
+        ? parsed.earn_points_per_order
+        : typicalSubtotalDollars * parsed.earn_rate_points_per_dollar;
+
+    for (const r of rewards) {
+      if (pointsPerTypicalOrder > 0 && r.pointCost <= pointsPerTypicalOrder) {
+        flags.push(
+          `"${r.name}" is redeemable in one typical order (~${typicalSubtotalDollars} subtotal). Customers will redeem on first visit.`,
+        );
+      }
+      if (r.pointCost > 50_000) {
+        flags.push(`"${r.name}" costs ${r.pointCost.toLocaleString()} pts — likely a typo.`);
+      }
+    }
+
+    return flags;
+  }
+
+  private async getMedianRecentSubtotalCents(organizationId: string): Promise<number> {
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const orders = await this.prisma.order.findMany({
+      where: { restaurant: { organizationId }, status: 'DELIVERED', createdAt: { gte: since } },
+      select: { subtotalInCents: true },
+      take: 200,
+    });
+    if (orders.length === 0) return FALLBACK_SUBTOTAL_CENTS;
+    const sorted = orders.map((o) => o.subtotalInCents).sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
   }
 
   private fallbackError(): string {

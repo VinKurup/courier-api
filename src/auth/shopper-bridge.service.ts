@@ -76,7 +76,10 @@ export class ShopperBridgeService {
    * baked into the handoff payload — this prevents a stolen handoff from
    * being redeemed at a different tenant.
    */
-  async redeemHandoff(token: string, requestOrigin: string | undefined): Promise<{
+  async redeemHandoff(
+    token: string,
+    requestOrigin: string | undefined,
+  ): Promise<{
     sessionId: string;
     session: BridgeSession;
   }> {
@@ -88,9 +91,7 @@ export class ShopperBridgeService {
     await this.cache.del(HANDOFF_PREFIX + token);
 
     if (!requestOrigin || requestOrigin !== payload.tenantOrigin) {
-      this.logger.warn(
-        `Handoff origin mismatch: payload=${payload.tenantOrigin} actual=${requestOrigin}`,
-      );
+      this.logger.warn(`Handoff origin mismatch: payload=${payload.tenantOrigin} actual=${requestOrigin}`);
       throw new UnauthorizedException('Origin mismatch');
     }
 

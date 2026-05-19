@@ -1,10 +1,4 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  Inject,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { randomBytes } from 'node:crypto';
@@ -104,9 +98,7 @@ export class OperatingExceptionsComposerService {
           reason: true,
         },
       }),
-      input.priorDraftId
-        ? this.getDraft(input.priorDraftId, organizationId)
-        : Promise.resolve(null),
+      input.priorDraftId ? this.getDraft(input.priorDraftId, organizationId) : Promise.resolve(null),
     ]);
 
     const todayIso = this.todayInTz(restaurant.timezone);
@@ -155,7 +147,7 @@ export class OperatingExceptionsComposerService {
       if (!parsed.open_time || !parsed.close_time) {
         return {
           ok: false,
-          error: "I need both an open and close time for a partial-day exception.",
+          error: 'I need both an open and close time for a partial-day exception.',
           suggestions: ['Open at noon Friday', 'Closing 5pm Friday for a private event'],
         };
       }
@@ -171,8 +163,8 @@ export class OperatingExceptionsComposerService {
     const draft = await this.createDraft(organizationId, restaurant.id, {
       date: parsed.date,
       isClosed: parsed.is_closed,
-      openTime: parsed.is_closed ? null : parsed.open_time ?? null,
-      closeTime: parsed.is_closed ? null : parsed.close_time ?? null,
+      openTime: parsed.is_closed ? null : (parsed.open_time ?? null),
+      closeTime: parsed.is_closed ? null : (parsed.close_time ?? null),
       reason: parsed.reason ?? null,
     });
 
@@ -192,17 +184,13 @@ export class OperatingExceptionsComposerService {
     const draft = await this.getDraft(draftId, organizationId);
     if (!draft) throw new NotFoundException('Draft not found or expired');
 
-    const result = await this.restaurantsService.createOperatingException(
-      draft.restaurantId,
-      organizationId,
-      {
-        date: draft.date,
-        isClosed: draft.isClosed,
-        openTime: draft.openTime ?? undefined,
-        closeTime: draft.closeTime ?? undefined,
-        reason: draft.reason ?? undefined,
-      },
-    );
+    const result = await this.restaurantsService.createOperatingException(draft.restaurantId, organizationId, {
+      date: draft.date,
+      isClosed: draft.isClosed,
+      openTime: draft.openTime ?? undefined,
+      closeTime: draft.closeTime ?? undefined,
+      reason: draft.reason ?? undefined,
+    });
     await this.cache.del(DRAFT_KEY_PREFIX + draftId);
     return result;
   }
@@ -303,9 +291,7 @@ export class OperatingExceptionsComposerService {
     if (typeof obj.error === 'string') {
       return {
         error: obj.error,
-        suggestions: Array.isArray(obj.suggestions)
-          ? (obj.suggestions.filter((s) => typeof s === 'string') as string[])
-          : [],
+        suggestions: Array.isArray(obj.suggestions) ? obj.suggestions.filter((s) => typeof s === 'string') : [],
       };
     }
 
@@ -319,7 +305,11 @@ export class OperatingExceptionsComposerService {
   private fallbackError(): LLMError {
     return {
       error: "I couldn't turn that into an exception. Could you say it a different way?",
-      suggestions: ['Closed Dec 25 for Christmas', "Canada Day, we're closed", 'Closing 5pm Friday for a private event'],
+      suggestions: [
+        'Closed Dec 25 for Christmas',
+        "Canada Day, we're closed",
+        'Closing 5pm Friday for a private event',
+      ],
     };
   }
 

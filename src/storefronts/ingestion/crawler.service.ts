@@ -70,19 +70,9 @@ const STRONG_DECL_PATTERNS = [
  * they're on a page-level selector (body, html, :root, [data-section-theme])
  * but too noisy when on a utility class. Only kept under SCOPED_SELECTORS.
  */
-const SCOPED_DECL_PATTERNS = [
-  /^background-color\s*:/i,
-  /^background\s*:\s*(?:#|rgb|hsl|var\()/i,
-  /^color\s*:/i,
-];
+const SCOPED_DECL_PATTERNS = [/^background-color\s*:/i, /^background\s*:\s*(?:#|rgb|hsl|var\()/i, /^color\s*:/i];
 
-const SCOPED_SELECTOR_PATTERNS = [
-  /^:root\b/,
-  /^html\b/,
-  /^body\b/,
-  /^\[data-section-theme/,
-];
-
+const SCOPED_SELECTOR_PATTERNS = [/^:root\b/, /^html\b/, /^body\b/, /^\[data-section-theme/];
 
 // Used as a *tiebreaker* during ranking, not a filter. We let the extractor
 // decide what's actually useful; this just orders candidates so the most
@@ -91,7 +81,8 @@ const RELEVANT_PATH_RE = /(about|menu|food|contact|hours|location|visit|reservat
 
 // Pages whose path obviously isn't useful for a storefront. Stripped during
 // ranking so they don't crowd out real pages.
-const SKIP_PATH_RE = /\/(blog|news|press|careers?|jobs?|privacy|terms|legal|sitemap|cart|checkout|account|login|signin|signup|register)(\/|$)/i;
+const SKIP_PATH_RE =
+  /\/(blog|news|press|careers?|jobs?|privacy|terms|legal|sitemap|cart|checkout|account|login|signin|signup|register)(\/|$)/i;
 
 const ASSET_EXT_RE = /\.(pdf|jpg|jpeg|png|webp|gif|svg|mp4|zip|css|js|xml|ico|woff2?|ttf)$/i;
 
@@ -126,16 +117,13 @@ export class CrawlerService {
     });
     const homepageLinks = this.collectHomepageLinks(home.url, home.html);
 
-    const candidatePool =
-      sitemapUrls && sitemapUrls.length > 0 ? sitemapUrls : homepageLinks;
+    const candidatePool = sitemapUrls && sitemapUrls.length > 0 ? sitemapUrls : homepageLinks;
 
     const ranked = this.rankCandidates(home.url, candidatePool);
     const chosen = ranked.slice(0, MAX_PAGES - 1);
 
     if (sitemapUrls) {
-      this.logger.log(
-        `Crawl: sitemap yielded ${sitemapUrls.length} URLs, crawling ${chosen.length} after rank/clamp`,
-      );
+      this.logger.log(`Crawl: sitemap yielded ${sitemapUrls.length} URLs, crawling ${chosen.length} after rank/clamp`);
     } else {
       this.logger.log(
         `Crawl: no sitemap, homepage yielded ${homepageLinks.length} links, crawling ${chosen.length} after rank/clamp`,
@@ -151,9 +139,7 @@ export class CrawlerService {
       ),
     );
 
-    const parsed = [home, ...subPages.filter((p): p is FetchedPage => p !== null)].map((p) =>
-      this.parse(p),
-    );
+    const parsed = [home, ...subPages.filter((p): p is FetchedPage => p !== null)].map((p) => this.parse(p));
 
     // Forward the homepage's <head> content + filtered external stylesheets
     // to the LLM so it can infer brand colors and fonts. Many CMSes (Squarespace,
@@ -161,12 +147,10 @@ export class CrawlerService {
     // isn't enough. We fetch the linked stylesheets and keep just the rule
     // blocks that typically carry theme tokens.
     const inlineSignals = this.extractThemeSignals(home.html);
-    const externalCss = await this.fetchAndFilterExternalCss(home.url, home.html).catch(
-      (err) => {
-        this.logger.debug(`External CSS fetch failed: ${(err as Error).message}`);
-        return '';
-      },
-    );
+    const externalCss = await this.fetchAndFilterExternalCss(home.url, home.html).catch((err) => {
+      this.logger.debug(`External CSS fetch failed: ${(err as Error).message}`);
+      return '';
+    });
     parsed[0].themeSignals = this.composeThemeSignals(inlineSignals, externalCss);
 
     return parsed;
@@ -190,9 +174,7 @@ export class CrawlerService {
       parts.push(headHtml);
     }
     const joined = parts.join('\n');
-    return joined.length > MAX_THEME_SIGNAL_CHARS
-      ? joined.slice(0, MAX_THEME_SIGNAL_CHARS)
-      : joined;
+    return joined.length > MAX_THEME_SIGNAL_CHARS ? joined.slice(0, MAX_THEME_SIGNAL_CHARS) : joined;
   }
 
   /**
@@ -266,11 +248,9 @@ export class CrawlerService {
     $('head meta[name="theme-color"], head meta[property="og:theme"]').each((_, el) => {
       parts.push($.html(el));
     });
-    $('head link[rel="stylesheet"], head link[rel="icon"], head link[rel="preload"][as="font"]').each(
-      (_, el) => {
-        parts.push($.html(el));
-      },
-    );
+    $('head link[rel="stylesheet"], head link[rel="icon"], head link[rel="preload"][as="font"]').each((_, el) => {
+      parts.push($.html(el));
+    });
     $('head style').each((_, el) => {
       parts.push($.html(el));
     });
@@ -278,9 +258,7 @@ export class CrawlerService {
     const bodyClass = body.attr('class');
     const bodyStyle = body.attr('style');
     if (bodyClass || bodyStyle) {
-      parts.push(
-        `<body${bodyClass ? ` class="${bodyClass}"` : ''}${bodyStyle ? ` style="${bodyStyle}"` : ''}>`,
-      );
+      parts.push(`<body${bodyClass ? ` class="${bodyClass}"` : ''}${bodyStyle ? ` style="${bodyStyle}"` : ''}>`);
     }
 
     return parts.join('\n');
@@ -360,11 +338,7 @@ export class CrawlerService {
    * sitemapindex (pointers to nested sitemaps). Recurses up to
    * MAX_SITEMAP_INDEX_DEPTH levels for sitemapindex documents.
    */
-  private async collectSitemap(
-    sitemapUrl: string,
-    depth: number,
-    host: string,
-  ): Promise<string[]> {
+  private async collectSitemap(sitemapUrl: string, depth: number, host: string): Promise<string[]> {
     if (depth > MAX_SITEMAP_INDEX_DEPTH) return [];
     const body = await this.fetchText(sitemapUrl).catch(() => null);
     if (!body) return [];
@@ -596,7 +570,6 @@ function isScopedSelector(selector: string): boolean {
   return false;
 }
 
-
 /**
  * Common lazy-load image attributes used across CMSes and frameworks.
  * `src` is the standard fallback; the others are how Squarespace, Wix,
@@ -626,10 +599,7 @@ const SRCSET_ATTRS = ['srcset', 'data-srcset', 'data-lazy-srcset'] as const;
  *   - Include the og:image meta as a likely hero candidate.
  *   - Skip data: URIs (inline base64 SVG icons, tracking pixels).
  */
-function collectImageUrls(
-  $: cheerio.CheerioAPI,
-  baseUrl: string,
-): string[] {
+function collectImageUrls($: cheerio.CheerioAPI, baseUrl: string): string[] {
   const out = new Set<string>();
 
   const addCandidate = (raw: string | undefined) => {

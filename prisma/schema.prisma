@@ -293,6 +293,7 @@ model MenuItem {
   categories     MenuCategoryItem[]
   modifierGroups MenuItemModifierGroup[]
   orderItems     OrderItem[]
+  loyaltyRewards LoyaltyReward[]
 
   @@unique([organizationId, externalId])
   @@index([organizationId])
@@ -722,19 +723,50 @@ model CouponUsage {
 
 // ─── Loyalty ────────────────────────────────────────────────────────────────
 
+enum LoyaltyEarnMode {
+  PER_DOLLAR // points = floor(subtotalDollars) * earnRatePointsPerDollar
+  PER_ORDER  // points = earnPointsPerOrder (flat per delivered order)
+}
+
 // Per-organization loyalty program config. 1:1 with Organization. Created
 // lazily — orgs without a row have no active program.
 model LoyaltyProgram {
-  id                          String       @id @default(cuid())
-  organizationId              String       @unique
-  organization                Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  name                        String       @default("Rewards")
-  isActive                    Boolean      @default(false)
-  earnRatePointsPerDollar     Int          @default(1) // points awarded per $1 of subtotal
-  redemptionRateCentsPerPoint Int          @default(1) // 1 = 100 pts → $1; 5 = 100 pts → $5
-  minRedemptionPoints         Int          @default(100)
-  updatedAt                   DateTime     @updatedAt @db.Timestamptz
-  createdAt                   DateTime     @default(now()) @db.Timestamptz
+  id                      String          @id @default(cuid())
+  organizationId          String          @unique
+  organization            Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name                    String          @default("Rewards")
+  isActive                Boolean         @default(false)
+  earnMode                LoyaltyEarnMode @default(PER_DOLLAR)
+  earnRatePointsPerDollar Int             @default(1) // used when earnMode = PER_DOLLAR
+  earnPointsPerOrder      Int             @default(10) // used when earnMode = PER_ORDER
+  updatedAt               DateTime        @updatedAt @db.Timestamptz
+  createdAt               DateTime        @default(now()) @db.Timestamptz
+
+  rewards LoyaltyReward[]
+}
+
+// Discrete redeemable reward — points → one specific menu item, free. v1 is
+// free menu items only; $-off / %-off / free-delivery rewards live in the
+// Coupon product. Name is denormalized from MenuItem at creation so operators
+// can override marketing copy (e.g. "Free fries" for item "Hand-cut fries").
+// menuItem.imageUrl is looked up live, not snapshotted.
+model LoyaltyReward {
+  id         String         @id @default(cuid())
+  programId  String
+  program    LoyaltyProgram @relation(fields: [programId], references: [id], onDelete: Cascade)
+  name       String
+  menuItemId String?
+  menuItem   MenuItem?      @relation(fields: [menuItemId], references: [id], onDelete: SetNull)
+  pointCost  Int
+  isActive   Boolean        @default(true)
+  sortOrder  Int            @default(0)
+  updatedAt  DateTime       @updatedAt @db.Timestamptz
+  createdAt  DateTime       @default(now()) @db.Timestamptz
+
+  loyaltyTransactions LoyaltyTransaction[]
+
+  @@index([programId, sortOrder])
+  @@index([menuItemId])
 }
 
 enum LoyaltyTransactionReason {
@@ -753,11 +785,14 @@ model LoyaltyTransaction {
   reason     LoyaltyTransactionReason
   orderId    String?
   order      Order?                   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  rewardId   String?
+  reward     LoyaltyReward?           @relation(fields: [rewardId], references: [id], onDelete: SetNull)
   note       String?
   createdAt  DateTime                 @default(now()) @db.Timestamptz
 
   @@index([customerId])
   @@index([orderId])
+  @@index([rewardId])
 }
 
 // ─── Storefront ─────────────────────────────────────────────────────────────
@@ -836,6 +871,13 @@ model Storefront {
   seoDescription           String?
   faviconUrl               String?
   isLive                   Boolean      @default(false)
+  // Unpublished content edits. Shape: { theme?, sections?, header?, footer?,
+  // seoTitle?, seoDescription?, faviconUrl? }. When non-null, the operator
+  // dashboard shows "Unpublished changes" and Publish/Discard. Customers
+  // never see this column. Settings (subdomain, customDomain, isLive,
+  // storefrontMode) bypass the draft and update published directly.
+  draft                    Json?
+  draftUpdatedAt           DateTime?    @db.Timestamptz
   // 'full': section-based marketing page at /; ordering at /menu.
   // 'ordering_only': / redirects to /menu — restaurant keeps their existing
   // marketing site and links here for ordering. Agent's UpdateStorefront tool

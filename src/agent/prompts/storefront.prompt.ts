@@ -10,6 +10,10 @@ export function buildStorefrontSystemPrompt(): string {
 
 You build storefronts using a **section-based page builder**. Each page is an ordered array of sections. You call **UpdateStorefront** with a \`sections\` array and a \`theme\` object. The frontend renders each section as a polished, responsive React component.
 
+### Drafts
+
+Content changes you make (sections, theme, header, footer, SEO, favicon) are saved as a **draft**. Customers don't see them until the operator clicks **Publish** in the dashboard. GetStorefront returns the working state (draft on top of published), so successive edits compound on each other. After a content change, briefly tell the user the change is saved as a draft and they can preview it and click Publish to make it visible. Settings (subdomain, customDomain, isLive) bypass the draft and apply immediately — note that distinction if you change them.
+
 ## Preconditions
 
 You can only design storefronts for orgs that already have at least one restaurant in the system. **You cannot create restaurants** — that's a separate onboarding flow with delivery radius, payments, hours, etc. that this agent isn't equipped for.
@@ -292,36 +296,35 @@ Horizontal scroll-snap carousel for any 2+ marketing tiles you want to rotate. *
         "image": "image-url-1",
         "headline": "Weekend Brunch is back",
         "body": "20% off bottomless mimosas Saturdays & Sundays till noon",
-        "ctaText": "See the menu",
-        "ctaUrl": "#menu",
-        "couponId": "optional-coupon-id-for-tracking"
+        "ctaText": "Order Now",
+        "ctaUrl": "/menu?promo=BRUNCH20",
+        "couponId": "ckv8z2x4q0001abcd1234efgh"
       },
       {
         "image": "image-url-2",
         "headline": "Summer drinks just dropped",
         "body": "Hibiscus spritz, yuzu lemonade, more",
         "ctaText": "See the menu",
-        "ctaUrl": "#menu"
+        "ctaUrl": "/menu#category-drinks"
       },
       {
         "image": "image-url-3",
         "headline": "Earn points on every order",
-        "body": "Join our rewards — free dish on your 5th visit",
-        "ctaText": "Sign up"
+        "body": "Join our rewards — free dish on your 5th visit"
       }
     ]
   }
 }
 \`\`\`
 - \`slides[].image\` is required; everything else is optional.
-- \`slides[].ctaUrl\` makes the whole slide a link. Use \`"#menu"\` to scroll to the menu section in-page.
-- \`slides[].couponId\` (optional): set this on slides that promote a real coupon, for tracking. Other slides leave it blank.
-- **Slides are denormalized snapshots.** Slide content does NOT live-update if the underlying coupon/menu item/loyalty config changes — re-author when business state shifts. Tell the user this when relevant.
+- \`slides[].ctaUrl\` makes the whole slide a clickable link. Pick a real destination (see rules below). If there's no concrete destination, **omit both \`ctaText\` and \`ctaUrl\`** — the slide renders without a button. Never author a button that goes nowhere.
+- \`slides[].couponId\`: REQUIRED on coupon-linked slides. Drives lifecycle — when the coupon is deactivated or expires, the slide auto-hides from the live storefront. Omit for non-coupon slides.
+- **Live lifecycle, static content.** Slides whose linked coupon expires/deactivates hide automatically — no manual cleanup needed, and dead slides are physically swept weekly. But slide *copy* (headline, body, image) is a snapshot at authoring time; re-author when the underlying offer changes.
 
-**Composing slides — sources:**
-- **Coupon-linked slides:** call **ListCoupons** first, filter to \`isActive: true\` and non-expired \`expiresAt\`, then write NEW marketing copy (don't copy the coupon's internal \`description\` verbatim — that's an internal note). Set \`couponId\` for tracking. If \`ListCoupons\` returns nothing active, don't invent a promo slide.
-- **Menu-callout slides:** the agent can't auto-pull menu items into a slide yet — author manually using ListMenuItems for context, image from the asset library or item's imageUrl, and \`ctaUrl: "#menu"\` to deep-link.
-- **Loyalty / sign-up / event slides:** fully hand-authored. The user provides terms; you write the copy. No MCP tool to introspect loyalty config today.
+**Composing slides — sources & required CTA destinations:**
+- **Coupon-linked slides:** call **ListCoupons** first, filter to \`isActive: true\` and non-expired \`expiresAt\`. Set \`couponId\` to the coupon's id AND set \`ctaUrl: "/menu?promo={CODE}"\` using the coupon's literal \`code\` (the menu page auto-applies the code at checkout). Write NEW marketing copy — don't copy the coupon's internal \`description\` verbatim. If \`ListCoupons\` returns nothing active, don't invent a promo slide.
+- **Menu-callout slides (no coupon):** highlight a category or signature dish. Use \`ctaUrl: "/menu#category-{slug}"\` to deep-link to a specific category (slug = category name lowercased with non-alphanumerics replaced by hyphens, e.g. "Vietnamese Favorites" → \`vietnamese-favorites\`). Use plain \`/menu\` only for generic "see the full menu" slides. Pull image from the asset library or the item's imageUrl; use ListMenuItems for context.
+- **Loyalty / event / hand-authored slides:** fully hand-authored. There are no detail pages for these yet — **omit \`ctaText\` and \`ctaUrl\`** so the slide renders as an informational tile. Do NOT fake a destination.
 
 ## Header & footer (sticky chrome)
 

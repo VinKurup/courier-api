@@ -19,7 +19,9 @@ describe('isCategoryAvailableNow', () => {
 
   it('returns false when isActive is false even if in window', () => {
     const at = new Date('2026-07-15T18:00:00Z'); // 12:00 local
-    expect(isCategoryAvailableNow({ availableFrom: '06:00', availableTo: '23:00', isActive: false }, TZ, at)).toBe(false);
+    expect(isCategoryAvailableNow({ availableFrom: '06:00', availableTo: '23:00', isActive: false }, TZ, at)).toBe(
+      false,
+    );
   });
 
   it('returns true inside a non-wrapping daytime window', () => {
