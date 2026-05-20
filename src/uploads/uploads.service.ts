@@ -1,6 +1,8 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import probe from 'probe-image-size';
+import { Prisma } from 'src/generated/prisma/client';
+import { PrismaService } from 'src/prisma/prisma.service';
 import { StorageService } from 'src/storage/storage.service';
 
 const MAX_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -32,14 +34,27 @@ export interface UploadedImage {
 export class UploadsService {
   private readonly logger = new Logger(UploadsService.name);
 
-  constructor(private readonly storage: StorageService) {}
+  constructor(
+    private readonly storage: StorageService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   /**
    * Upload a buffer (e.g. a multer-parsed file) to the storefront image bucket
    * scoped to an org. Probes the buffer for intrinsic width/height so the
    * renderer can lay images out by their natural aspect ratio.
+   *
+   * By default, also creates a `StorefrontAsset` row so the image shows up in
+   * the operator's gallery and is reusable across menu + storefront chats.
+   * Pass `skipAssetRow: true` from callers that manage their own asset rows
+   * (the site-ingestion pipeline).
    */
-  async uploadBuffer(orgId: string, buffer: Buffer, mimeType: string): Promise<UploadedImage> {
+  async uploadBuffer(
+    orgId: string,
+    buffer: Buffer,
+    mimeType: string,
+    opts: { skipAssetRow?: boolean; contextHint?: string } = {},
+  ): Promise<UploadedImage> {
     if (buffer.length > MAX_BYTES) {
       throw new BadRequestException('Image must be under 5 MB');
     }
@@ -50,13 +65,17 @@ export class UploadsService {
     const fileName = `storefront/${orgId}/${randomUUID()}.${ext}`;
     const dims = this.probeDimensions(buffer);
     const url = await this.storage.upload(BUCKET, fileName, buffer, mimeType);
+    if (!opts.skipAssetRow) {
+      await this.persistImageAsset(orgId, { url, width: dims?.width, height: dims?.height, mimeType }, opts.contextHint ?? 'uploaded');
+    }
     return { url, width: dims?.width, height: dims?.height, mimeType };
   }
 
   /**
    * Upload a menu-source file (image or PDF) — used to bootstrap a menu via
    * the IngestMenuFrom* tools. Returns the public URL the agent passes back
-   * to the ingestion service.
+   * to the ingestion service. Image menu sources are also persisted to the
+   * gallery (PDFs are not — they're OCR inputs, not display assets).
    */
   async uploadMenuSource(orgId: string, buffer: Buffer, mimeType: string): Promise<string> {
     if (!ALLOWED_MENU_SOURCE_MIMES.has(mimeType)) {
@@ -67,16 +86,26 @@ export class UploadsService {
     }
     const ext = MIME_TO_EXT[mimeType] ?? 'bin';
     const fileName = `menu-source/${orgId}/${randomUUID()}.${ext}`;
-    return this.storage.upload(BUCKET, fileName, buffer, mimeType);
+    const url = await this.storage.upload(BUCKET, fileName, buffer, mimeType);
+    if (mimeType !== 'application/pdf') {
+      const dims = this.probeDimensions(buffer);
+      await this.persistImageAsset(orgId, { url, width: dims?.width, height: dims?.height, mimeType }, 'menu source');
+    }
+    return url;
   }
 
   /**
    * Server-side fetch of a remote image URL → push to our bucket → return
    * canonical URL + dimensions. Used by the agent's UploadImageFromUrl tool
    * and by the site-ingestion pipeline so storefronts never reference
-   * third-party CDNs.
+   * third-party CDNs. The ingestion pipeline manages its own
+   * `StorefrontAsset` rows; pass `skipAssetRow: true` to avoid duplicates.
    */
-  async uploadFromUrl(orgId: string, sourceUrl: string): Promise<UploadedImage> {
+  async uploadFromUrl(
+    orgId: string,
+    sourceUrl: string,
+    opts: { skipAssetRow?: boolean; contextHint?: string } = {},
+  ): Promise<UploadedImage> {
     let parsed: URL;
     try {
       parsed = new URL(sourceUrl);
@@ -105,7 +134,37 @@ export class UploadsService {
     if (arrayBuf.byteLength > MAX_BYTES) {
       throw new BadRequestException('Image must be under 5 MB');
     }
-    return this.uploadBuffer(orgId, Buffer.from(arrayBuf), mimeType);
+    return this.uploadBuffer(orgId, Buffer.from(arrayBuf), mimeType, {
+      skipAssetRow: opts.skipAssetRow,
+      contextHint: opts.contextHint,
+    });
+  }
+
+  // Insert a StorefrontAsset row so the operator can pick this image from the
+  // gallery later. Best-effort: storage upload already succeeded, so don't
+  // block the response on a DB blip.
+  private async persistImageAsset(
+    orgId: string,
+    image: { url: string; width?: number; height?: number; mimeType: string },
+    contextHint: string,
+  ): Promise<void> {
+    try {
+      await this.prisma.storefrontAsset.create({
+        data: {
+          organizationId: orgId,
+          kind: 'IMAGE',
+          payload: {
+            url: image.url,
+            width: image.width,
+            height: image.height,
+            mimeType: image.mimeType,
+          } as Prisma.InputJsonValue,
+          contextHint,
+        },
+      });
+    } catch (err) {
+      this.logger.warn(`Failed to persist StorefrontAsset row for ${image.url}: ${(err as Error).message}`);
+    }
   }
 
   // Probe the buffer for intrinsic dimensions. Never throws — a probe miss

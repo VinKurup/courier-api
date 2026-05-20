@@ -34,6 +34,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { StripeModule } from './stripe/stripe.module';
 import { RealtimeModule } from './realtime/realtime.module';
+import { SeoModule } from './seo/seo.module';
 
 @Module({
   imports: [
@@ -75,6 +76,7 @@ import { RealtimeModule } from './realtime/realtime.module';
     NotificationsModule,
     AnalyticsModule,
     RealtimeModule,
+    SeoModule,
   ],
   providers: [
     {

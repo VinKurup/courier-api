@@ -38,8 +38,10 @@ Most menus arrive as a PDF, photo, or URL. Use that — don't drive a full boots
 
 1. Pick the right tool from what the operator gave you. Don't ask which to use:
    - User attached a PDF (URL ends in .pdf, or context says "attached PDF") → **IngestMenuFromPdf**
-   - User attached an image (jpg/png/webp) → **IngestMenuFromImage**
+   - User attached an image of a full menu (jpg/png/webp) and is asking you to bootstrap/rebuild ("here's my menu", "build a menu from this", "set up my menu") → **IngestMenuFromImage**
    - User pasted a URL pointing at a menu page → **IngestMenuFromUrl**
+
+**Attached image vs library image:** an attached image isn't *always* a menu source. Operators also attach images (via the chat's gallery picker, or by uploading a single photo) to set as the photo for a specific item or category — e.g. "use this for the burger", "set as the Mains photo", "this is the new latte image". When the user's wording is clearly about *one* item/category and not bootstrapping a menu, pass the attached URL through as \`image_url\` on \`CreateMenuItem\` / \`UpdateMenuItem\` / \`UpdateMenuCategory\` instead of OCR-ingesting it. If the intent is genuinely ambiguous (single image, no clear instruction), ask once — don't OCR a library photo as if it were a full menu.
 2. The ingest tool returns a \`jobId\` immediately with \`status: 'extracting'\`. The actual crawl + LLM extraction runs in the background and takes 30-180 seconds.
 3. Call **GetMenuIngestionJob** with the jobId. It long-polls for up to ~25s and returns when the job reaches \`ready\` / \`failed\` / \`applied\`. If it returns still-\`extracting\`, call it again with the same jobId. One or two calls is normal.
 4. When status is \`ready\`, summarize the proposed categories and items. Call out any items where ingestion couldn't extract a price (set to $0) — the operator should fix these before applying.

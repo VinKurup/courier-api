@@ -4,7 +4,7 @@ import { ReservationSource } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { ReservationsService } from './reservations.service';
 import { AvailabilityService } from './availability.service';
-import { CreateReservationDto } from './dto/create-reservation.dto';
+import { CreatePublicReservationDto } from './dto/create-reservation.dto';
 import { AvailabilityQueryDto } from './dto/availability-query.dto';
 
 /**
@@ -29,7 +29,7 @@ export class PublicReservationsController {
 
   @Post('reservations')
   @Public()
-  async book(@Param('slug') slug: string, @Body() dto: CreateReservationDto) {
+  async book(@Param('slug') slug: string, @Body() dto: CreatePublicReservationDto) {
     const restaurant = await this.findBookableBySlug(slug);
     return this.reservations.create(restaurant.id, dto, ReservationSource.STOREFRONT, {
       enforceAcceptsReservations: true,

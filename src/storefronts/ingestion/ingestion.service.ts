@@ -274,7 +274,9 @@ export class IngestionService {
     url: string,
   ): Promise<{ url: string; width?: number; height?: number } | undefined> {
     try {
-      const result = await this.uploads.uploadFromUrl(orgId, url);
+      // skipAssetRow: the ingestion pipeline writes its own StorefrontAsset
+      // rows with sourceUrl/sourcePage/contextHint already populated.
+      const result = await this.uploads.uploadFromUrl(orgId, url, { skipAssetRow: true });
       return { url: result.url, width: result.width, height: result.height };
     } catch (err) {
       this.logger.warn(`Image rehost failed for ${url}: ${(err as Error).message}`);
