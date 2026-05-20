@@ -5,6 +5,7 @@ import { CreateReservationDto } from './dto/create-reservation.dto';
 import { UpdateReservationDto } from './dto/update-reservation.dto';
 import { AvailabilityService } from './availability.service';
 import { EmailService } from 'src/notifications/email.service';
+import { RealtimeService } from 'src/realtime/realtime.service';
 
 @Injectable()
 export class ReservationsService {
@@ -12,6 +13,7 @@ export class ReservationsService {
     private prisma: PrismaService,
     private availability: AvailabilityService,
     private email: EmailService,
+    private realtime: RealtimeService,
   ) {}
 
   /**
@@ -102,6 +104,7 @@ export class ReservationsService {
         // outage or Redis hiccup can't roll the booking back.
         await this.email.sendReservationConfirmed(reservation.id);
         await this.email.scheduleReservationReminder(reservation.id, reservation.reservedAt);
+        await this.realtime.emitReservationNew(reservation.id);
         return reservation;
       });
   }

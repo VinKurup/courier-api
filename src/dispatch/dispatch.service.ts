@@ -10,6 +10,7 @@ import { UberDirectService } from 'src/uber-direct/uber-direct.service';
 import { EmailService } from 'src/notifications/email.service';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
 import { CouponRedemptionService } from 'src/coupons/coupon-redemption.service';
+import { RealtimeService } from 'src/realtime/realtime.service';
 
 /**
  * Active courier provider, selected at boot via `COURIER_PROVIDER` env var.
@@ -47,6 +48,7 @@ export class DispatchService {
     private email: EmailService,
     private loyalty: LoyaltyService,
     private couponRedemption: CouponRedemptionService,
+    private realtime: RealtimeService,
     @InjectQueue(DISPATCH_QUEUE) private dispatchQueue: Queue,
   ) {
     const raw = (process.env.COURIER_PROVIDER ?? 'doordash').toLowerCase();
@@ -333,6 +335,7 @@ export class DispatchService {
       );
     }
     await this.email.sendOrderConfirmed(orderId);
+    await this.realtime.emitOrderNew(orderId);
   }
 
   /**
@@ -470,6 +473,7 @@ export class DispatchService {
           `Order ${order.id} cancelled — ${this.courierProvider} rejected delivery: ${(err as Error).message}`,
         );
         await this.email.sendOrderCancelled(order.id);
+        await this.realtime.emitOrderCancelledById(order.id);
         return;
       }
       throw err;

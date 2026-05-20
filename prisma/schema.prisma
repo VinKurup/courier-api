@@ -455,12 +455,17 @@ model Order {
   createdAt          DateTime  @default(now()) @db.Timestamptz
   updatedAt          DateTime  @updatedAt @db.Timestamptz
 
+  // Operator awareness — orthogonal to status. Null until first operator acks.
+  acknowledgedAt DateTime? @db.Timestamptz
+  acknowledgedBy String? // Operator.id; non-FK to keep coupling loose
+
   items               OrderItem[]
   couponUsages        CouponUsage[]
   loyaltyTransactions LoyaltyTransaction[]
 
   @@unique([restaurantId, orderNumber])
   @@index([restaurantId])
+  @@index([restaurantId, acknowledgedAt])
   @@index([customerId])
   @@index([status])
   @@index([createdAt])
@@ -662,12 +667,17 @@ model Reservation {
   seatedAt           DateTime?         @db.Timestamptz
   completedAt        DateTime?         @db.Timestamptz
 
+  // Operator awareness — null until first operator acks the reservation.
+  acknowledgedAt DateTime? @db.Timestamptz
+  acknowledgedBy String? // Operator.id; non-FK to keep coupling loose
+
   createdAt DateTime @default(now()) @db.Timestamptz
   updatedAt DateTime @updatedAt @db.Timestamptz
 
   @@index([restaurantId, reservedAt])
   @@index([customerId])
   @@index([organizationId])
+  @@index([organizationId, acknowledgedAt])
   @@index([status])
 }
 

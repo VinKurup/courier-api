@@ -33,6 +33,7 @@ import { OperatingExceptionsModule } from './operating-exceptions/operating-exce
 import { NotificationsModule } from './notifications/notifications.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { StripeModule } from './stripe/stripe.module';
+import { RealtimeModule } from './realtime/realtime.module';
 
 @Module({
   imports: [
@@ -73,6 +74,7 @@ import { StripeModule } from './stripe/stripe.module';
     OperatingExceptionsModule,
     NotificationsModule,
     AnalyticsModule,
+    RealtimeModule,
   ],
   providers: [
     {

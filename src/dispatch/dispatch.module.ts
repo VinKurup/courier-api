@@ -11,6 +11,7 @@ import { AuthModule } from 'src/auth/auth.module';
 import { NotificationsModule } from 'src/notifications/notifications.module';
 import { LoyaltyModule } from 'src/loyalty/loyalty.module';
 import { CouponsModule } from 'src/coupons/coupons.module';
+import { RealtimeModule } from 'src/realtime/realtime.module';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { CouponsModule } from 'src/coupons/coupons.module';
     NotificationsModule,
     LoyaltyModule,
     CouponsModule,
+    RealtimeModule,
   ],
   controllers: [DispatchController],
   providers: [DispatchService, DispatchProcessor],
