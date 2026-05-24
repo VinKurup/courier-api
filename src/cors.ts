@@ -18,8 +18,9 @@ const logger = new Logger('CORS');
 export function buildCorsOriginChecker(prisma: PrismaService) {
   const baseDomain = process.env.STOREFRONT_BASE_DOMAIN ?? 'runyourtable.com';
   const escapedBase = baseDomain.replace(/\./g, '\\.');
-  // Allow `<sub>.runyourtable.com[:port]` (port for dev/preview setups).
-  const subdomainPattern = new RegExp(`^https?://[\\w-]+\\.${escapedBase}(:\\d+)?$`);
+  // Allow the apex (`runyourtable.com`) and any subdomain (`<sub>.runyourtable.com`),
+  // with optional port for dev/preview setups.
+  const subdomainPattern = new RegExp(`^https?://([\\w-]+\\.)?${escapedBase}(:\\d+)?$`);
   // Dev-only: any `<sub>.localhost[:port]`. macOS/most browsers resolve
   // `*.localhost` to 127.0.0.1 automatically, so this is the lowest-friction
   // way to exercise subdomain routing locally — no hosts file edit required.

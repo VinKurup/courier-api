@@ -166,17 +166,20 @@ export class PaymentsService {
 
     // ONLINE: create PaymentIntent using the server-validated total (the order's
     // total may differ from dto.totalInCents if a coupon was applied).
-    const paymentIntent = await this.stripe.paymentIntents.create({
-      amount: order.totalInCents,
-      currency: 'cad',
-      automatic_payment_methods: { enabled: true },
-      metadata: { orderId: order.id },
-      receipt_email: dto.customerEmail ?? undefined,
-      // V1: zero platform fee. Restaurant gets the full charge (minus Stripe fees).
-      transfer_data: {
-        destination: restaurant.organization.stripeConnectAccountId!,
+    const paymentIntent = await this.stripe.paymentIntents.create(
+      {
+        amount: order.totalInCents,
+        currency: 'cad',
+        automatic_payment_methods: { enabled: true },
+        metadata: { orderId: order.id },
+        receipt_email: dto.customerEmail ?? undefined,
+        // V1: zero platform fee. Restaurant gets the full charge (minus Stripe fees).
+        transfer_data: {
+          destination: restaurant.organization.stripeConnectAccountId!,
+        },
       },
-    });
+      { idempotencyKey: `pi-create-${order.id}` },
+    );
 
     await this.prisma.order.update({
       where: { id: order.id },
