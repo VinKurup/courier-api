@@ -2,10 +2,23 @@ import { Controller, Get, NotFoundException, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { Public } from 'src/auth/public.decorator';
 import { StorefrontsService } from './storefronts.service';
+import { listFontCatalog } from './fonts/font-catalog';
 
 @Controller('storefronts')
 export class StorefrontsController {
   constructor(private readonly storefronts: StorefrontsService) {}
+
+  /**
+   * Public: the platform font palette — every family the storefront can
+   * actually render, with its source (Google / Fontshare) and category. The
+   * operator builder lists these as the "available fonts" an operator can pick
+   * when their imported font isn't renderable. Static; safe to cache.
+   */
+  @Get('fonts')
+  @Public()
+  fonts() {
+    return { fonts: listFontCatalog() };
+  }
 
   /**
    * Public: resolve a storefront by its public hostname.

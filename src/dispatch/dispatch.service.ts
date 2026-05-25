@@ -11,6 +11,7 @@ import { EmailService } from 'src/notifications/email.service';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
 import { CouponRedemptionService } from 'src/coupons/coupon-redemption.service';
 import { RealtimeService } from 'src/realtime/realtime.service';
+import { computeTaxInCents, taxRateForRestaurant } from 'src/tax/canadian-tax';
 
 /**
  * Active courier provider, selected at boot via `COURIER_PROVIDER` env var.
@@ -159,7 +160,7 @@ export class DispatchService {
     return this.prisma.$transaction(async (tx) => {
       const restaurant = await tx.restaurant.findUniqueOrThrow({
         where: { id: dto.restaurantId },
-        select: { organizationId: true },
+        select: { organizationId: true, province: true, collectsTax: true },
       });
 
       const [firstName, ...rest] = dto.customerName.trim().split(/\s+/);
@@ -220,12 +221,16 @@ export class DispatchService {
       });
       const orderNumber = (lastOrder?.orderNumber ?? 0) + 1;
 
+      // Tax is computed server-side from the restaurant's province — the
+      // client-sent taxInCents is display-only and not trusted here. Tax is on
+      // the pre-discount subtotal (the existing model; tax-on-discount is out
+      // of scope).
+      const taxInCents = computeTaxInCents(dto.subtotalInCents, taxRateForRestaurant(restaurant));
+
       // If a coupon code is on the order, validate + price it server-side.
-      // Server is source of truth — any client-sent discountInCents is ignored
-      // and totalInCents is recomputed from validated discount.
+      // Server is source of truth — any client-sent discountInCents is ignored.
       let couponId: string | null = null;
       let discountInCents = dto.discountInCents ?? 0;
-      let totalInCents = dto.totalInCents;
       if (dto.couponCode) {
         const quote = await this.couponRedemption.quote(
           {
@@ -239,15 +244,13 @@ export class DispatchService {
         );
         couponId = quote.coupon.id;
         discountInCents = quote.discountInCents;
-        // Pre-tax discount: subtract from subtotal, tax stays as-sent (matches
-        // existing client trust model; tax-on-discount math is out of scope).
-        totalInCents =
-          dto.subtotalInCents +
-          dto.taxInCents +
-          (dto.deliveryFeeInCents ?? 0) +
-          (dto.tipInCents ?? 0) -
-          discountInCents;
       }
+
+      // Total recomputed server-side from server-validated tax + discount.
+      const totalInCents = Math.max(
+        0,
+        dto.subtotalInCents + taxInCents + (dto.deliveryFeeInCents ?? 0) + (dto.tipInCents ?? 0) - discountInCents,
+      );
 
       const order = await tx.order.create({
         data: {
@@ -265,7 +268,7 @@ export class DispatchService {
           deliveryFeeCharged: dto.deliveryFeeCharged ?? true,
           deliveryZoneOverride: dto.deliveryZoneOverride ?? false,
           subtotalInCents: dto.subtotalInCents,
-          taxInCents: dto.taxInCents,
+          taxInCents,
           deliveryFeeInCents: dto.deliveryFeeInCents ?? 0,
           courierCostInCents: dto.courierCostInCents ?? 0,
           tipInCents: dto.tipInCents ?? 0,

@@ -306,7 +306,7 @@ Side-by-side info blocks (2-4 columns) that stack vertically on mobile. Use for 
 - This section is the right answer when an operator asks for a "Visit Us" or "Contact" row with multiple columns. Don't fake columns with the \`about\` or \`faq\` sections.
 
 ### carousel
-Horizontal scroll-snap carousel for any 2+ marketing tiles you want to rotate. **Slides are heterogeneous** — a single carousel can mix promos, new menu callouts, loyalty CTAs, sister-restaurant features, event announcements, anything. Each slide is just an image with optional overlay text and a click target. NOT for menu items (use \`featured\`), photo galleries (use \`gallery\`/\`image_grid\`), or single banners (use \`full_bleed_banner\`).
+Marketing-tiles section for any 1+ promos, menu callouts, loyalty CTAs, sister-restaurant features, event announcements — **slides are heterogeneous**, a single section can mix them all. Each slide is an image with optional overlay text and click target. The section name is historical: it's no longer always a horizontal carousel — see \`layout\` below. NOT for menu items (use \`featured\`), photo galleries (use \`gallery\`/\`image_grid\`), or single banners with no overlay text (use \`full_bleed_banner\`).
 \`\`\`json
 {
   "type": "carousel",
@@ -314,6 +314,7 @@ Horizontal scroll-snap carousel for any 2+ marketing tiles you want to rotate. *
   "props": {
     "heading": "What's on right now",
     "subtitle": "Optional — short framing line",
+    "layout": "auto",
     "slides": [
       {
         "image": "image-url-1",
@@ -343,6 +344,13 @@ Horizontal scroll-snap carousel for any 2+ marketing tiles you want to rotate. *
 - \`slides[].ctaUrl\` makes the whole slide a clickable link. Pick a real destination (see rules below). If there's no concrete destination, **omit both \`ctaText\` and \`ctaUrl\`** — the slide renders without a button. Never author a button that goes nowhere.
 - \`slides[].couponId\`: REQUIRED on coupon-linked slides. Drives lifecycle — when the coupon is deactivated or expires, the slide auto-hides from the live storefront. Omit for non-coupon slides.
 - **Live lifecycle, static content.** Slides whose linked coupon expires/deactivates hide automatically — no manual cleanup needed, and dead slides are physically swept weekly. But slide *copy* (headline, body, image) is a snapshot at authoring time; re-author when the underlying offer changes.
+
+**\`layout\` (optional, default \`"auto"\`)** — how the slides arrange on the page. Pick the layout from the *intent*, not the count; auto handles count-based defaults for you.
+- \`"auto"\` — picks by slide count: 1 → \`feature\`, 2–3 → \`grid\`, 4+ → \`carousel\`. **Use this unless the operator asks for a specific look.** Single-slide sections render as a centered full-width feature card rather than a stranded carousel tile — so it's safe to create a section with just one slide.
+- \`"feature"\` — full-width prominent card(s) stacked vertically. Use when one promo deserves hero treatment, or when the operator says "make it big / front-and-center / spotlight." Works with any slide count but each slide gets full width, so 3+ feature slides is a tall page.
+- \`"grid"\` — equal-sized cards in 2–3 columns. Use for "this week's offers / current promotions" — balanced visual weight across several similar promos. Best for 2–6 slides.
+- \`"masonry"\` — Pinterest-style packed columns with natural image heights. Use when image aspect ratios vary a lot or content density differs per slide (some short, some long). Best for 4+ visually diverse slides.
+- \`"carousel"\` — horizontal scroll-snap row. Use when you want the visual cue of "more to see, scroll →" or when slides are part of a sequence/rotation. Avoid for <3 slides (looks empty).
 
 **Composing slides — sources & required CTA destinations:**
 - **Coupon-linked slides:** call **ListCoupons** first, filter to \`isActive: true\` and non-expired \`expiresAt\`. Set \`couponId\` to the coupon's id AND set \`ctaUrl: "/menu?promo={CODE}"\` using the coupon's literal \`code\` (the menu page auto-applies the code at checkout). Write NEW marketing copy — don't copy the coupon's internal \`description\` verbatim. If \`ListCoupons\` returns nothing active, don't invent a promo slide.
@@ -382,13 +390,18 @@ The theme controls global styling across all sections:
 }
 \`\`\`
 
-Choose fonts from Google Fonts. Pick colors that match the restaurant's brand identity — if they have brand colors, use them. If not, choose colors that evoke their cuisine style.
+Choose fonts from the platform's font palette: the common Google Fonts, **plus** a curated set of design-forward Fontshare fonts that give a more "real-brand" feel than typical Google Fonts. Reach for the Fontshare options when a restaurant wants a polished, designed look:
+- Serifs for upscale / editorial dining: **Sentient**, **Boska**, **Zodiak**, **Gambetta** (and **Melodrama** for high-contrast display headings).
+- Modern grotesque sans for clean, contemporary brands: **General Sans**, **Switzer**, **Satoshi**.
+- High-impact display headings: **Clash Display**, **Tanker**.
+Use the exact family names above. Pick colors that match the restaurant's brand identity — if they have brand colors, use them. If not, choose colors that evoke their cuisine style.
 
 \`headingStyle\` sets the typographic voice across **every section** (hero, about, featured, cta, etc.). Pick one based on the restaurant's identity — this is a single brand-level decision, not a per-section knob:
 - \`"editorial"\` — display-scale uppercase headings with tight tracking. Best for storytelling/heritage restaurants, family-run, "our story" focus.
 - \`"modern"\` — semibold, tight tracking, no uppercase. Best for contemporary, fast-casual, or design-forward concepts.
 - \`"friendly"\` — bold, regular case (default). Best for casual, family, neighborhood spots.
 - \`"classic"\` — lighter weight, wider letter-spacing, italic accents. Best for fine dining, steakhouses, traditional cuisine.
+- \`"heavy"\` — maximum-weight (font-black) oversized headings, regular case, chunky. Best for loud/playful brands that want high-impact, "look at me" branding. Pairs especially well with rounded fonts (Nunito, Sora) or display fonts (Archivo Black, Bowlby One).
 
 ## Design Principles
 

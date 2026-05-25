@@ -3,8 +3,9 @@ import Stripe from 'stripe';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { DispatchService } from 'src/dispatch/dispatch.service';
 import { CreateOrderDto } from 'src/dispatch/dto/create-order.dto';
-import { PaymentMethod, PaymentStatus } from 'src/generated/prisma/client';
+import { Order, OrderStatus, PaymentMethod, PaymentStatus } from 'src/generated/prisma/client';
 import { STRIPE_CLIENT } from 'src/stripe/stripe.module';
+import { LoyaltyService } from 'src/loyalty/loyalty.service';
 
 export type CheckoutResult =
   | {
@@ -29,6 +30,7 @@ export class PaymentsService {
   constructor(
     private prisma: PrismaService,
     private dispatchService: DispatchService,
+    private loyalty: LoyaltyService,
     @Inject(STRIPE_CLIENT) private readonly stripe: Stripe,
   ) {}
 
@@ -173,9 +175,12 @@ export class PaymentsService {
         automatic_payment_methods: { enabled: true },
         metadata: { orderId: order.id },
         receipt_email: dto.customerEmail ?? undefined,
-        // V1: zero platform fee. Restaurant gets the full charge (minus Stripe fees).
+        // Destination charge. The amount routed to the restaurant comes from the
+        // single payment-split seam below — today that's the full total (zero
+        // platform fee; tips are kitchen tips since delivery isn't live yet).
         transfer_data: {
           destination: restaurant.organization.stripeConnectAccountId!,
+          amount: this.computeRestaurantTransferInCents(order),
         },
       },
       { idempotencyKey: `pi-create-${order.id}` },
@@ -197,6 +202,115 @@ export class PaymentsService {
   }
 
   /**
+   * The single payment-split seam: how much of a captured charge is routed to
+   * the restaurant's connected account (the rest stays on the platform).
+   *
+   * TODAY: the restaurant receives the full total. Delivery isn't live, so
+   * there's no courier to fund and tips are kitchen tips that belong to the
+   * restaurant. Setting `transfer_data.amount` to the full total is equivalent
+   * to omitting it — this is intentionally a no-op that creates the seam.
+   *
+   * WHEN COURIER DELIVERY GOES LIVE: carve out of the restaurant transfer the
+   * two amounts the platform must retain to settle with the courier —
+   *   - the driver tip on DELIVERY orders (forwarded to DoorDash/Uber), and
+   *   - the customer delivery-fee line (funds `courierCostInCents`).
+   * i.e. for DELIVERY: `total - tipInCents - deliveryFeeInCents`. Flip it on
+   * here and nothing else in the charge path changes.
+   */
+  private computeRestaurantTransferInCents(order: Order): number {
+    // Future (delivery live): for DELIVERY orders, retain the driver tip and
+    // the delivery-fee line on the platform to settle with the courier —
+    //   return order.totalInCents - order.tipInCents - order.deliveryFeeInCents;
+    return order.totalInCents;
+  }
+
+  /**
+   * Refund an online-paid order, fully or partially.
+   *
+   * Destination charges mean the platform owns the charge and the restaurant
+   * holds the funds, so `reverse_transfer: true` is required — it claws the
+   * refunded amount back out of the restaurant's connected balance. Without it
+   * the zero-fee platform would eat every refund while the restaurant kept the
+   * money. (IN_STORE orders never had a Stripe charge; those are refunded as
+   * cash at the counter and can't come through here.)
+   *
+   * Partial-aware: `refundedInCents` accumulates; status flips to
+   * PARTIALLY_REFUNDED until the full total is reached, then REFUNDED. A full
+   * refund reverses the loyalty earn. The webhook (`charge.refunded`)
+   * reconciles the same fields, so a dashboard-initiated refund converges to
+   * the same state — both paths are idempotent.
+   */
+  async refundOrder(
+    orderId: string,
+    organizationId: string,
+    opts: { amountInCents?: number; reason?: string; operatorId?: string },
+  ): Promise<Order> {
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: { restaurant: { select: { organizationId: true } } },
+    });
+    if (!order || order.restaurant.organizationId !== organizationId) {
+      throw new NotFoundException('Order not found');
+    }
+    if (order.paymentMethod !== PaymentMethod.ONLINE || !order.stripePaymentIntentId) {
+      throw new BadRequestException('Only online-paid orders can be refunded through Stripe');
+    }
+    if (
+      order.paymentStatus !== PaymentStatus.CAPTURED &&
+      order.paymentStatus !== PaymentStatus.PARTIALLY_REFUNDED
+    ) {
+      throw new BadRequestException(`Order is not in a refundable state (${order.paymentStatus})`);
+    }
+
+    const maxRefundable = order.totalInCents - order.refundedInCents;
+    if (maxRefundable <= 0) {
+      throw new BadRequestException('Order is already fully refunded');
+    }
+
+    // Default to the remaining balance (full refund of what's left).
+    const amount = opts.amountInCents ?? maxRefundable;
+    if (amount <= 0 || amount > maxRefundable) {
+      throw new BadRequestException(`Refund amount must be between 1 and ${maxRefundable} cents`);
+    }
+
+    const refund = await this.stripe.refunds.create(
+      {
+        payment_intent: order.stripePaymentIntentId,
+        amount,
+        reverse_transfer: true,
+        metadata: { orderId: order.id, operatorId: opts.operatorId ?? '' },
+      },
+      // Keyed on the pre-refund total so the same request retried is deduped,
+      // and two racing identical full-refund requests collapse to one refund.
+      { idempotencyKey: `refund-${order.id}-${order.refundedInCents}-${amount}` },
+    );
+
+    const newRefundedTotal = order.refundedInCents + amount;
+    const fullyRefunded = newRefundedTotal >= order.totalInCents;
+
+    const updated = await this.prisma.order.update({
+      where: { id: order.id },
+      data: {
+        refundedInCents: newRefundedTotal,
+        refundedAt: new Date(),
+        refundReason: opts.reason ?? order.refundReason,
+        refundedBy: opts.operatorId ?? order.refundedBy,
+        paymentStatus: fullyRefunded ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED,
+        ...(fullyRefunded ? { status: OrderStatus.REFUNDED } : {}),
+      },
+    });
+
+    if (fullyRefunded) {
+      await this.loyalty.reverseOrderEarn(order.id);
+    }
+
+    this.logger.log(
+      `Refunded ${amount}¢ on order ${order.id} (refund ${refund.id}; ${newRefundedTotal}/${order.totalInCents} total) by operator ${opts.operatorId ?? 'unknown'}`,
+    );
+    return updated;
+  }
+
+  /**
    * Handle Stripe webhook events.
    * Called from the controller after signature verification.
    */
@@ -210,9 +324,48 @@ export class PaymentsService {
         await this.handlePaymentIntentFailed(event.data.object);
         break;
       }
+      case 'charge.refunded': {
+        await this.handleChargeRefunded(event.data.object);
+        break;
+      }
       default:
         this.logger.debug(`Unhandled Stripe event: ${event.type}`);
     }
+  }
+
+  /**
+   * Reconcile a refund from Stripe's side. Fires for refunds we issue via
+   * `refundOrder` AND for refunds issued directly from the Stripe dashboard, so
+   * the order's refund fields stay correct regardless of origin. Idempotent: if
+   * our DB already reflects `amount_refunded`, it's a no-op.
+   */
+  private async handleChargeRefunded(charge: Stripe.Charge): Promise<void> {
+    const piId = typeof charge.payment_intent === 'string' ? charge.payment_intent : charge.payment_intent?.id;
+    if (!piId) return;
+
+    const order = await this.prisma.order.findFirst({ where: { stripePaymentIntentId: piId } });
+    if (!order) {
+      this.logger.warn(`charge.refunded for unknown PaymentIntent ${piId}`);
+      return;
+    }
+    if (charge.amount_refunded === order.refundedInCents) return; // already in sync
+
+    const fullyRefunded = charge.amount_refunded >= order.totalInCents;
+    await this.prisma.order.update({
+      where: { id: order.id },
+      data: {
+        refundedInCents: charge.amount_refunded,
+        refundedAt: new Date(),
+        paymentStatus: fullyRefunded ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED,
+        ...(fullyRefunded ? { status: OrderStatus.REFUNDED } : {}),
+      },
+    });
+    if (fullyRefunded) {
+      await this.loyalty.reverseOrderEarn(order.id);
+    }
+    this.logger.log(
+      `Reconciled refund on order ${order.id} from webhook (${charge.amount_refunded}/${order.totalInCents} total)`,
+    );
   }
 
   private async handlePaymentIntentSucceeded(pi: Stripe.PaymentIntent): Promise<void> {

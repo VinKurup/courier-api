@@ -92,4 +92,14 @@ export class CreateRestaurantDto {
   @ArrayUnique()
   @IsOptional()
   acceptedPaymentMethods?: PaymentMethod[];
+
+  // Sales-tax registration. false = small supplier, charge no tax. The rate
+  // itself is derived from province by the platform, not set here.
+  @IsBoolean()
+  @IsOptional()
+  collectsTax?: boolean;
+
+  @IsString()
+  @IsOptional()
+  taxNumber?: string;
 }

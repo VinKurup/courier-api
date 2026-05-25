@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Body, Req, Headers, BadRequestException, Logger } from '@nestjs/common';
+import { Controller, Post, Get, Body, Param, Req, Headers, BadRequestException, Logger } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import { Public } from 'src/auth/public.decorator';
@@ -6,6 +6,7 @@ import { Roles } from 'src/auth/roles.decorator';
 import { PaymentsService } from './payments.service';
 import { CreateOrderDto } from 'src/dispatch/dto/create-order.dto';
 import { ConnectOnboardingDto } from './dto/connect-onboarding.dto';
+import { RefundOrderDto } from './dto/refund-order.dto';
 import { ShopperBridgeService } from 'src/auth/shopper-bridge.service';
 import { SHOPPER_SESSION_COOKIE } from 'src/auth/bridged-shopper-auth.decorator';
 
@@ -64,6 +65,21 @@ export class PaymentsController {
   @Roles('org:admin')
   async getConnectStatus(@Req() req: Request) {
     return this.paymentsService.getConnectStatus(req.organization!.id);
+  }
+
+  /**
+   * Refund an online-paid order (full or partial). org:admin only — refunds
+   * move money, so they're gated by role and recorded with the acting operator
+   * + reason on the order, rather than capped by some arbitrary ceiling.
+   */
+  @Post('orders/:orderId/refund')
+  @Roles('org:admin')
+  async refundOrder(@Req() req: Request, @Param('orderId') orderId: string, @Body() dto: RefundOrderDto) {
+    return this.paymentsService.refundOrder(orderId, req.organization!.id, {
+      amountInCents: dto.amountInCents,
+      reason: dto.reason,
+      operatorId: req.user?.id,
+    });
   }
 
   /** Stripe webhook endpoint */

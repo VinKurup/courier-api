@@ -23,6 +23,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { CustomDomainService } from 'src/storefronts/custom-domain.service';
 import { IngestionService } from 'src/storefronts/ingestion/ingestion.service';
 import { StorefrontsService, type StorefrontContentPatch } from 'src/storefronts/storefronts.service';
+import { resolveThemeFonts } from 'src/storefronts/fonts/font-catalog';
 
 class BrandResponse {
   @ApiProperty({ type: Object, nullable: true })
@@ -186,8 +187,14 @@ export class BrandController {
     const sf = await this.prisma.storefront.findUnique({ where: { organizationId: orgId } });
     if (!sf) return { isLive: false, subdomain: null, theme: null, hasDraft: false };
     const merged = await this.storefrontsService.getEffectiveStorefront(orgId);
+    // Attach the server's font verdict so the builder can warn when a stored
+    // font (e.g. an imported Adobe Font) isn't one the platform can render.
+    const theme = merged?.theme
+      ? { ...(merged.theme as Record<string, unknown>), resolvedFonts: resolveThemeFonts(merged.theme) }
+      : merged?.theme;
     return {
       ...merged,
+      theme,
       hasDraft: sf.draft !== null,
       draftUpdatedAt: sf.draftUpdatedAt,
     };

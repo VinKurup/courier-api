@@ -122,7 +122,7 @@ Output: a single JSON object. Three core fields:
 
 2. \`media\` is a library of every meaningful image you noticed, each tagged with the page it came from (\`sourceUrl\`) and a hint about what it depicts (\`contextHint\`, free-form). Common hints: hero, food, interior, exterior, team, logo, decorative, banner.
 
-3. \`theme\` describes the site's visual brand: background color, primary/brand color, accent color, text color, heading font, body font. Look at inline <style> blocks for CSS variables and body{} rules, look at <link rel="stylesheet" href="...fonts.googleapis.com..."> for font names, look at <meta name="theme-color"> for the brand color. If a CSS rule sets a brand color on .site or body or a top-level container, that's likely the brand. When you can't determine a value, omit the field.
+3. \`theme\` describes the site's visual brand: background color, primary/brand color, accent color, text color, heading font, body font. Look at inline <style> blocks for CSS variables and body{} rules, look at <link rel="stylesheet" href="...fonts.googleapis.com..."> and <link href="...api.fontshare.com..."> for font names (Fontshare uses slugs like "general-sans" — report the human family name, e.g. "General Sans"), look at <meta name="theme-color"> for the brand color. If a CSS rule sets a brand color on .site or body or a top-level container, that's likely the brand. When you can't determine a value, omit the field.
 
 The \`brand\`, \`contact\`, \`hours\`, and \`social\` fields capture structured facts about the restaurant (the dev/agent uses these for sections like hours blocks, footer, contact CTA). These are NOT part of the asset library — they are factual identity data.
 

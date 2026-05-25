@@ -120,9 +120,11 @@ export class CouponComposerService {
       };
     }
 
-    // Apply default per_customer_limit (per the no-hard-caps guidance, but
-    // still a sane default) — the prompt instructs this, but enforce here too.
-    const perCustomerLimit = parsed.per_customer_limit ?? 1;
+    // Safety net for the per-customer default. The prompt tells the LLM to
+    // default to 1 and to emit null only when the operator asked for unlimited.
+    // We must distinguish "field absent" (LLM forgot → default to 1) from
+    // "explicit null" (unlimited per customer), so `??` would be wrong here.
+    const perCustomerLimit = 'per_customer_limit' in parsed ? parsed.per_customer_limit ?? null : 1;
 
     const draft = await this.couponsService.createDraft(organizationId, {
       updateOfCouponId: priorDraft?.updateOfCouponId,

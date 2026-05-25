@@ -7,6 +7,8 @@ import type { Storefront } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { RestaurantsService } from 'src/restaurants/restaurants.service';
 import { isCouponLive } from 'src/coupons/coupons.service';
+import { taxRateForRestaurant } from 'src/tax/canadian-tax';
+import { resolveThemeFonts } from './fonts/font-catalog';
 
 const PREVIEW_TOKEN_PREFIX = 'storefront_preview:';
 const PREVIEW_TOKEN_TTL_MS = 60 * 60 * 1000;
@@ -102,12 +104,14 @@ export class StorefrontsService {
     if (!restaurant) return null;
 
     const menu = await this.restaurants.getMenuCategories(restaurant.id);
-    const filteredStorefront = await this.hideDeadCarouselSlides(storefront);
+    const filteredStorefront = withResolvedFonts(await this.hideDeadCarouselSlides(storefront));
 
     return {
       storefront: filteredStorefront,
       restaurant: {
         ...restaurant,
+        // Computed so the storefront shows the same tax the server will charge.
+        taxRatePercent: taxRateForRestaurant(restaurant),
         organization: {
           id: storefront.organizationId,
           storefront: filteredStorefront,
@@ -286,11 +290,12 @@ export class StorefrontsService {
     if (!restaurant) return null;
 
     const menu = await this.restaurants.getMenuCategories(restaurant.id);
-    const filtered = await this.hideDeadCarouselSlides(merged);
+    const filtered = withResolvedFonts(await this.hideDeadCarouselSlides(merged));
     return {
       storefront: filtered,
       restaurant: {
         ...restaurant,
+        taxRatePercent: taxRateForRestaurant(restaurant),
         organization: {
           id: orgId,
           storefront: filtered,
@@ -317,6 +322,20 @@ export class StorefrontsService {
     }
     return null;
   }
+}
+
+/**
+ * Return a storefront whose `theme` carries a `resolvedFonts` block — the
+ * server's verdict on which of the theme's fonts can actually render, the CDN
+ * stylesheets to load, and the `font-family` values to apply. Read-time only;
+ * the stored row is untouched. The renderer (storefront-web) consumes this so
+ * the font catalog lives in one place — here.
+ */
+function withResolvedFonts<T extends { theme: unknown }>(sf: T): T {
+  const resolvedFonts = resolveThemeFonts(sf.theme);
+  const baseTheme = (sf.theme as Record<string, unknown> | null) ?? {};
+  const theme = { ...baseTheme, resolvedFonts } as unknown;
+  return { ...sf, theme } as T;
 }
 
 /**

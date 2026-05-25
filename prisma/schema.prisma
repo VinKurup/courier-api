@@ -205,6 +205,13 @@ model Restaurant {
   // Storefront filters the customer's payment options against this list.
   acceptedPaymentMethods PaymentMethod[] @default([ONLINE, IN_STORE])
 
+  // Sales tax. The platform derives the rate from `province` (see
+  // canadian-tax.ts) — restaurants don't pick a rate. collectsTax=false is for
+  // small suppliers (under the CRA $30k/yr threshold) who aren't registered and
+  // must not charge tax. taxNumber is the GST/HST number for receipts/records.
+  collectsTax Boolean @default(true)
+  taxNumber   String?
+
   // Reservations config. acceptsReservations gates the public booking page.
   // reservationWindowMinutes is the slot granularity AND the cap window —
   // bookable times are quantized to this interval and each ReservationBucket
@@ -434,6 +441,15 @@ model Order {
   paymentMethod         PaymentMethod? // null on legacy orders; set on all new orders
   stripePaymentIntentId String?
   paidAt                DateTime?      @db.Timestamptz
+
+  // Refunds — partial-aware. refundedInCents accumulates across multiple
+  // partial refunds; paymentStatus flips to PARTIALLY_REFUNDED / REFUNDED.
+  // refundedBy is an Operator.id (non-FK, mirrors acknowledgedBy) — the
+  // lightweight audit trail of who issued the refund and why.
+  refundedInCents Int       @default(0)
+  refundedAt      DateTime? @db.Timestamptz
+  refundReason    String?
+  refundedBy      String? // Operator.id; non-FK to keep coupling loose
 
   // Scheduling
   scheduledFor DateTime? @db.Timestamptz // null = ASAP
@@ -783,6 +799,7 @@ enum LoyaltyTransactionReason {
   ORDER_EARN
   REDEMPTION
   ADJUSTMENT
+  REFUND_REVERSAL
 }
 
 // Append-only ledger of point changes per customer. Customer.loyaltyPoints

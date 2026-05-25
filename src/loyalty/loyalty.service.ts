@@ -3,7 +3,7 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { LoyaltyEarnMode, type LoyaltyProgram, type LoyaltyReward } from 'src/generated/prisma/client';
+import { LoyaltyEarnMode, LoyaltyTransactionReason, type LoyaltyProgram, type LoyaltyReward } from 'src/generated/prisma/client';
 import { UpdateLoyaltyProgramDto } from './dto/update-program.dto';
 import { UpdateLoyaltyRewardDto } from './dto/update-reward.dto';
 
@@ -157,6 +157,62 @@ export class LoyaltyService {
 
     this.logger.log(`Credited ${points} pt to customer ${params.customerId} for order ${params.orderId}`);
     return { pointsCredited: points, programActive: true };
+  }
+
+  /**
+   * Reverse the loyalty earn for a fully-refunded order. Called only on FULL
+   * refund — partial refunds keep the points for the portion that stuck, which
+   * sidesteps proportional-clawback math we don't need yet.
+   *
+   * Closes the order→earn→refund→keep-points abuse path. Idempotent: once a
+   * REFUND_REVERSAL row exists for the order, a replayed refund (e.g. our API
+   * call + the charge.refunded webhook both firing) is a no-op. Guests and
+   * inactive-program orders have no ORDER_EARN row and are skipped.
+   *
+   * The customer balance can legitimately go negative if those points were
+   * already redeemed — that's a real debt and keeps balance == sum(ledger).
+   */
+  async reverseOrderEarn(orderId: string): Promise<void> {
+    const earns = await this.prisma.loyaltyTransaction.findMany({
+      where: { orderId, reason: LoyaltyTransactionReason.ORDER_EARN },
+    });
+    if (earns.length === 0) return;
+
+    const alreadyReversed = await this.prisma.loyaltyTransaction.findFirst({
+      where: { orderId, reason: LoyaltyTransactionReason.REFUND_REVERSAL },
+    });
+    if (alreadyReversed) return;
+
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      select: { customerId: true, subtotalInCents: true },
+    });
+    if (!order?.customerId) return;
+
+    const points = earns.reduce((sum, e) => sum + e.delta, 0);
+    if (points <= 0) return;
+
+    await this.prisma.$transaction([
+      this.prisma.customer.update({
+        where: { id: order.customerId },
+        data: {
+          loyaltyPoints: { decrement: points },
+          totalSpentInCents: { decrement: order.subtotalInCents },
+          totalOrders: { decrement: 1 },
+        },
+      }),
+      this.prisma.loyaltyTransaction.create({
+        data: {
+          customerId: order.customerId,
+          delta: -points,
+          reason: LoyaltyTransactionReason.REFUND_REVERSAL,
+          orderId,
+          note: 'Order refunded',
+        },
+      }),
+    ]);
+
+    this.logger.log(`Reversed ${points} pt for refunded order ${orderId}`);
   }
 
   private computeEarn(program: LoyaltyProgram, subtotalInCents: number): number {

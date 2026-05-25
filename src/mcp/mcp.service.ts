@@ -1061,9 +1061,9 @@ export class McpService implements OnModuleInit {
               },
               headingStyle: {
                 type: 'string',
-                enum: ['editorial', 'modern', 'friendly', 'classic'],
+                enum: ['editorial', 'modern', 'friendly', 'classic', 'heavy'],
                 description:
-                  'Typography voice preset applied to ALL headings/subheadings/body across every section. Bundles size, weight, case, and tracking. "editorial" = display-scale uppercase headings, dramatic (best for storytelling/heritage restaurants). "modern" = semibold tight tracking, sleek (best for contemporary/upscale). "friendly" = bold rounded (default; best for casual/family). "classic" = lighter weight, wide tracking, italic accents (best for fine dining). This is a brand-level choice — pick once based on the restaurant\'s identity.',
+                  'Typography voice preset applied to ALL headings/subheadings/body across every section. Bundles size, weight, case, and tracking. "editorial" = display-scale uppercase headings, dramatic (best for storytelling/heritage restaurants). "modern" = semibold tight tracking, sleek (best for contemporary/upscale). "friendly" = bold rounded (default; best for casual/family). "classic" = lighter weight, wide tracking, italic accents (best for fine dining). "heavy" = maximum-weight (font-black) oversized headings, regular case (best for loud/playful brands that want chunky, high-impact branding — pairs well with Nunito, Archivo Black, Sora). This is a brand-level choice — pick once based on the restaurant\'s identity.',
               },
             },
           },
