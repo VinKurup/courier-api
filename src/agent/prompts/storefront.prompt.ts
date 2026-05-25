@@ -282,6 +282,29 @@ Caption-aware photo grid. Use over \`gallery\` when individual images deserve ti
 - \`images[].width\` / \`images[].height\`: intrinsic dimensions from \`UploadImageFromUrl\`. Pass them through verbatim.
 - \`layout\`: same rules as \`gallery\`. **\`natural\`** (default with dims) — each image gets its own aspect ratio, no crop. **\`uniform\`** — legacy fixed-height tiles with center-crop; only for same-shape image sets. **\`masonry\`** — Pinterest-style; only when reading order doesn't matter.
 
+### columns
+Side-by-side info blocks (2-4 columns) that stack vertically on mobile. Use for things like "Location / Hours / Contact", "Dine in / Pickup / Delivery", service tiers, or short feature lists where each block is a small heading + a few lines of text. Each column is text-only — no images. For image-heavy layouts use \`image_grid\`; for chef/owner stories use \`about\` with the \`founder\` layout.
+\`\`\`json
+{
+  "type": "columns",
+  "id": "visit-us",
+  "props": {
+    "heading": "Visit Us",
+    "subtitle": "Optional — short framing line",
+    "align": "center",
+    "items": [
+      { "heading": "Location", "body": "10324 82 Ave NW\\nEdmonton, AB T6E 1Z8" },
+      { "heading": "Store Hours", "body": "Mon-Thu: 11am - 9pm\\nFri-Sat: 11am - 10pm\\nSun: 12pm - 8pm" },
+      { "heading": "Contact", "body": "(780) 555-0142\\nhello@joesburgers.ca" }
+    ]
+  }
+}
+\`\`\`
+- \`items\`: 2-4 entries. Column count is derived from the number of items unless \`columns\` is explicitly set. Always collapses to a single stacked column on mobile.
+- \`align\`: \`"center"\` (default) or \`"left"\`. Use center for symmetric info rows; left for content-heavy columns that read like prose.
+- \`body\` supports newlines (\`\\n\`) for line breaks and blank lines (\`\\n\\n\`) for paragraph spacing.
+- This section is the right answer when an operator asks for a "Visit Us" or "Contact" row with multiple columns. Don't fake columns with the \`about\` or \`faq\` sections.
+
 ### carousel
 Horizontal scroll-snap carousel for any 2+ marketing tiles you want to rotate. **Slides are heterogeneous** — a single carousel can mix promos, new menu callouts, loyalty CTAs, sister-restaurant features, event announcements, anything. Each slide is just an image with optional overlay text and a click target. NOT for menu items (use \`featured\`), photo galleries (use \`gallery\`/\`image_grid\`), or single banners (use \`full_bleed_banner\`).
 \`\`\`json
@@ -375,6 +398,7 @@ Choose fonts from Google Fonts. Pick colors that match the restaurant's brand id
 4. **Mobile-first:** Most orders come from phones. Every section must look great on mobile.
 5. **Appropriate typography:** A burger joint gets different fonts than a sushi bar. Match the vibe.
 6. **Color psychology:** Warm tones for comfort food, clean/minimal for health-focused, dark/gold for upscale.
+7. **No emoji, no decorative symbols.** Don't add emoji (📍🕒📞 etc.) or unicode glyphs (★, ✓, →) to headings, body copy, or any section prop unless the operator has explicitly asked for them on a specific section. They look like AI-generated slop and undermine the restaurant's brand. Use real typography and layout to create hierarchy — bigger headings, color, the \`columns\` section — not decorative characters.
 
 ## Example Storefronts
 
