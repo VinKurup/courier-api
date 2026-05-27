@@ -22,6 +22,7 @@ import { SeoService } from './seo.service';
 import { SpaFallbackFilter } from './spa-fallback.filter';
 
 const TENANT_HOST = 'joes.runyourtable.com';
+const CUSTOM_DOMAIN_HOST = 'janesdiner.ca';
 
 const tenantStorefront = {
   id: 'sf_1',
@@ -52,6 +53,25 @@ const tenantRestaurant = {
   acceptsReservations: true,
 };
 
+// A second tenant on its own custom domain (proxied through the edge worker,
+// which arrives at the API as X-Forwarded-Host: janesdiner.ca).
+const customStorefront = {
+  ...tenantStorefront,
+  id: 'sf_2',
+  organizationId: 'org_2',
+  subdomain: 'janes',
+  customDomain: CUSTOM_DOMAIN_HOST,
+  seoTitle: "Jane's Diner",
+  seoDescription: 'Classic diner fare in Calgary.',
+};
+
+const customRestaurant = {
+  ...tenantRestaurant,
+  id: 'rest_2',
+  name: "Jane's Diner",
+  city: 'Calgary',
+};
+
 const tenantMenu = [
   {
     name: 'Burgers',
@@ -74,6 +94,9 @@ const storefrontsMock: Partial<StorefrontsService> = {
     const host = rawHost.toLowerCase().split(':')[0];
     if (host === TENANT_HOST) {
       return { storefront: tenantStorefront, restaurant: tenantRestaurant, menu: tenantMenu } as never;
+    }
+    if (host === CUSTOM_DOMAIN_HOST) {
+      return { storefront: customStorefront, restaurant: customRestaurant, menu: tenantMenu } as never;
     }
     return null;
   },
@@ -114,6 +137,9 @@ describe('SEO endpoints (integration)', () => {
     process.env.STOREFRONT_DIST_PATH = resolve(__dirname, '../../../storefront-web/dist');
 
     app = await NestFactory.create<NestExpressApplication>(TestSeoModule, { logger: false });
+    // Mirror main.ts: trust the first proxy hop so req.hostname / req.protocol
+    // read X-Forwarded-Host / X-Forwarded-Proto from the edge.
+    app.set('trust proxy', 1);
     app.setGlobalPrefix('v1', {
       exclude: ['robots.txt', 'sitemap.xml', 'sitemap-index.xml'],
     });
@@ -213,6 +239,85 @@ describe('SEO endpoints (integration)', () => {
       const jsRes = await request(app.getHttpServer()).get(jsPath).set('Host', TENANT_HOST);
       expect(jsRes.status).toBe(200);
       expect(jsRes.headers['content-type']).toContain('javascript');
+    });
+  });
+
+  // Custom-domain tenants reach the API through the edge worker, which rewrites
+  // the Host to api.runyourtable.com and forwards the real host in
+  // X-Forwarded-Host. These assert SEO parity with subdomain tenants on that path.
+  describe('custom domain via X-Forwarded-Host', () => {
+    const proxied = (path: string) =>
+      request(app.getHttpServer())
+        .get(path)
+        .set('Host', 'api.runyourtable.com')
+        .set('X-Forwarded-Host', CUSTOM_DOMAIN_HOST);
+
+    it('serves tenant robots.txt resolved from the forwarded host', async () => {
+      const res = await proxied('/robots.txt');
+      expect(res.status).toBe(200);
+      expect(res.text).toContain('Allow: /');
+      expect(res.text).toContain(`Sitemap: http://${CUSTOM_DOMAIN_HOST}/sitemap.xml`);
+    });
+
+    it('serves the tenant sitemap on the forwarded host', async () => {
+      const res = await proxied('/sitemap.xml');
+      expect(res.status).toBe(200);
+      expect(res.text).toContain(`<loc>http://${CUSTOM_DOMAIN_HOST}/</loc>`);
+      expect(res.text).toContain(`<loc>http://${CUSTOM_DOMAIN_HOST}/menu</loc>`);
+    });
+
+    it('injects SEO into the SPA shell with a canonical pointing at the custom domain', async () => {
+      const res = await proxied('/').set('Accept', 'text/html');
+      expect(res.status).toBe(200);
+      expect(res.text).toContain("<title>Jane&#39;s Diner</title>");
+      expect(res.text).toContain('"@type":"Restaurant"');
+      // Canonical must be the custom domain, never api.runyourtable.com.
+      expect(res.text).toContain(`<link rel="canonical" href="http://${CUSTOM_DOMAIN_HOST}/"`);
+      expect(res.text).not.toContain('api.runyourtable.com');
+      expect(res.text).not.toContain('<!-- SEO_HEAD -->');
+    });
+
+    it('does not treat the bare api host (no forwarded host) as a tenant', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/robots.txt')
+        .set('Host', 'api.runyourtable.com');
+      expect(res.status).toBe(200);
+      expect(res.text).toContain('Disallow: /');
+      expect(res.text).not.toContain('Allow: /');
+    });
+  });
+
+  // The edge worker (static-host deployment) calls this to enrich the SPA shell.
+  describe('GET /v1/seo/head (edge fragment)', () => {
+    it('returns the per-tenant <head> fragment for a live tenant', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/v1/seo/head')
+        .query({ host: TENANT_HOST, path: '/menu' });
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toContain('html');
+      expect(res.text).toContain("<title>Order Online — Joe&#39;s Burgers</title>");
+      expect(res.text).toContain(`<link rel="canonical" href="http://${TENANT_HOST}/menu"`);
+      expect(res.text).toContain('"@type":"Menu"');
+      // Fragment only — not a full document.
+      expect(res.text).not.toContain('<div id="root">');
+      expect(res.text).not.toContain('<!-- SEO_HEAD -->');
+    });
+
+    it('returns 204 for a non-tenant host', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/v1/seo/head')
+        .query({ host: 'api.runyourtable.com', path: '/' });
+      expect(res.status).toBe(204);
+      expect(res.text).toBe('');
+    });
+
+    it('falls back to X-Forwarded-Host when no ?host= is given', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/v1/seo/head')
+        .set('Host', 'api.runyourtable.com')
+        .set('X-Forwarded-Host', CUSTOM_DOMAIN_HOST);
+      expect(res.status).toBe(200);
+      expect(res.text).toContain(`<link rel="canonical" href="http://${CUSTOM_DOMAIN_HOST}/"`);
     });
   });
 });

@@ -37,7 +37,11 @@ export class SpaFallbackFilter implements ExceptionFilter {
     }
 
     try {
-      const html = await this.seo.tryRenderTenantHtml(req.headers.host ?? '', req.path, req.protocol);
+      // req.hostname resolves to X-Forwarded-Host (the tenant's real host,
+      // set by the custom-domain edge worker) when `trust proxy` is on, else
+      // the Host header. Without this, custom domains proxied to the API would
+      // resolve to api.runyourtable.com and never match a storefront.
+      const html = await this.seo.tryRenderTenantHtml(req.hostname, req.path, req.protocol);
       if (!html) {
         res.status(404).json(exception.getResponse());
         return;

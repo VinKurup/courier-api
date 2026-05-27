@@ -22,6 +22,14 @@ import {
  * either the primary API host or an unknown host — robots disallows everything
  * and the catch-all bows out.
  *
+ * Host source: callers pass `req.hostname`, not the raw Host header. Subdomain
+ * tenants (`*.runyourtable.com`) reach the API directly, so Host is the tenant
+ * host. Custom-domain tenants are proxied through the Cloudflare edge worker
+ * (see CUSTOM_DOMAIN_SETUP.md), which rewrites Host to api.runyourtable.com and
+ * carries the real tenant host in X-Forwarded-Host. With `trust proxy` enabled
+ * (main.ts), Express's `req.hostname` reads X-Forwarded-Host, so both paths
+ * resolve to the right storefront and get identical SEO.
+ *
  * The SPA shell is read once from disk and cached in memory; we only reload
  * in dev. SEO content is per-request (cheap — same DB lookup the SPA needs anyway).
  */
@@ -81,20 +89,20 @@ export class SeoService {
   }
 
   /**
-   * Returns the SPA shell with per-tenant SEO injected, or null if the host
-   * doesn't resolve to a live storefront (or no dist is configured — e.g. dev).
-   * Returning null lets the caller fall through to a 404 or to the next handler.
+   * Resolve a host + path to the per-tenant <head> fragment (title, meta,
+   * canonical, favicon, JSON-LD), or null if the host isn't a live storefront.
+   *
+   * This is the shared SEO core. It has no dependency on the SPA dist, so it
+   * works even when the storefront HTML is served elsewhere (e.g. a static
+   * Render deploy): the edge worker calls GET /v1/seo/head and splices the
+   * fragment into the shell. tryRenderTenantHtml reuses it for the in-API path.
    */
-  async tryRenderTenantHtml(rawHost: string, urlPath: string, scheme: string): Promise<string | null> {
-    if (!this.distPath) return null;
+  async buildSeoHead(rawHost: string, urlPath: string, scheme: string): Promise<string | null> {
     const host = normalizeHost(rawHost);
     if (!host) return null;
 
     const result = await this.storefronts.findByHost(host);
     if (!result) return null;
-
-    const indexHtml = await this.loadIndexHtml();
-    if (!indexHtml) return null;
 
     const operatingHours = await this.prisma.operatingHour.findMany({
       where: { restaurantId: result.restaurant.id },
@@ -140,11 +148,25 @@ export class SeoService {
       operatingHours,
     };
 
-    const headFragment = renderSeoHead({
+    return renderSeoHead({
       payload,
       route: pathToRoute(urlPath),
       canonicalUrl,
     });
+  }
+
+  /**
+   * Returns the SPA shell with per-tenant SEO injected, or null if the host
+   * doesn't resolve to a live storefront (or no dist is configured — e.g. dev,
+   * or the static-host deployment where the edge worker handles injection).
+   * Returning null lets the caller fall through to a 404 or to the next handler.
+   */
+  async tryRenderTenantHtml(rawHost: string, urlPath: string, scheme: string): Promise<string | null> {
+    if (!this.distPath) return null;
+    const headFragment = await this.buildSeoHead(rawHost, urlPath, scheme);
+    if (!headFragment) return null;
+    const indexHtml = await this.loadIndexHtml();
+    if (!indexHtml) return null;
     return injectSeoHead(indexHtml, headFragment);
   }
 

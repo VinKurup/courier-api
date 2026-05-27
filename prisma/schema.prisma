@@ -27,12 +27,12 @@ enum OperatorTag {
 
 model Organization {
   id                       String    @id
-  stripeCustomerId         String?   @unique // for billing the org (subscription)
-  stripeConnectAccountId   String?   @unique // for receiving order payments via Connect
+  stripeCustomerId         String?   @unique
+  stripeConnectAccountId   String?   @unique
   stripeConnectOnboardedAt DateTime? @db.Timestamptz
-  brandProfile             Json? // { theme, colors: { primary, background, text }, font }
-  assets                   Json? // { logoUrl }
-  agentRules               String? // free-text instructions for the agent
+  brandProfile             Json?
+  assets                   Json?
+  agentRules               String?
   updatedAt                DateTime  @updatedAt @db.Timestamptz
   createdAt                DateTime  @default(now()) @db.Timestamptz
 
@@ -195,14 +195,11 @@ model Restaurant {
   timezone       String       @default("America/Edmonton")
   isActive       Boolean      @default(true)
 
-  // Delivery config
   deliveryEnabled             Boolean            @default(false)
-  maxDeliveryRadiusKm         Float? // null = use platform default
+  maxDeliveryRadiusKm         Float?
   deliveryOffsetMode          DeliveryOffsetMode @default(PASSTHROUGH)
-  deliveryOffsetAmountInCents Int? // semantics depend on mode (offset amount or threshold)
+  deliveryOffsetAmountInCents Int?
 
-  // Payment config — which payment methods this restaurant accepts at checkout.
-  // Storefront filters the customer's payment options against this list.
   acceptedPaymentMethods PaymentMethod[] @default([ONLINE, IN_STORE])
 
   // Sales tax. The platform derives the rate from `province` (see
@@ -212,12 +209,6 @@ model Restaurant {
   collectsTax Boolean @default(true)
   taxNumber   String?
 
-  // Reservations config. acceptsReservations gates the public booking page.
-  // reservationWindowMinutes is the slot granularity AND the cap window —
-  // bookable times are quantized to this interval and each ReservationBucket
-  // enforces capacityPerWindow against bookings inside the same window.
-  // defaultTurnTimeMinutes is informational only (shown on the customer
-  // confirmation as the expected table-hold time); not used in capacity math.
   acceptsReservations      Boolean @default(false)
   reservationWindowMinutes Int     @default(30)
   defaultTurnTimeMinutes   Int     @default(90)
@@ -237,35 +228,30 @@ model Restaurant {
 }
 
 enum DeliveryOffsetMode {
-  PASSTHROUGH // customer pays full DoorDash quote
-  ABSORB_ALL // restaurant pays full quote; customer sees $0
-  FIXED_OFFSET // customer pays max(0, quote - amount); restaurant absorbs `amount`
-  FREE_OVER_THRESHOLD // free delivery if subtotal >= amount; else passthrough
+  PASSTHROUGH
+  ABSORB_ALL
+  FIXED_OFFSET
+  FREE_OVER_THRESHOLD
 }
 
 // ─── Menu Domain ────────────────────────────────────────────────────────────
 
 model MenuCategory {
-  id            String     @id @default(cuid())
-  restaurantId  String
-  restaurant    Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  name          String
-  description   String?
-  sortOrder     Int        @default(0)
-  imageUrl      String?
-  isActive      Boolean    @default(true)
-  // When false, the category renders in the brand-facing menu showcase but is
-  // hidden from the orderable menu/cart. Use for view-only categories (alcohol,
-  // items that require staff guidance, etc.) so customers can browse them on
-  // the menu but never add them to an online order.
-  isOrderable   Boolean    @default(true)
-  // Time-of-day availability in the restaurant's local timezone, "HH:MM" 24h.
-  // Both null → always available. If both set and from > to, the window
-  // crosses midnight (e.g. "23:00"–"03:00" = late-night).
+  id           String     @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  name         String
+  description  String?
+  sortOrder    Int        @default(0)
+  imageUrl     String?
+  isActive     Boolean    @default(true)
+
+  isOrderable Boolean @default(true)
+
   availableFrom String?
   availableTo   String?
-  updatedAt     DateTime   @updatedAt @db.Timestamptz
-  createdAt     DateTime   @default(now()) @db.Timestamptz
+  updatedAt     DateTime @updatedAt @db.Timestamptz
+  createdAt     DateTime @default(now()) @db.Timestamptz
 
   items MenuCategoryItem[]
 
@@ -282,17 +268,17 @@ model MenuItem {
   id                    String         @id @default(cuid())
   organizationId        String
   organization          Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  externalId            String? // POS system's ID for this item
+  externalId            String?
   name                  String
   description           String?        @db.Text
   priceInCents          Int
-  compareAtPriceInCents Int? // Original price for showing discounts
+  compareAtPriceInCents Int?
   imageUrl              String?
   status                MenuItemStatus @default(ACTIVE)
   taxRatePercent        Float          @default(0) // 5.0 = 5% GST
   calories              Int?
-  prepTimeMin           Int? // Estimated prep time in minutes
-  tags                  String[]       @default([]) // ["vegetarian", "gluten-free", "spicy"]
+  prepTimeMin           Int?
+  tags                  String[]       @default([])
   archivedAt            DateTime?      @db.Timestamptz
   updatedAt             DateTime       @updatedAt @db.Timestamptz
   createdAt             DateTime       @default(now()) @db.Timestamptz
@@ -327,8 +313,8 @@ model ModifierGroup {
   externalId     String?
   name           String
   description    String?
-  minSelections  Int          @default(0) // 0 = optional, 1 = required
-  maxSelections  Int          @default(1) // 1 = radio, >1 = checkbox
+  minSelections  Int          @default(0)
+  maxSelections  Int          @default(1)
   updatedAt      DateTime     @updatedAt @db.Timestamptz
   createdAt      DateTime     @default(now()) @db.Timestamptz
 
@@ -345,7 +331,7 @@ model Modifier {
   group        ModifierGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
   externalId   String?
   name         String
-  priceInCents Int           @default(0) // Additional cost
+  priceInCents Int           @default(0)
   isDefault    Boolean       @default(false)
   isAvailable  Boolean       @default(true)
   sortOrder    Int           @default(0)
@@ -391,8 +377,8 @@ enum OrderStatus {
 }
 
 enum PaymentMethod {
-  ONLINE // Paid via Stripe at checkout (PaymentIntent)
-  IN_STORE // Customer pays at the counter on pickup
+  ONLINE
+  IN_STORE
 }
 
 enum PaymentStatus {
@@ -415,51 +401,40 @@ model Order {
   status        OrderStatus   @default(PENDING)
   paymentStatus PaymentStatus @default(PENDING)
 
-  // Pricing (all in cents)
   subtotalInCents    Int
   taxInCents         Int
-  deliveryFeeInCents Int @default(0) // customer-facing delivery line, after restaurant offset
-  courierCostInCents Int @default(0) // DoorDash's actual quote — what we owe DoorDash
+  deliveryFeeInCents Int @default(0)
+  courierCostInCents Int @default(0)
   tipInCents         Int @default(0)
   discountInCents    Int @default(0)
   totalInCents       Int
 
-  // Delivery info (nullable for pickup/dine-in)
   deliveryAddress      String?
   deliveryLat          Float?
   deliveryLng          Float?
   deliveryNotes        String?
-  deliveryFeeCharged   Boolean @default(true) // false = restaurant absorbed (free delivery promo)
-  deliveryZoneOverride Boolean @default(false) // true = restaurant overrode radius check
+  deliveryFeeCharged   Boolean @default(true)
+  deliveryZoneOverride Boolean @default(false)
 
-  // Customer snapshot (denormalized — stays even if customer record changes)
   customerName  String
   customerPhone String?
   customerEmail String?
 
-  // Payment
-  paymentMethod         PaymentMethod? // null on legacy orders; set on all new orders
+  paymentMethod         PaymentMethod?
   stripePaymentIntentId String?
   paidAt                DateTime?      @db.Timestamptz
 
-  // Refunds — partial-aware. refundedInCents accumulates across multiple
-  // partial refunds; paymentStatus flips to PARTIALLY_REFUNDED / REFUNDED.
-  // refundedBy is an Operator.id (non-FK, mirrors acknowledgedBy) — the
-  // lightweight audit trail of who issued the refund and why.
   refundedInCents Int       @default(0)
   refundedAt      DateTime? @db.Timestamptz
   refundReason    String?
-  refundedBy      String? // Operator.id; non-FK to keep coupling loose
+  refundedBy      String?
 
-  // Scheduling
-  scheduledFor DateTime? @db.Timestamptz // null = ASAP
+  scheduledFor DateTime? @db.Timestamptz
 
-  // External
-  externalId         String? // POS order ID if synced from POS
-  courierExternalId  String? // Courier service delivery ID
-  courierTrackingUrl String? // Customer-facing tracking link
+  externalId         String?
+  courierExternalId  String?
+  courierTrackingUrl String?
 
-  // Lifecycle timestamps
   estimatedReadyAt   DateTime? @db.Timestamptz
   confirmedAt        DateTime? @db.Timestamptz
   readyAt            DateTime? @db.Timestamptz
@@ -467,13 +442,12 @@ model Order {
   deliveredAt        DateTime? @db.Timestamptz
   cancelledAt        DateTime? @db.Timestamptz
   cancellationReason String?
-  notes              String? // Special instructions from customer
+  notes              String?
   createdAt          DateTime  @default(now()) @db.Timestamptz
   updatedAt          DateTime  @updatedAt @db.Timestamptz
 
-  // Operator awareness — orthogonal to status. Null until first operator acks.
   acknowledgedAt DateTime? @db.Timestamptz
-  acknowledgedBy String? // Operator.id; non-FK to keep coupling loose
+  acknowledgedBy String?
 
   items               OrderItem[]
   couponUsages        CouponUsage[]
@@ -491,13 +465,13 @@ model OrderItem {
   id               String    @id @default(cuid())
   orderId          String
   order            Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  menuItemId       String? // nullable: item may have been deleted
+  menuItemId       String?
   menuItem         MenuItem? @relation(fields: [menuItemId], references: [id], onDelete: SetNull)
-  name             String // Snapshot at time of order
+  name             String
   quantity         Int
-  unitPriceInCents Int // Price per unit at time of order
-  totalInCents     Int // quantity * unitPrice + modifier costs
-  notes            String? // "No onions", item-level special instructions
+  unitPriceInCents Int
+  totalInCents     Int
+  notes            String?
   createdAt        DateTime  @default(now()) @db.Timestamptz
 
   modifiers OrderItemModifier[]
@@ -510,10 +484,10 @@ model OrderItemModifier {
   id           String    @id @default(cuid())
   orderItemId  String
   orderItem    OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
-  modifierId   String? // nullable: modifier may have been deleted
+  modifierId   String?
   modifier     Modifier? @relation(fields: [modifierId], references: [id], onDelete: SetNull)
-  name         String // Snapshot: "Extra Cheese"
-  priceInCents Int // Snapshot: price at time of order
+  name         String
+  priceInCents Int
   quantity     Int       @default(1)
   createdAt    DateTime  @default(now()) @db.Timestamptz
 
@@ -523,33 +497,28 @@ model OrderItemModifier {
 // ─── Customer Domain (opt-in only) ──────────────────────────────────────────
 
 model Customer {
-  id                String       @id @default(cuid())
-  organizationId    String
-  organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  accountId         String? // shopper Clerk user ID; null for guest orders
-  // Email is the primary identifier (matches our notification channel — we
-  // email order updates via Resend, no SMS today). Required at checkout.
-  // Phone is operational (restaurant calls about issues) and optional.
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  accountId      String?
+
   email             String?
   phone             String?
   firstName         String
   lastName          String?
-  loyaltyPoints     Int          @default(0)
-  totalOrders       Int          @default(0)
-  totalSpentInCents Int          @default(0)
-  notes             String?      @db.Text
-  emailOptOut       Boolean      @default(false)
-  updatedAt         DateTime     @updatedAt @db.Timestamptz
-  createdAt         DateTime     @default(now()) @db.Timestamptz
+  loyaltyPoints     Int      @default(0)
+  totalOrders       Int      @default(0)
+  totalSpentInCents Int      @default(0)
+  notes             String?  @db.Text
+  emailOptOut       Boolean  @default(false)
+  updatedAt         DateTime @updatedAt @db.Timestamptz
+  createdAt         DateTime @default(now()) @db.Timestamptz
 
   orders              Order[]
   addresses           CustomerAddress[]
   loyaltyTransactions LoyaltyTransaction[]
   reservations        Reservation[]
 
-  // Both unique constraints stay nullable-aware (Postgres allows multiple
-  // NULLs in a unique index). Lookup prefers email; phone is the fallback
-  // for legacy guests that only ever gave a phone number.
   @@unique([organizationId, email])
   @@unique([organizationId, phone])
   @@index([organizationId])
@@ -560,7 +529,7 @@ model CustomerAddress {
   id         String   @id @default(cuid())
   customerId String
   customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  label      String? // "Home", "Work"
+  label      String?
   address    String
   address2   String?
   city       String
@@ -592,8 +561,8 @@ model OperatingHour {
   restaurantId String
   restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   dayOfWeek    DayOfWeek
-  openTime     String // "09:00" in 24h format
-  closeTime    String // "22:00" — can be "02:00" for past-midnight
+  openTime     String
+  closeTime    String
   isDelivery   Boolean    @default(true)
   isPickup     Boolean    @default(true)
   isDineIn     Boolean    @default(false)
@@ -608,10 +577,10 @@ model OperatingException {
   restaurantId String
   restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   date         DateTime   @db.Date
-  isClosed     Boolean    @default(true) // true = closed all day
-  openTime     String? // Override hours if not fully closed
+  isClosed     Boolean    @default(true)
+  openTime     String?
   closeTime    String?
-  reason       String? // "Christmas Day", "Private Event"
+  reason       String?
   createdAt    DateTime   @default(now()) @db.Timestamptz
 
   @@unique([restaurantId, date])
@@ -619,17 +588,11 @@ model OperatingException {
 }
 
 // ─── Reservations ───────────────────────────────────────────────────────────
-
-// Party-size buckets with per-window capacity caps. Each bucket defines a
-// contiguous range of party sizes and how many reservations are allowed in
-// any single `reservationWindowMinutes` slot for that range. The buckets
-// must cover all bookable sizes for the restaurant; a party outside every
-// bucket's [min, max] is treated as not supported.
 model ReservationBucket {
   id                String     @id @default(cuid())
   restaurantId      String
   restaurant        Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  label             String // "Small (3-5)" — display only
+  label             String
   minPartySize      Int
   maxPartySize      Int
   capacityPerWindow Int        @default(2)
@@ -649,8 +612,8 @@ enum ReservationStatus {
 }
 
 enum ReservationSource {
-  STAFF // entered by restaurant staff (call-in, walk-in confirmation)
-  STOREFRONT // self-booked by customer via public storefront page
+  STAFF
+  STOREFRONT
 }
 
 model Reservation {
@@ -662,15 +625,11 @@ model Reservation {
   customerId     String?
   customer       Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
 
-  partySize       Int
-  reservedAt      DateTime @db.Timestamptz // start time, aligned to the restaurant's reservationWindowMinutes grid
-  // Informational: shown on the customer confirmation as the expected
-  // table-hold duration. Capacity math uses reservationWindowMinutes from
-  // the Restaurant row, not this value.
+  partySize  Int
+  reservedAt DateTime @db.Timestamptz
+
   durationMinutes Int
 
-  // Denormalized customer snapshot — matches Order's pattern so the record
-  // survives Customer record edits.
   customerName  String
   customerPhone String?
   customerEmail String?
@@ -685,7 +644,7 @@ model Reservation {
 
   // Operator awareness — null until first operator acks the reservation.
   acknowledgedAt DateTime? @db.Timestamptz
-  acknowledgedBy String? // Operator.id; non-FK to keep coupling loose
+  acknowledgedBy String?
 
   createdAt DateTime @default(now()) @db.Timestamptz
   updatedAt DateTime @updatedAt @db.Timestamptz
@@ -702,7 +661,7 @@ model Reservation {
 enum DiscountType {
   PERCENTAGE
   FIXED_AMOUNT
-  BOGO // Buy-X-get-Y. discountValue = % off the freeItem (typically 100). freeItem identifies what's discounted.
+  BOGO
 }
 
 model Coupon {
@@ -712,20 +671,18 @@ model Coupon {
   code             String
   description      String?
   discountType     DiscountType
-  discountValue    Int // PERCENTAGE: 1-100 (% off). FIXED_AMOUNT: cents. BOGO: 1-100 (% off freeItem).
+  discountValue    Int
   minOrderInCents  Int?
-  maxUsages        Int? // null = unlimited
+  maxUsages        Int?
   usageCount       Int          @default(0)
-  perCustomerLimit Int? // null = unlimited per customer
-  // Restricts which items the discount applies to. null = whole-order discount (current default).
-  // Shape: { menuItemIds?: string[]; categoryIds?: string[] }
+  perCustomerLimit Int?
+
   itemRestrictions Json?
-  // For BOGO only: identifies the discounted item. Shape: { menuItemId: string; quantity: number }
   freeItem         Json?
-  startsAt         DateTime?    @db.Timestamptz
-  expiresAt        DateTime?    @db.Timestamptz
-  isActive         Boolean      @default(true)
-  createdAt        DateTime     @default(now()) @db.Timestamptz
+  startsAt         DateTime? @db.Timestamptz
+  expiresAt        DateTime? @db.Timestamptz
+  isActive         Boolean   @default(true)
+  createdAt        DateTime  @default(now()) @db.Timestamptz
 
   usages CouponUsage[]
 
@@ -740,7 +697,7 @@ model CouponUsage {
   orderId       String
   order         Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
   customerId    String?
-  amountInCents Int // Actual discount applied
+  amountInCents Int
   createdAt     DateTime @default(now()) @db.Timestamptz
 
   @@index([couponId])
@@ -750,12 +707,10 @@ model CouponUsage {
 // ─── Loyalty ────────────────────────────────────────────────────────────────
 
 enum LoyaltyEarnMode {
-  PER_DOLLAR // points = floor(subtotalDollars) * earnRatePointsPerDollar
-  PER_ORDER  // points = earnPointsPerOrder (flat per delivered order)
+  PER_DOLLAR
+  PER_ORDER
 }
 
-// Per-organization loyalty program config. 1:1 with Organization. Created
-// lazily — orgs without a row have no active program.
 model LoyaltyProgram {
   id                      String          @id @default(cuid())
   organizationId          String          @unique
@@ -763,19 +718,14 @@ model LoyaltyProgram {
   name                    String          @default("Rewards")
   isActive                Boolean         @default(false)
   earnMode                LoyaltyEarnMode @default(PER_DOLLAR)
-  earnRatePointsPerDollar Int             @default(1) // used when earnMode = PER_DOLLAR
-  earnPointsPerOrder      Int             @default(10) // used when earnMode = PER_ORDER
+  earnRatePointsPerDollar Int             @default(1)
+  earnPointsPerOrder      Int             @default(10)
   updatedAt               DateTime        @updatedAt @db.Timestamptz
   createdAt               DateTime        @default(now()) @db.Timestamptz
 
   rewards LoyaltyReward[]
 }
 
-// Discrete redeemable reward — points → one specific menu item, free. v1 is
-// free menu items only; $-off / %-off / free-delivery rewards live in the
-// Coupon product. Name is denormalized from MenuItem at creation so operators
-// can override marketing copy (e.g. "Free fries" for item "Hand-cut fries").
-// menuItem.imageUrl is looked up live, not snapshotted.
 model LoyaltyReward {
   id         String         @id @default(cuid())
   programId  String
@@ -802,13 +752,11 @@ enum LoyaltyTransactionReason {
   REFUND_REVERSAL
 }
 
-// Append-only ledger of point changes per customer. Customer.loyaltyPoints
-// is the running balance; this table is the audit trail.
 model LoyaltyTransaction {
   id         String                   @id @default(cuid())
   customerId String
   customer   Customer                 @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  delta      Int // signed: + earn, - redeem
+  delta      Int
   reason     LoyaltyTransactionReason
   orderId    String?
   order      Order?                   @relation(fields: [orderId], references: [id], onDelete: SetNull)
@@ -824,22 +772,16 @@ model LoyaltyTransaction {
 
 // ─── Storefront ─────────────────────────────────────────────────────────────
 
-// Site ingestion job — paste an existing restaurant URL, we crawl + extract a
-// proposed storefront draft. The job persists so the user can review and
-// explicitly apply (writes the proposal into Storefront).
 model IngestionJob {
-  id                String    @id @default(cuid())
-  organizationId    String
-  sourceUrl         String
-  status            String    @default("pending") // 'pending' | 'crawling' | 'extracting' | 'ready' | 'applied' | 'failed'
-  errorMessage      String?
-  // Raw extracted shape from the crawl (brand/about/hours/contact/social/hero/gallery/menuItems).
-  extracted         Json?
-  // Mapped storefront proposal — what ApplyIngestedDraft would write.
-  proposedSections  Json?
-  proposedTheme     Json?
-  // Menu items pulled from the source site. Surfaced for human review only —
-  // pricing/modifiers/categories aren't auto-applied.
+  id               String  @id @default(cuid())
+  organizationId   String
+  sourceUrl        String
+  status           String  @default("pending") // 'pending' | 'crawling' | 'extracting' | 'ready' | 'applied' | 'failed'
+  errorMessage     String?
+  extracted        Json?
+  proposedSections Json?
+  proposedTheme    Json?
+
   proposedMenuItems Json?
   appliedAt         DateTime? @db.Timestamptz
   updatedAt         DateTime  @updatedAt @db.Timestamptz
@@ -848,23 +790,19 @@ model IngestionJob {
   @@index([organizationId, createdAt])
 }
 
-// Menu ingestion job — bootstrap a restaurant's menu from a URL, PDF, or
-// photo. We extract categories + items + prices via an LLM, persist a draft,
-// and apply it on demand (writes MenuCategory + MenuItem rows).
 model MenuIngestionJob {
-  id                 String    @id @default(cuid())
-  organizationId     String
-  restaurantId       String
+  id             String @id @default(cuid())
+  organizationId String
+  restaurantId   String
   // 'url' | 'pdf' | 'image'. Tells the extractor whether to crawl or send the
-  // source straight to a vision model.
-  sourceType         String
-  // For 'url': the page URL. For 'pdf'/'image': the public URL of the
-  // uploaded file (so the LLM can fetch it directly).
-  sourceRef          String
-  status             String    @default("pending") // 'pending' | 'extracting' | 'ready' | 'applied' | 'failed'
-  errorMessage       String?
-  extracted          Json? // Raw extraction output: { categories: [{ name, items: [{ name, description, priceInCents }] }] }
-  // Mapped proposal — what ApplyMenuIngestionDraft would write.
+
+  sourceType String
+
+  sourceRef    String
+  status       String  @default("pending") // 'pending' | 'extracting' | 'ready' | 'applied' | 'failed'
+  errorMessage String?
+  extracted    Json? // Raw extraction output: { categories: [{ name, items: [{ name, description, priceInCents }] }] }
+
   proposedCategories Json? // [{ name, sortOrder, items: [{ name, description, priceInCents }] }]
   appliedAt          DateTime? @db.Timestamptz
   updatedAt          DateTime  @updatedAt @db.Timestamptz
@@ -878,18 +816,15 @@ model Storefront {
   id                       String       @id @default(cuid())
   organizationId           String       @unique
   organization             Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  customDomain             String?      @unique // "order.joesburgers.ca"
+  customDomain             String?      @unique
   // Cloudflare for SaaS Custom Hostname state. Tracks the cert/DCV lifecycle
   // so the dashboard can show clear status to the restaurant.
   customDomainStatus       String? // 'pending_dns' | 'pending_ssl' | 'active' | 'error'
   customDomainCfHostnameId String?
   customDomainCheckedAt    DateTime?    @db.Timestamptz
-  subdomain                String       @unique // "joes-burgers" => joes-burgers.courier.ca
+  subdomain                String       @unique
   theme                    Json? // { primaryColor, secondaryColor, backgroundColor, textColor, accentColor, headingFont, bodyFont, heroImageUrl, borderRadius, spacing }
   sections                 Json? // Array of section configs: [{ id, type, props }]
-  // Sticky chrome (top of page). Lives outside the sections array because
-  // it's persistent navigation, not scrollable content. Shape:
-  // { logoUrl?, logoAssetId?, navItems: [{ label, anchor }], sticky: boolean }
   header                   Json?
   // Page footer (regular flow, below sections). Lives outside the sections
   // array. Shape: { text?, socialLinks?: [{ platform, url }], showPoweredBy: boolean }
@@ -927,11 +862,11 @@ model StorefrontAsset {
   organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   kind           StorefrontAssetKind
   payload        Json
-  sourceUrl      String? // provenance from the scrape (image src, page URL, etc.)
-  sourcePage     String? // which page on the source site this came from
-  contextHint    String? // extractor's label: "hero image", "menu header", etc.
-  hidden         Boolean             @default(false) // soft-delete; dev hides instead of removing
-  ingestionJobId String? // back-reference for batch operations on a single ingest
+  sourceUrl      String?
+  sourcePage     String?
+  contextHint    String?
+  hidden         Boolean             @default(false)
+  ingestionJobId String?
   updatedAt      DateTime            @updatedAt @db.Timestamptz
   createdAt      DateTime            @default(now()) @db.Timestamptz
 
