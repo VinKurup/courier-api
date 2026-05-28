@@ -7,9 +7,7 @@ import type { Organization, ChatMessage as PrismaChatMessage } from 'src/generat
 import { buildStorefrontSystemPrompt, STOREFRONT_AGENT_TOOLS } from './prompts/storefront.prompt';
 import { buildPromoSystemPrompt, PROMO_AGENT_TOOLS } from './prompts/promo.prompt';
 import { buildMenuSystemPrompt, MENU_AGENT_TOOLS } from './prompts/menu.prompt';
-
-/** Cheap, fast model for the promo agent — schema-translation work doesn't need a frontier model. */
-const PROMO_AGENT_MODEL = 'moonshotai/kimi-k2';
+import { COMPOSER_MODEL } from './composer-model';
 
 // ============ Types ============
 
@@ -103,7 +101,6 @@ export class AgentService {
       return;
     }
 
-    // 1. Set up in-memory MCP client
     const ctx: McpRequestContext = {
       organization,
       userId: opts?.userId,
@@ -117,17 +114,12 @@ export class AgentService {
     try {
       await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
 
-      // 2. Get tool definitions from MCP and convert to OpenRouter format
       const { tools: mcpTools } = await client.listTools();
       const isStorefront = opts.agentType === 'storefront';
       const isPromo = opts.agentType === 'promo';
-      // Promo agent runs on a cheaper, faster model — schema translation
-      // doesn't need a frontier model and we don't want to bill operators
-      // Sonnet rates for "make a 20% off coupon."
-      const effectiveModel = isPromo ? PROMO_AGENT_MODEL : model;
-      // ordering_only mode: the restaurant uses their own marketing site and
-      // only wants RYT for the checkout surface. Hide UpdateStorefront so the
-      // agent doesn't try to redesign a page they don't intend to use.
+
+      const effectiveModel = isPromo ? COMPOSER_MODEL : model;
+
       let storefrontTools = STOREFRONT_AGENT_TOOLS;
       let orderingOnlyNotice: string | null = null;
       if (isStorefront) {
@@ -156,10 +148,8 @@ export class AgentService {
         },
       }));
 
-      // 3. Load org brand context
       const brandContext = this.buildBrandContext(organization);
 
-      // 5. Build messages
       const systemPrompt = isStorefront
         ? buildStorefrontSystemPrompt()
         : isPromo
@@ -174,7 +164,6 @@ export class AgentService {
         { role: 'user', content: message },
       ];
 
-      // 5. Agent loop — streaming text, buffered tool calls
       let priorIterationHadText = false;
       for (let i = 0; i < AgentService.MAX_ITERATIONS; i++) {
         if (opts?.abortSignal?.aborted) break;
@@ -183,11 +172,9 @@ export class AgentService {
         let iterationUsage: ORUsage | null = null;
         let firstTextInIteration = true;
 
-        // Stream from OpenRouter — text deltas yield immediately, tool args buffered
         const llmStart = performance.now();
         for await (const chunk of this.streamOpenRouter(messages, apiKey, effectiveModel, orTools, opts?.abortSignal)) {
           if (chunk.type === 'text_delta') {
-            // Insert separator between text from different iterations
             if (firstTextInIteration && priorIterationHadText) {
               yield { event: 'text', data: { content: '\n\n' } };
             }
@@ -201,7 +188,6 @@ export class AgentService {
         }
         const llmDurationMs = Math.round(performance.now() - llmStart);
 
-        // Yield metrics for this iteration
         yield {
           event: 'metrics',
           data: {
@@ -215,7 +201,6 @@ export class AgentService {
 
         priorIterationHadText = iterationContent.length > 0;
 
-        // No tool calls → persist final assistant message and stop
         if (iterationToolCalls.length === 0) {
           if (opts?.sessionId) {
             await this.persistIteration(opts.sessionId, effectiveModel, i, {
@@ -227,14 +212,12 @@ export class AgentService {
           break;
         }
 
-        // Add assistant message (with tool_calls) to history
         messages.push({
           role: 'assistant',
           content: iterationContent || null,
           tool_calls: iterationToolCalls,
         });
 
-        // Execute each tool call via MCP — accumulate results for persistence
         const toolCallMetas: ToolCallMeta[] = [];
         const toolResultRows: Array<{
           id: string;
@@ -298,7 +281,6 @@ export class AgentService {
             },
           };
 
-          // Add tool result to messages for next LLM call
           messages.push({
             role: 'tool',
             tool_call_id: id,
@@ -306,7 +288,6 @@ export class AgentService {
           });
         }
 
-        // Persist this iteration's messages incrementally
         if (opts?.sessionId) {
           await this.persistIteration(opts.sessionId, effectiveModel, i, {
             content: iterationContent,
@@ -316,7 +297,6 @@ export class AgentService {
             llmDurationMs,
           });
         }
-        // Loop continues — LLM sees tool results and decides next action
       }
     } finally {
       await client.close();
@@ -398,7 +378,6 @@ export class AgentService {
           continue;
         }
 
-        // Capture usage from the final chunk (before [DONE])
         if (parsed.usage) {
           usage = parsed.usage;
         }
@@ -406,13 +385,11 @@ export class AgentService {
         const delta = parsed.choices?.[0]?.delta;
         if (!delta) continue;
 
-        // Text content — yield immediately
         if (delta.content) {
           fullContent += delta.content;
           yield { type: 'text_delta' as const, content: delta.content };
         }
 
-        // Tool call deltas — buffer until stream ends
         if (delta.tool_calls) {
           for (const tc of delta.tool_calls) {
             const idx: number = tc.index ?? 0;
@@ -517,21 +494,17 @@ export class AgentService {
       take: AgentService.CONTEXT_LIMIT,
     });
 
-    // Track latest tool result per tool name (rows are newest-first)
-    // Tools that can be called with different args (IntrospectData for different connections)
-    // are kept per-instance, not deduplicated.
     const KEEP_ALL_INSTANCES = new Set(['ListMenuItems', 'ListOrders']);
     const latestToolResult = new Map<string, string>();
     for (const msg of rows) {
       if (msg.role === 'tool' && msg.toolName) {
-        if (KEEP_ALL_INSTANCES.has(msg.toolName)) continue; // keep all instances
+        if (KEEP_ALL_INSTANCES.has(msg.toolName)) continue;
         if (!latestToolResult.has(msg.toolName)) {
           latestToolResult.set(msg.toolName, msg.id);
         }
       }
     }
 
-    // Collect all tool_call IDs present in history to filter orphaned tool results
     const toolCallIds = new Set<string>();
     for (const msg of rows) {
       if (msg.role === 'assistant' && msg.toolCalls) {
@@ -544,7 +517,6 @@ export class AgentService {
     return rows
       .reverse()
       .filter((msg) => {
-        // Drop tool results whose tool_call is not in history
         if (msg.role === 'tool' && msg.toolCallId && !toolCallIds.has(msg.toolCallId)) return false;
         return true;
       })

@@ -222,7 +222,8 @@ interface RenderHeadInput {
 export function renderSeoHead({ payload, route, canonicalUrl }: RenderHeadInput): string {
   const { storefront, restaurant, menu } = payload;
   const title = storefront.seoTitle ?? restaurant.name;
-  const routeTitle = route === 'menu' ? `Order Online — ${title}` : route === 'book' ? `Reserve a Table — ${title}` : title;
+  const routeTitle =
+    route === 'menu' ? `Order Online — ${title}` : route === 'book' ? `Reserve a Table — ${title}` : title;
   const description =
     storefront.seoDescription ?? `Order from ${restaurant.name} in ${restaurant.city}, ${restaurant.province}.`;
   const image = heroImageUrl(storefront.theme);
@@ -251,7 +252,10 @@ export function renderSeoHead({ payload, route, canonicalUrl }: RenderHeadInput)
   );
   if (image) lines.push(`<meta name="twitter:image" content="${escapeHtml(image)}" />`);
 
-  const schemas: unknown[] = [restaurantSchema(payload, canonicalUrl), breadcrumbSchema(canonicalUrl, route, restaurant.name)];
+  const schemas: unknown[] = [
+    restaurantSchema(payload, canonicalUrl),
+    breadcrumbSchema(canonicalUrl, route, restaurant.name),
+  ];
   if (route === 'menu' && menu.length > 0) {
     schemas.push(menuSchema(payload, canonicalUrl));
   }
@@ -375,8 +379,6 @@ export const SEO_HEAD_MARKER = '<!-- SEO_HEAD -->';
  */
 export function injectSeoHead(indexHtml: string, headFragment: string): string {
   if (!indexHtml.includes(SEO_HEAD_MARKER)) {
-    // Fallback: insert just before </head>. Keeps the SPA functional even if
-    // a future index.html edit drops the marker.
     return indexHtml.replace('</head>', `    ${headFragment}\n  </head>`);
   }
   return indexHtml.replace(SEO_HEAD_MARKER, headFragment);

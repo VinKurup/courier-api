@@ -38,19 +38,16 @@ export class AgentController {
     const organization = req.organization!;
     const userId = req.user!.id;
 
-    // SSE headers
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders();
 
-    // Abort the agent loop when the client disconnects
     const abortController = new AbortController();
     res.on('close', () => abortController.abort());
 
     try {
-      // Validate session belongs to this user/org
       const session = await this.agentService.findSession(dto.sessionId, organization.id, userId);
       if (!session) {
         throw new NotFoundException(`Session ${dto.sessionId} not found`);
@@ -58,10 +55,8 @@ export class AgentController {
       const sessionId = dto.sessionId;
       const contextMessages = await this.agentService.getContextMessages(sessionId);
 
-      // Persist user message
       await this.agentService.addUserMessage(sessionId, dto.message);
 
-      // Stream agent response — service handles persistence per iteration
       let totalPromptTokens = 0;
       let totalCompletionTokens = 0;
       let totalCost = 0;

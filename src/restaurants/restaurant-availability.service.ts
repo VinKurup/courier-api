@@ -111,7 +111,6 @@ export class RestaurantAvailabilityService {
       };
     }
 
-    // If we have a window today but haven't opened yet, surface today's open.
     if (today && instant < today.openUtc) {
       return {
         isOpen: false,
@@ -120,7 +119,6 @@ export class RestaurantAvailabilityService {
       };
     }
 
-    // Otherwise (closed today, or already past close): look ahead.
     for (let i = 1; i <= 14; i++) {
       const future = new Date(instant.getTime() + i * 24 * 60 * 60_000);
       const dateStr = this.localDateString(future, tz);

@@ -126,7 +126,6 @@ Then act based on the answer:
 - Time windows use 24-hour \`"HH:MM"\` in the restaurant's local timezone. "After 11pm" = \`availableFrom: "23:00"\`. Always pair \`availableFrom\` with an \`availableTo\` — the tool rejects one without the other. When putting an item in both a daytime and a late-night category, pass *both* IDs to \`AssignItemToCategories\` so the daytime assignment isn't dropped.`;
 }
 
-/** Tool names the menu agent is allowed to use. */
 export const MENU_AGENT_TOOLS = new Set([
   'ListRestaurants',
   'IngestMenuFromPdf',

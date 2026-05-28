@@ -135,7 +135,6 @@ export class OperatingExceptionsComposerService {
       return { ok: false, error: parsed.error, suggestions: parsed.suggestions ?? [] };
     }
 
-    // Validate shape — guard against LLM drift.
     if (!DATE_YMD.test(parsed.date)) {
       return {
         ok: false,

@@ -3,7 +3,12 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { LoyaltyEarnMode, LoyaltyTransactionReason, type LoyaltyProgram, type LoyaltyReward } from 'src/generated/prisma/client';
+import {
+  LoyaltyEarnMode,
+  LoyaltyTransactionReason,
+  type LoyaltyProgram,
+  type LoyaltyReward,
+} from 'src/generated/prisma/client';
 import { UpdateLoyaltyProgramDto } from './dto/update-program.dto';
 import { UpdateLoyaltyRewardDto } from './dto/update-reward.dto';
 
@@ -239,9 +244,6 @@ export class LoyaltyService {
   async getDraft(draftId: string, organizationId: string): Promise<LoyaltyDraft | null> {
     const draft = await this.cache.get<LoyaltyDraft>(DRAFT_KEY_PREFIX + draftId);
     if (!draft) return null;
-    // Schema migration safety: old-shape drafts from before the rewards
-    // catalog land in cache for up to 10 min after deploy. Treat them as
-    // expired so the UI re-prompts cleanly.
     if (!('earnMode' in draft) || !('rewards' in draft) || !Array.isArray(draft.rewards)) {
       await this.cache.del(DRAFT_KEY_PREFIX + draftId);
       return null;

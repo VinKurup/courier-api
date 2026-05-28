@@ -8,10 +8,7 @@ import { StorageService } from 'src/storage/storage.service';
 const MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 const MAX_MENU_SOURCE_BYTES = 20 * 1024 * 1024; // 20 MB — PDFs can be larger.
 const ALLOWED_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/svg+xml']);
-// PDFs are accepted as menu sources but never as storefront images.
 const ALLOWED_MENU_SOURCE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
-// Supabase bucket already in use for brand logos. Storefront images live under
-// a separate path prefix so the two namespaces don't collide.
 const BUCKET = 'assets';
 
 const MIME_TO_EXT: Record<string, string> = {
@@ -66,7 +63,11 @@ export class UploadsService {
     const dims = this.probeDimensions(buffer);
     const url = await this.storage.upload(BUCKET, fileName, buffer, mimeType);
     if (!opts.skipAssetRow) {
-      await this.persistImageAsset(orgId, { url, width: dims?.width, height: dims?.height, mimeType }, opts.contextHint ?? 'uploaded');
+      await this.persistImageAsset(
+        orgId,
+        { url, width: dims?.width, height: dims?.height, mimeType },
+        opts.contextHint ?? 'uploaded',
+      );
     }
     return { url, width: dims?.width, height: dims?.height, mimeType };
   }

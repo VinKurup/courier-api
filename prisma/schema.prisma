@@ -608,7 +608,6 @@ enum ReservationStatus {
   CANCELLED
   NO_SHOW
   SEATED
-  COMPLETED
 }
 
 enum ReservationSource {
@@ -640,7 +639,6 @@ model Reservation {
   cancelledAt        DateTime?         @db.Timestamptz
   cancellationReason String?
   seatedAt           DateTime?         @db.Timestamptz
-  completedAt        DateTime?         @db.Timestamptz
 
   // Operator awareness — null until first operator acks the reservation.
   acknowledgedAt DateTime? @db.Timestamptz

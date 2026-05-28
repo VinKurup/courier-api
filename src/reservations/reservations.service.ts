@@ -150,9 +150,6 @@ export class ReservationsService {
       if (dto.status === ReservationStatus.SEATED && !existing.seatedAt) {
         data.seatedAt = new Date();
       }
-      if (dto.status === ReservationStatus.COMPLETED && !existing.completedAt) {
-        data.completedAt = new Date();
-      }
       if (dto.status === ReservationStatus.CANCELLED) {
         data.cancelledAt = new Date();
         data.cancellationReason = dto.cancellationReason ?? null;
@@ -170,7 +167,7 @@ export class ReservationsService {
     const updated = await this.prisma.reservation.update({ where: { id }, data });
 
     // Drop the pending reminder as soon as the reservation leaves CONFIRMED
-    // (cancelled, seated, completed, or no-show — none should be reminded).
+    // (cancelled, seated, or no-show — none should be reminded).
     if (movedAwayFromConfirmed) {
       await this.email.cancelReservationReminder(id);
     }

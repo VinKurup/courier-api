@@ -37,7 +37,6 @@ export class UnsubscribeController {
       select: { id: true, emailOptOut: true, email: true },
     });
     if (!customer) {
-      // Token verified but customer is gone — still tell the user they're done.
       return renderPage('You’re unsubscribed', 'You won’t receive any more emails from us.');
     }
 

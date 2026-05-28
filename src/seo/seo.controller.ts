@@ -16,9 +16,6 @@ export class SeoController {
   @Get('robots.txt')
   @Public()
   async robots(@Req() req: Request, @Res() res: Response) {
-    // req.hostname honors X-Forwarded-Host (set by the custom-domain edge
-    // worker) when `trust proxy` is on, falling back to the Host header for
-    // subdomains hitting the API directly. See SeoService for why this matters.
     const txt = await this.seo.buildRobotsTxt(req.hostname, req.protocol);
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.type('text/plain').send(txt);
@@ -69,8 +66,6 @@ export class SeoController {
       res.status(204).end();
       return;
     }
-    // Short shared-cache TTL so the edge can cache per host+path; storefront
-    // edits surface within the window.
     res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60');
     res.type('text/html').send(fragment);
   }

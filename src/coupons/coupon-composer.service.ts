@@ -2,14 +2,9 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CouponsService, type CouponDraft } from './coupons.service';
 import { buildPromoComposerSystemPrompt } from 'src/agent/prompts/promo.prompt';
+import { COMPOSER_MODEL } from 'src/agent/composer-model';
 import type { DiscountType } from 'src/generated/prisma/client';
 
-/**
- * Cheap, fast model for the magic composer. Same model as the promo agent —
- * schema translation doesn't need a frontier model and we don't want to bill
- * operators Sonnet rates for "make a 20% off coupon."
- */
-const COMPOSER_MODEL = 'moonshotai/kimi-k2';
 const COMPOSER_TIMEOUT_MS = 30_000;
 
 interface ComposerInput {

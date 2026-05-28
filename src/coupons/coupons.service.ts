@@ -215,8 +215,6 @@ export class CouponsService {
       }
     }
 
-    // Verify referenced menu items belong to this organization. Catches
-    // cross-org IDs and stale IDs the LLM hallucinated. Cheap query: one IN.
     const referencedItemIds = new Set<string>();
     if (input.itemRestrictions?.menuItemIds?.length) {
       for (const id of input.itemRestrictions.menuItemIds) referencedItemIds.add(id);

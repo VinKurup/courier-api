@@ -148,7 +148,6 @@ export class EmailService {
   async sendReservationReminder(reservationId: string): Promise<void> {
     const ctx = await this.loadReservationContext(reservationId);
     if (!ctx) return;
-    // Skip if the reservation is no longer active.
     if (ctx.reservation.status !== 'CONFIRMED') {
       this.logger.debug(`Skip reminder: reservation ${reservationId} status=${ctx.reservation.status}`);
       return;
@@ -341,8 +340,6 @@ export class EmailService {
 
     const firstName = (order.customer.firstName || order.customerName.split(/\s+/)[0] || 'there').trim();
 
-    // Guests (no accountId) don't accrue loyalty — skip the preview so the
-    // template doesn't render the "you'll earn N points" line for them.
     const pointsToEarn = order.customer.accountId
       ? await this.loyalty.previewEarn(order.restaurant.organizationId, order.subtotalInCents)
       : 0;

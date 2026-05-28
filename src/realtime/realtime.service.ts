@@ -113,11 +113,7 @@ export class RealtimeService {
     this.gateway.server.to(`org:${reservation.organizationId}`).emit('reservation:new', payload);
   }
 
-  emitReservationAcked(
-    organizationId: string,
-    reservationId: string,
-    byOperatorId: string | null,
-  ): void {
+  emitReservationAcked(organizationId: string, reservationId: string, byOperatorId: string | null): void {
     this.gateway.server.to(`org:${organizationId}`).emit('reservation:acked', {
       reservationId,
       byOperatorId,

@@ -14,7 +14,7 @@ export interface DoorDashAddress {
 
 export interface QuoteParams {
   externalDeliveryId: string;
-  pickupAddress: string; // single-line address
+  pickupAddress: string;
   dropoffAddress: string;
   pickupPhoneNumber: string;
   dropoffPhoneNumber: string;
@@ -28,7 +28,7 @@ export interface QuoteResult {
 }
 
 export interface CreateDeliveryParams {
-  externalDeliveryId: string; // our Order.id, used for idempotency
+  externalDeliveryId: string;
   pickupAddress: string;
   pickupBusinessName: string;
   pickupPhoneNumber: string;
@@ -63,7 +63,7 @@ export interface DoorDashDelivery {
  */
 export interface DoorDashWebhookEvent {
   event_id: string;
-  event_name: string; // e.g. dasher_confirmed, picked_up, dropped_off, delivery_cancelled
+  event_name: string;
   external_delivery_id: string;
   created_at: string;
   data?: Record<string, unknown>;

@@ -93,9 +93,6 @@ export class MenuIngestionService {
     const proposed = job.proposedCategories as ProposedCategory[] | null;
     if (!proposed || proposed.length === 0) throw new Error('Job has no proposed categories');
 
-    // Pull existing categories so we can dedupe by name. Existing items are
-    // not touched — applying twice will create duplicates, which is the user's
-    // problem to clean up (and easier to spot than silent merges).
     const existing = await this.prisma.menuCategory.findMany({
       where: { restaurantId: job.restaurantId },
       select: { id: true, name: true, sortOrder: true },
@@ -129,9 +126,6 @@ export class MenuIngestionService {
             organizationId: orgId,
             name: item.name,
             description: item.description ?? null,
-            // Items with no extracted price get $0 — the agent should follow
-            // up to set prices. Setting null would force schema changes; 0 is
-            // the conventional sentinel and surfaces obviously in the UI.
             priceInCents: item.priceInCents ?? 0,
             categories: {
               create: [{ categoryId, sortOrder: i }],
@@ -159,8 +153,6 @@ export class MenuIngestionService {
     sourceRef: string,
     extractFn: () => Promise<ExtractedMenu>,
   ) {
-    // Refuse early if the restaurant doesn't belong to the org — the MCP
-    // layer also checks but defense in depth.
     const restaurant = await this.prisma.restaurant.findFirst({
       where: { id: restaurantId, organizationId: orgId },
       select: { id: true },
@@ -177,8 +169,6 @@ export class MenuIngestionService {
       },
     });
 
-    // Fire-and-forget. runJob handles its own errors and writes 'failed' to
-    // the job row on any throw, so no unhandled rejection escapes.
     void this.runJob(job.id, extractFn);
 
     return job;

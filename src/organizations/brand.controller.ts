@@ -187,8 +187,7 @@ export class BrandController {
     const sf = await this.prisma.storefront.findUnique({ where: { organizationId: orgId } });
     if (!sf) return { isLive: false, subdomain: null, theme: null, hasDraft: false };
     const merged = await this.storefrontsService.getEffectiveStorefront(orgId);
-    // Attach the server's font verdict so the builder can warn when a stored
-    // font (e.g. an imported Adobe Font) isn't one the platform can render.
+
     const theme = merged?.theme
       ? { ...(merged.theme as Record<string, unknown>), resolvedFonts: resolveThemeFonts(merged.theme) }
       : merged?.theme;
@@ -291,9 +290,6 @@ export class BrandController {
   }
 
   // ─── Storefront asset library ────────────────────────────────────────────
-  // Populated by IngestSiteFromUrl. The dev picks from these in the storefront
-  // builder UI to compose sections; the agent reads from here when adding
-  // sections post-onboarding.
 
   private static readonly VALID_ASSET_KINDS = ['IMAGE', 'COLOR', 'FONT', 'TEXT'] as const;
 
@@ -356,8 +352,6 @@ export class BrandController {
   }
 
   // ─── Storefront ingestion (URL onboarding) ───────────────────────────────
-  // The frontend kicks off an ingest job here and polls for status. Assets
-  // are persisted to the library during the job's run; no apply step needed.
 
   /** Start an ingestion job. Returns the job row immediately; poll the status endpoint. */
   @Post('storefront/ingest')
@@ -366,7 +360,6 @@ export class BrandController {
     const url = body.url?.trim();
     if (!url) throw new BadRequestException('Missing "url"');
     try {
-      // Throws if URL is invalid; cheaper than letting the crawler fail.
       new URL(url);
     } catch {
       throw new BadRequestException('Invalid URL');

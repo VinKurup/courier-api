@@ -37,7 +37,6 @@ function currentHhmmInTimezone(now: Date, timezone: string): string {
   }).formatToParts(now);
   const hour = parts.find((p) => p.type === 'hour')?.value ?? '00';
   const minute = parts.find((p) => p.type === 'minute')?.value ?? '00';
-  // Intl returns "24" for midnight in some locales when hour12: false; normalize.
   return `${hour === '24' ? '00' : hour}:${minute}`;
 }
 

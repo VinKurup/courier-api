@@ -101,7 +101,6 @@ export class PaymentsService {
     const account = await this.stripe.accounts.retrieve(org.stripeConnectAccountId);
     const onboardingComplete = !!account.charges_enabled && !!account.details_submitted;
 
-    // Persist onboarded timestamp the first time we see it complete
     if (onboardingComplete && !org.stripeConnectOnboardedAt) {
       await this.prisma.organization.update({
         where: { id: organizationId },
@@ -142,7 +141,6 @@ export class PaymentsService {
     });
     if (!restaurant) throw new NotFoundException('Restaurant not found');
 
-    // Enforce per-restaurant accepted payment methods
     if (!restaurant.acceptedPaymentMethods.includes(dto.paymentMethod)) {
       throw new BadRequestException(`This restaurant does not accept ${dto.paymentMethod} payments`);
     }
@@ -156,7 +154,6 @@ export class PaymentsService {
     const order = await this.dispatchService.createOrder(dto, { accountId: opts?.accountId });
 
     if (dto.paymentMethod === PaymentMethod.IN_STORE) {
-      // Nothing to charge now — kick off dispatch immediately.
       await this.dispatchService.dispatchOrder(order.id);
       return {
         orderId: order.id,
@@ -166,8 +163,6 @@ export class PaymentsService {
       };
     }
 
-    // ONLINE: create PaymentIntent using the server-validated total (the order's
-    // total may differ from dto.totalInCents if a coupon was applied).
     const paymentIntent = await this.stripe.paymentIntents.create(
       {
         amount: order.totalInCents,
@@ -175,9 +170,6 @@ export class PaymentsService {
         automatic_payment_methods: { enabled: true },
         metadata: { orderId: order.id },
         receipt_email: dto.customerEmail ?? undefined,
-        // Destination charge. The amount routed to the restaurant comes from the
-        // single payment-split seam below — today that's the full total (zero
-        // platform fee; tips are kitchen tips since delivery isn't live yet).
         transfer_data: {
           destination: restaurant.organization.stripeConnectAccountId!,
           amount: this.computeRestaurantTransferInCents(order),
@@ -255,10 +247,7 @@ export class PaymentsService {
     if (order.paymentMethod !== PaymentMethod.ONLINE || !order.stripePaymentIntentId) {
       throw new BadRequestException('Only online-paid orders can be refunded through Stripe');
     }
-    if (
-      order.paymentStatus !== PaymentStatus.CAPTURED &&
-      order.paymentStatus !== PaymentStatus.PARTIALLY_REFUNDED
-    ) {
+    if (order.paymentStatus !== PaymentStatus.CAPTURED && order.paymentStatus !== PaymentStatus.PARTIALLY_REFUNDED) {
       throw new BadRequestException(`Order is not in a refundable state (${order.paymentStatus})`);
     }
 
@@ -280,8 +269,6 @@ export class PaymentsService {
         reverse_transfer: true,
         metadata: { orderId: order.id, operatorId: opts.operatorId ?? '' },
       },
-      // Keyed on the pre-refund total so the same request retried is deduped,
-      // and two racing identical full-refund requests collapse to one refund.
       { idempotencyKey: `refund-${order.id}-${order.refundedInCents}-${amount}` },
     );
 

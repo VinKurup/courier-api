@@ -39,9 +39,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
 
   async handleConnection(client: Socket): Promise<void> {
     const token =
-      typeof client.handshake.auth?.token === 'string'
-        ? (client.handshake.auth.token as string)
-        : undefined;
+      typeof client.handshake.auth?.token === 'string' ? (client.handshake.auth.token as string) : undefined;
 
     if (!token) {
       this.logger.warn(`Socket ${client.id} connected without token; disconnecting`);
@@ -54,9 +52,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       client.data.organizationId = auth.organization.id;
       client.data.operatorId = auth.user.id;
       await client.join(`org:${auth.organization.id}`);
-      this.logger.log(
-        `Socket ${client.id} joined org:${auth.organization.id} (operator ${auth.user.id})`,
-      );
+      this.logger.log(`Socket ${client.id} joined org:${auth.organization.id} (operator ${auth.user.id})`);
     } catch (err) {
       this.logger.warn(`Socket ${client.id} auth failed: ${(err as Error).message}`);
       client.disconnect(true);
@@ -85,8 +81,6 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     const operatorId = client.data.operatorId as string | undefined;
     if (typeof orderId !== 'string' || !organizationId || !operatorId) return;
 
-    // Verify org owns this order. Orders don't move orgs, so two-step
-    // (ownership-check + conditional-update) is safe without a transaction.
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, restaurant: { organizationId } },
       select: { id: true },

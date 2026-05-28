@@ -10,14 +10,12 @@ export class TagsGuard implements CanActivate {
   constructor(private reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
-    // if no tags decorator then we can skip
     const requiredTags = this.reflector.getAllAndOverride<string[]>(TAGS_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
     if (!requiredTags) return true;
 
-    // get the user from request or socket data (set by AuthGuard)
     let user: Operator | undefined;
     if (context.getType() === 'ws') {
       user = context.switchToWs().getClient<Socket>().data?.user;
@@ -28,7 +26,6 @@ export class TagsGuard implements CanActivate {
       throw new ForbiddenException('No user found');
     }
 
-    // check the user has at least one of the required tags
     if (!requiredTags.some((tag) => user.tags.includes(tag as any))) {
       throw new ForbiddenException('User does not have a required tag');
     }

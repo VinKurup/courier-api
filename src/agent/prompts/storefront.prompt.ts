@@ -483,7 +483,6 @@ A storefront can run in one of two modes (read it via GetStorefront → \`storef
 - When suggesting improvements, be specific: "Add a photo of your Classic Burger to make the featured section pop."`;
 }
 
-/** Tool names the storefront agent is allowed to use */
 export const STOREFRONT_AGENT_TOOLS = new Set([
   'GetStorefront',
   'UpdateStorefront',

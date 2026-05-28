@@ -20,7 +20,6 @@ export class AuthGuard implements CanActivate {
     ]);
     if (isPublic) return true;
 
-    // Shopper-auth routes are gated by ShopperAuthGuard, not the operator AuthGuard.
     const isShopperAuth = this.reflector.getAllAndOverride<boolean>(IS_SHOPPER_AUTH_KEY, [
       context.getHandler(),
       context.getClass(),
@@ -53,7 +52,6 @@ export class AuthGuard implements CanActivate {
   private async authenticateWs(context: ExecutionContext): Promise<boolean> {
     const client = context.switchToWs().getClient<Socket>();
 
-    // reuse cached auth for this socket connection
     if (client.data?.user) return true;
 
     const token =

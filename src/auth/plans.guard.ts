@@ -36,7 +36,6 @@ export class PlansGuard implements CanActivate {
       throw new ForbiddenException('An active subscription is required. Please subscribe to a plan.');
     }
 
-    // If specific plans are required, check against them
     const requiredPlans = this.reflector.getAllAndOverride<string[]>(PLANS_KEY, [
       context.getHandler(),
       context.getClass(),

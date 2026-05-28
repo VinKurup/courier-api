@@ -31,14 +31,11 @@ export class BridgedShopperAuthGuard implements CanActivate {
       throw new UnauthorizedException('Bridge session expired');
     }
 
-    // Origin binding: the session was minted for a specific tenant origin.
-    // Refuse to authenticate a request coming from any other origin.
     const origin = request.headers.origin;
     if (origin && origin !== session.tenantOrigin) {
       throw new ForbiddenException('Origin mismatch');
     }
 
-    // CSRF: state-changing methods require the double-submit token.
     if (UNSAFE_METHODS.has(request.method)) {
       const headerToken = request.headers['x-csrf-token'];
       if (typeof headerToken !== 'string' || headerToken !== session.csrfToken) {

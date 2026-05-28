@@ -86,12 +86,6 @@ export class DispatchService {
       return this.unavailable('delivery_disabled', 0);
     }
 
-    // Couriers (DoorDash Drive, Uber Direct) enforce their own radius from the
-    // address strings. We used to do a haversine pre-check using
-    // restaurant.maxDeliveryRadiusKm, but that handed an arbitrary cap to
-    // restaurants who can't make a better decision than the courier — and the
-    // pre-check used customer lat/lng we don't actually geocode. Trust the
-    // courier's out-of-range response instead.
     let quote;
     try {
       quote = await this.courier().getQuote({
@@ -106,8 +100,6 @@ export class DispatchService {
       this.logger.warn(
         `Courier (${this.courierProvider}) quote failed for restaurant ${restaurantId}: ${(err as Error).message}`,
       );
-      // Couriers return their own out-of-range error as a thrown exception in
-      // some SDK versions; surface that the same as any other unavailable case.
       const reason: NonNullable<DeliveryQuoteResult['reason']> = /out.of.range|too far|outside/i.test(
         (err as Error).message,
       )
@@ -166,9 +158,6 @@ export class DispatchService {
       const [firstName, ...rest] = dto.customerName.trim().split(/\s+/);
       const lastName = rest.join(' ') || null;
 
-      // Lookup priority: email (new primary), then phone (fallback for
-      // legacy/phone-only guests). Email is more durable — phones get
-      // recycled, emails generally don't.
       let existing = await tx.customer.findUnique({
         where: {
           organizationId_email: {
@@ -190,9 +179,6 @@ export class DispatchService {
 
       let customer;
       if (existing) {
-        // Patch any missing identifiers + claim the row for the signed-in
-        // shopper if it was previously a guest record. Phone updates if
-        // the shopper provides a new one (operational data, ok to overwrite).
         const updates: { accountId?: string; email?: string; phone?: string } = {};
         if (opts?.accountId && !existing.accountId) updates.accountId = opts.accountId;
         if (!existing.email && dto.customerEmail) updates.email = dto.customerEmail;
@@ -213,22 +199,14 @@ export class DispatchService {
         });
       }
 
-      // Generate sequential order number per restaurant
       const lastOrder = await tx.order.findFirst({
         where: { restaurantId: dto.restaurantId },
         orderBy: { orderNumber: 'desc' },
         select: { orderNumber: true },
       });
       const orderNumber = (lastOrder?.orderNumber ?? 0) + 1;
-
-      // Tax is computed server-side from the restaurant's province — the
-      // client-sent taxInCents is display-only and not trusted here. Tax is on
-      // the pre-discount subtotal (the existing model; tax-on-discount is out
-      // of scope).
       const taxInCents = computeTaxInCents(dto.subtotalInCents, taxRateForRestaurant(restaurant));
 
-      // If a coupon code is on the order, validate + price it server-side.
-      // Server is source of truth — any client-sent discountInCents is ignored.
       let couponId: string | null = null;
       let discountInCents = dto.discountInCents ?? 0;
       if (dto.couponCode) {
@@ -246,7 +224,6 @@ export class DispatchService {
         discountInCents = quote.discountInCents;
       }
 
-      // Total recomputed server-side from server-validated tax + discount.
       const totalInCents = Math.max(
         0,
         dto.subtotalInCents + taxInCents + (dto.deliveryFeeInCents ?? 0) + (dto.tipInCents ?? 0) - discountInCents,
@@ -419,7 +396,6 @@ export class DispatchService {
     }
     if (order.type !== OrderType.DELIVERY) return;
     if (order.courierExternalId) {
-      // Already dispatched — idempotent skip.
       return;
     }
     if (!order.deliveryAddress) {
@@ -427,9 +403,6 @@ export class DispatchService {
       return;
     }
     if (!order.customerPhone) {
-      // DoorDash/Uber Direct require a dropoff phone for the courier to call
-      // about the delivery. Pickup orders don't need this; DELIVERY orders
-      // must collect a phone at checkout.
       this.logger.error(`Order ${orderId} has no customerPhone; cannot dispatch delivery`);
       return;
     }
@@ -461,7 +434,6 @@ export class DispatchService {
       });
       this.logger.log(`Order ${order.id} dispatched to ${this.courierProvider} (${result.externalDeliveryId})`);
     } catch (err) {
-      // BadRequestException = 4xx (permanent) — give up and cancel; ServiceUnavailableException = 5xx — rethrow for BullMQ retry.
       const status = (err as { status?: number }).status;
       if (status && status >= 400 && status < 500) {
         await this.prisma.order.update({

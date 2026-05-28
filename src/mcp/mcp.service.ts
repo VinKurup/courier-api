@@ -271,7 +271,6 @@ export class McpService implements OnModuleInit {
               categories: job.proposedCategories,
             });
           }
-          // Still extracting after the server-side wait elapsed.
           return this.json({
             jobId: job.id,
             status: job.status,
@@ -429,8 +428,6 @@ export class McpService implements OnModuleInit {
         if (args.image_url !== undefined) data.imageUrl = args.image_url;
         if (args.is_active !== undefined) data.isActive = args.is_active;
         if (args.is_orderable !== undefined) data.isOrderable = args.is_orderable;
-        // Only touch the window if the caller passed at least one of the two
-        // fields — partial updates need to specify both (the validator enforces).
         if (args.available_from !== undefined || args.available_to !== undefined) {
           try {
             const window = validateAvailabilityWindow(
@@ -1128,9 +1125,10 @@ export class McpService implements OnModuleInit {
         if (args.seo_description !== undefined) patch.seoDescription = args.seo_description;
         if (args.favicon_url !== undefined) patch.faviconUrl = args.favicon_url;
 
-        let storefront = Object.keys(patch).length > 0
-          ? await this.storefrontsService.applyDraftPatch(ctx.organization.id, patch)
-          : await this.prisma.storefront.findUnique({ where: { organizationId: ctx.organization.id } });
+        let storefront =
+          Object.keys(patch).length > 0
+            ? await this.storefrontsService.applyDraftPatch(ctx.organization.id, patch)
+            : await this.prisma.storefront.findUnique({ where: { organizationId: ctx.organization.id } });
 
         if (Object.keys(settings).length > 0) {
           storefront = await this.prisma.storefront.upsert({

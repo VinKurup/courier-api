@@ -2,9 +2,9 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { LoyaltyService, type DraftReward, type LoyaltyDraft } from './loyalty.service';
 import { buildLoyaltyComposerSystemPrompt } from 'src/agent/prompts/loyalty.prompt';
+import { COMPOSER_MODEL } from 'src/agent/composer-model';
 import { LoyaltyEarnMode } from 'src/generated/prisma/client';
 
-const COMPOSER_MODEL = 'moonshotai/kimi-k2';
 const COMPOSER_TIMEOUT_MS = 30_000;
 const FALLBACK_SUBTOTAL_CENTS = 2500; // $25 default when org has no order history
 
@@ -56,8 +56,6 @@ export class LoyaltyComposerService {
     const prompt = input.prompt?.trim();
     if (!prompt) throw new BadRequestException('prompt is required');
 
-    // Load org context for the prompt. Menu items resolve the LLM's
-    // free-text item names to IDs (mirrors coupon composer).
     const [current, currentRewards, menuItems, priorDraft] = await Promise.all([
       this.loyalty.getProgram(organizationId),
       this.loyalty.listRewards(organizationId),

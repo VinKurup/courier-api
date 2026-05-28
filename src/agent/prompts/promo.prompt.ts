@@ -173,5 +173,4 @@ If the operator gave a code, use it. Otherwise pick a short, themed, memorable c
 Reply with ONLY the JSON object. No surrounding prose.`;
 }
 
-/** Tool names the promo agent is allowed to use. */
 export const PROMO_AGENT_TOOLS = new Set(['ListCoupons', 'CreateCouponDraft', 'UpdateCouponDraft']);
