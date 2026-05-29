@@ -82,7 +82,7 @@ export class ShopperBridgeController {
     const origin = req.headers.origin;
     const { sessionId, session } = await this.bridge.redeemHandoff(body.token, origin);
 
-    res.cookie(SHOPPER_SESSION_COOKIE, sessionId, cookieOptions());
+    res.cookie(SHOPPER_SESSION_COOKIE, sessionId, cookieOptions(originatingHost(req)));
 
     return {
       csrfToken: session.csrfToken,
@@ -141,27 +141,55 @@ export class ShopperBridgeController {
     if (sessionId) {
       await this.bridge.revokeSession(sessionId);
     }
-    res.clearCookie(SHOPPER_SESSION_COOKIE, cookieOptions());
+    res.clearCookie(SHOPPER_SESSION_COOKIE, cookieOptions(originatingHost(req)));
   }
 }
 
-function cookieOptions() {
+/**
+ * The hostname of the SPA the request originated from.
+ *
+ * On a platform subdomain, the SPA call to api.runyourtable.com is cross-
+ * origin and the browser sets the Origin header (e.g.
+ * `https://saigon-taste.runyourtable.com`).
+ *
+ * On a custom domain, the SPA calls `/api/*` same-origin and the rt-storefront-
+ * edge worker proxies it to the API, forwarding the tenant host in
+ * `X-Forwarded-Host`. With Express `trust proxy` on (main.ts), that surfaces
+ * via `req.hostname`. No Origin header in this path because it's same-origin.
+ */
+function originatingHost(req: Request): string | undefined {
+  const origin = req.headers.origin;
+  if (origin) {
+    try {
+      return new URL(origin).hostname;
+    } catch {
+      // Malformed Origin — fall through to req.hostname.
+    }
+  }
+  return req.hostname;
+}
+
+function cookieOptions(originHost: string | undefined) {
   const baseDomain = process.env.STOREFRONT_BASE_DOMAIN ?? 'runyourtable.com';
   const isProd = process.env.NODE_ENV === 'production';
-  // In prod, *.runyourtable.com subdomains are same-site under the
-  // registrable runyourtable.com, so SameSite=Lax + Domain=.runyourtable.com
-  // is enough.
-  // In dev with *.localhost subdomains, each subdomain is treated as its own
-  // site under the Public Suffix List, so Lax blocks the cookie on cross-
-  // subdomain XHRs from saigon-taste.localhost -> localhost:4000. We use
-  // SameSite=None instead; localhost is exempt from the Secure requirement
-  // so it works over http. CSRF protection still comes from our X-CSRF-Token
-  // double-submit (see BridgedShopperAuthGuard), not from SameSite.
+  const isPlatformHost = !!originHost && (originHost === baseDomain || originHost.endsWith(`.${baseDomain}`));
+  // In prod on a platform subdomain (saigon-taste.runyourtable.com): scope the
+  // cookie to .runyourtable.com so the SPA and api.runyourtable.com share it.
+  // In prod on a custom domain (theirrestaurant.com): host-only. The SPA's
+  // /api/* calls are same-origin via the edge worker, so the cookie only needs
+  // to live on the tenant host — and *can't* be .runyourtable.com anyway,
+  // since browsers won't send a cookie scoped to a different registrable
+  // domain.
+  // In dev with *.localhost subdomains: each subdomain is its own site under
+  // the Public Suffix List, so SameSite=Lax would block the cookie on cross-
+  // subdomain XHRs. We use SameSite=None (localhost is exempt from Secure).
+  // CSRF protection still comes from the X-CSRF-Token double-submit, not
+  // SameSite (see BridgedShopperAuthGuard).
   return {
     httpOnly: true,
     secure: isProd,
     sameSite: (isProd ? 'lax' : 'none') as 'lax' | 'none',
-    domain: isProd ? `.${baseDomain}` : undefined,
+    domain: isProd && isPlatformHost ? `.${baseDomain}` : undefined,
     path: '/',
     maxAge: SESSION_MAX_AGE_SECONDS * 1000,
   };
