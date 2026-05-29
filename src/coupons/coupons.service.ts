@@ -4,7 +4,7 @@ import type { Cache } from 'cache-manager';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import type { Coupon, DiscountType, Prisma } from 'src/generated/prisma/client';
-import type { CouponItemRestrictions, CouponFreeItem } from './entities/coupon.entity';
+import type { CouponItemRestrictions, CouponFreeItem, CouponCustomerEligibility } from './entities/coupon.entity';
 
 const DRAFT_TTL_MS = 10 * 60 * 1000;
 const DRAFT_KEY_PREFIX = 'coupon-draft:';
@@ -27,6 +27,7 @@ export interface CouponDraft {
   perCustomerLimit: number | null;
   itemRestrictions: CouponItemRestrictions | null;
   freeItem: CouponFreeItem | null;
+  customerEligibility: CouponCustomerEligibility | null;
   startsAt: string | null;
   expiresAt: string | null;
   summary: string;
@@ -44,6 +45,7 @@ interface DraftInput {
   perCustomerLimit?: number | null;
   itemRestrictions?: CouponItemRestrictions | null;
   freeItem?: CouponFreeItem | null;
+  customerEligibility?: CouponCustomerEligibility | null;
   startsAt?: string | null;
   expiresAt?: string | null;
   updateOfCouponId?: string;
@@ -108,6 +110,7 @@ export class CouponsService {
       perCustomerLimit: input.perCustomerLimit ?? null,
       itemRestrictions: input.itemRestrictions ?? null,
       freeItem: input.freeItem ?? null,
+      customerEligibility: input.customerEligibility ?? null,
       startsAt: input.startsAt ?? null,
       expiresAt: input.expiresAt ?? null,
       summary: this.summarize(code, input),
@@ -257,6 +260,25 @@ export class CouponsService {
         throw new BadRequestException('itemRestrictions must include at least one menuItemId or categoryId');
       }
     }
+
+    if (input.customerEligibility) {
+      const e = input.customerEligibility;
+      for (const [field, value] of [
+        ['minLifetimeOrders', e.minLifetimeOrders],
+        ['minLoyaltyPoints', e.minLoyaltyPoints],
+      ] as const) {
+        if (value != null && (!Number.isInteger(value) || value < 0)) {
+          throw new BadRequestException(`customerEligibility.${field} must be a non-negative integer`);
+        }
+      }
+      if (e.firstOrderOnly && (e.minLifetimeOrders ?? 0) > 0) {
+        throw new BadRequestException('customerEligibility cannot set both firstOrderOnly and minLifetimeOrders > 0');
+      }
+      const empty = !e.requireMember && !e.firstOrderOnly && e.minLifetimeOrders == null && e.minLoyaltyPoints == null;
+      if (empty) {
+        throw new BadRequestException('customerEligibility must include at least one gate');
+      }
+    }
   }
 
   private normalizeCode(code: string | undefined): string | null {
@@ -292,6 +314,7 @@ export class CouponsService {
       perCustomerLimit: draft.perCustomerLimit,
       itemRestrictions: (draft.itemRestrictions as unknown as Prisma.InputJsonValue) ?? undefined,
       freeItem: (draft.freeItem as unknown as Prisma.InputJsonValue) ?? undefined,
+      customerEligibility: (draft.customerEligibility as unknown as Prisma.InputJsonValue) ?? undefined,
       startsAt: draft.startsAt ? new Date(draft.startsAt) : null,
       expiresAt: draft.expiresAt ? new Date(draft.expiresAt) : null,
       isActive: true,
@@ -319,6 +342,13 @@ export class CouponsService {
     if (input.minOrderInCents) parts.push(`min order $${(input.minOrderInCents / 100).toFixed(2)}`);
     if (input.maxUsages) parts.push(`max ${input.maxUsages} uses`);
     if (input.perCustomerLimit) parts.push(`${input.perCustomerLimit} per customer`);
+    if (input.customerEligibility) {
+      const e = input.customerEligibility;
+      if (e.firstOrderOnly) parts.push('first-order only');
+      else if (e.requireMember) parts.push('members only');
+      if (e.minLifetimeOrders) parts.push(`${e.minLifetimeOrders}+ prior orders`);
+      if (e.minLoyaltyPoints) parts.push(`${e.minLoyaltyPoints}+ loyalty points`);
+    }
     if (input.expiresAt) parts.push(`expires ${input.expiresAt.slice(0, 10)}`);
     return parts.join(' • ');
   }

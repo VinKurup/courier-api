@@ -7,6 +7,9 @@ function makePrismaMock() {
   return {
     coupon: { findUnique: vi.fn() },
     couponUsage: { count: vi.fn().mockResolvedValue(0), create: vi.fn() },
+    customer: {
+      findUnique: vi.fn().mockResolvedValue({ totalOrders: 0, loyaltyPoints: 0 }),
+    },
     menuItem: { findMany: vi.fn().mockResolvedValue([]) },
   };
 }
@@ -25,6 +28,7 @@ function couponDefaults(overrides: Record<string, unknown>) {
     perCustomerLimit: null,
     itemRestrictions: null,
     freeItem: null,
+    customerEligibility: null,
     startsAt: null,
     expiresAt: null,
     isActive: true,
@@ -185,6 +189,86 @@ describe('CouponRedemptionService', () => {
           subtotalInCents: 1000,
         }),
       ).rejects.toThrow(/qualifying item/);
+    });
+
+    it('customerEligibility is not enforced without customerId (preview path)', async () => {
+      prisma.coupon.findUnique.mockResolvedValue(couponDefaults({ customerEligibility: { requireMember: true } }));
+      const { discountInCents } = await service.quote({
+        organizationId: 'org_1',
+        code: 'TEST',
+        items: [{ menuItemId: 'm1', quantity: 1, unitPriceInCents: 1000 }],
+        subtotalInCents: 1000,
+      });
+      expect(discountInCents).toBe(100);
+    });
+
+    it('requireMember rejects when customer has no prior orders', async () => {
+      prisma.coupon.findUnique.mockResolvedValue(couponDefaults({ customerEligibility: { requireMember: true } }));
+      prisma.customer.findUnique.mockResolvedValue({ totalOrders: 0, loyaltyPoints: 0 });
+      await expect(
+        service.quote({
+          organizationId: 'org_1',
+          code: 'TEST',
+          items: [{ menuItemId: 'm1', quantity: 1, unitPriceInCents: 1000 }],
+          subtotalInCents: 1000,
+          customerId: 'cust_1',
+        }),
+      ).rejects.toThrow(/returning customers/);
+    });
+
+    it('requireMember accepts returning customer', async () => {
+      prisma.coupon.findUnique.mockResolvedValue(couponDefaults({ customerEligibility: { requireMember: true } }));
+      prisma.customer.findUnique.mockResolvedValue({ totalOrders: 3, loyaltyPoints: 0 });
+      const { discountInCents } = await service.quote({
+        organizationId: 'org_1',
+        code: 'TEST',
+        items: [{ menuItemId: 'm1', quantity: 1, unitPriceInCents: 1000 }],
+        subtotalInCents: 1000,
+        customerId: 'cust_1',
+      });
+      expect(discountInCents).toBe(100);
+    });
+
+    it('firstOrderOnly rejects returning customer', async () => {
+      prisma.coupon.findUnique.mockResolvedValue(couponDefaults({ customerEligibility: { firstOrderOnly: true } }));
+      prisma.customer.findUnique.mockResolvedValue({ totalOrders: 1, loyaltyPoints: 0 });
+      await expect(
+        service.quote({
+          organizationId: 'org_1',
+          code: 'TEST',
+          items: [{ menuItemId: 'm1', quantity: 1, unitPriceInCents: 1000 }],
+          subtotalInCents: 1000,
+          customerId: 'cust_1',
+        }),
+      ).rejects.toThrow(/first-time/);
+    });
+
+    it('minLifetimeOrders enforces threshold', async () => {
+      prisma.coupon.findUnique.mockResolvedValue(couponDefaults({ customerEligibility: { minLifetimeOrders: 5 } }));
+      prisma.customer.findUnique.mockResolvedValue({ totalOrders: 3, loyaltyPoints: 0 });
+      await expect(
+        service.quote({
+          organizationId: 'org_1',
+          code: 'TEST',
+          items: [{ menuItemId: 'm1', quantity: 1, unitPriceInCents: 1000 }],
+          subtotalInCents: 1000,
+          customerId: 'cust_1',
+        }),
+      ).rejects.toThrow(/5\+ prior orders/);
+    });
+
+    it('minLoyaltyPoints enforces threshold', async () => {
+      prisma.coupon.findUnique.mockResolvedValue(couponDefaults({ customerEligibility: { minLoyaltyPoints: 100 } }));
+      prisma.customer.findUnique.mockResolvedValue({ totalOrders: 10, loyaltyPoints: 50 });
+      await expect(
+        service.quote({
+          organizationId: 'org_1',
+          code: 'TEST',
+          items: [{ menuItemId: 'm1', quantity: 1, unitPriceInCents: 1000 }],
+          subtotalInCents: 1000,
+          customerId: 'cust_1',
+        }),
+      ).rejects.toThrow(/100\+ loyalty points/);
     });
 
     it('PERCENTAGE with itemRestrictions but no eligible items in cart rejects', async () => {

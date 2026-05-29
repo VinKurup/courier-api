@@ -35,6 +35,12 @@ interface LLMSuccess {
   per_customer_limit?: number | null;
   item_restrictions?: { menu_item_ids?: string[]; category_ids?: string[] } | null;
   free_item?: { menu_item_id: string; quantity?: number } | null;
+  customer_eligibility?: {
+    require_member?: boolean;
+    first_order_only?: boolean;
+    min_lifetime_orders?: number;
+    min_loyalty_points?: number;
+  } | null;
   starts_at?: string | null;
   expires_at?: string | null;
 }
@@ -98,6 +104,7 @@ export class CouponComposerService {
             perCustomerLimit: priorDraft.perCustomerLimit,
             itemRestrictions: priorDraft.itemRestrictions,
             freeItem: priorDraft.freeItem,
+            customerEligibility: priorDraft.customerEligibility,
             startsAt: priorDraft.startsAt,
             expiresAt: priorDraft.expiresAt,
           }
@@ -115,11 +122,10 @@ export class CouponComposerService {
       };
     }
 
-    // Safety net for the per-customer default. The prompt tells the LLM to
-    // default to 1 and to emit null only when the operator asked for unlimited.
-    // We must distinguish "field absent" (LLM forgot → default to 1) from
-    // "explicit null" (unlimited per customer), so `??` would be wrong here.
-    const perCustomerLimit = 'per_customer_limit' in parsed ? parsed.per_customer_limit ?? null : 1;
+    // Default to unlimited per customer (null). The prompt only asks the LLM
+    // to set this when the operator explicitly says "one per customer" or
+    // "first-time only" — most codes (SUMMER25, free-shipping) are reusable.
+    const perCustomerLimit = parsed.per_customer_limit ?? null;
 
     const draft = await this.couponsService.createDraft(organizationId, {
       updateOfCouponId: priorDraft?.updateOfCouponId,
@@ -140,6 +146,14 @@ export class CouponComposerService {
         ? {
             menuItemId: parsed.free_item.menu_item_id,
             quantity: parsed.free_item.quantity ?? 1,
+          }
+        : null,
+      customerEligibility: parsed.customer_eligibility
+        ? {
+            requireMember: parsed.customer_eligibility.require_member || undefined,
+            firstOrderOnly: parsed.customer_eligibility.first_order_only || undefined,
+            minLifetimeOrders: parsed.customer_eligibility.min_lifetime_orders ?? undefined,
+            minLoyaltyPoints: parsed.customer_eligibility.min_loyalty_points ?? undefined,
           }
         : null,
       startsAt: parsed.starts_at ?? null,

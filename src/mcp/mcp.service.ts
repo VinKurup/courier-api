@@ -134,6 +134,33 @@ export class McpService implements OnModuleInit {
     return { menuItemId: obj.menu_item_id, quantity };
   }
 
+  /** Coerce loosely-typed tool args into the customer_eligibility shape. */
+  private parseCustomerEligibility(raw: unknown): {
+    requireMember?: boolean;
+    firstOrderOnly?: boolean;
+    minLifetimeOrders?: number;
+    minLoyaltyPoints?: number;
+  } | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const obj = raw as Record<string, unknown>;
+    const result: {
+      requireMember?: boolean;
+      firstOrderOnly?: boolean;
+      minLifetimeOrders?: number;
+      minLoyaltyPoints?: number;
+    } = {};
+    if (obj.require_member === true) result.requireMember = true;
+    if (obj.first_order_only === true) result.firstOrderOnly = true;
+    if (typeof obj.min_lifetime_orders === 'number' && obj.min_lifetime_orders > 0) {
+      result.minLifetimeOrders = Math.floor(obj.min_lifetime_orders);
+    }
+    if (typeof obj.min_loyalty_points === 'number' && obj.min_loyalty_points > 0) {
+      result.minLoyaltyPoints = Math.floor(obj.min_loyalty_points);
+    }
+    if (Object.keys(result).length === 0) return null;
+    return result;
+  }
+
   /** Verify a restaurant belongs to the org. Returns restaurant or throws. */
   private async verifyRestaurant(restaurantId: string, orgId: string) {
     const restaurant = await this.prisma.restaurant.findFirst({
@@ -1605,7 +1632,7 @@ export class McpService implements OnModuleInit {
           per_customer_limit: {
             type: 'number',
             description:
-              'How many times a single customer may redeem. Default 1 unless the user explicitly says otherwise.',
+              'How many times a single customer may redeem. Omit for unlimited per customer. Set only when the operator explicitly says so (e.g. "one per customer", "first-time only"). For audience gating use customer_eligibility instead.',
           },
           item_restrictions: {
             type: 'object',
@@ -1624,6 +1651,29 @@ export class McpService implements OnModuleInit {
               quantity: { type: 'number', description: 'How many of this item are discounted. Default 1.' },
             },
             required: ['menu_item_id'],
+          },
+          customer_eligibility: {
+            type: 'object',
+            description:
+              'Gates WHO can redeem. Use for "members only", "new customer", "for our regulars", "loyalty members 100+ points". Omit when there is no audience gating. Checked at checkout when the customer is identified. All sub-fields are AND-ed.',
+            properties: {
+              require_member: {
+                type: 'boolean',
+                description: 'Customer must have prior order history (totalOrders >= 1). Use for "members only".',
+              },
+              first_order_only: {
+                type: 'boolean',
+                description: 'Only redeemable on the customer\'s first order. Use for "new customer", "welcome".',
+              },
+              min_lifetime_orders: {
+                type: 'number',
+                description: 'Customer must have placed at least N prior orders. Integer >= 1.',
+              },
+              min_loyalty_points: {
+                type: 'number',
+                description: 'Customer must have at least N loyalty points. Integer >= 1.',
+              },
+            },
           },
           starts_at: {
             type: 'string',
@@ -1647,6 +1697,7 @@ export class McpService implements OnModuleInit {
           perCustomerLimit: args.per_customer_limit != null ? Number(args.per_customer_limit) : undefined,
           itemRestrictions: this.parseItemRestrictions(args.item_restrictions),
           freeItem: this.parseFreeItem(args.free_item),
+          customerEligibility: this.parseCustomerEligibility(args.customer_eligibility),
           startsAt: (args.starts_at as string | undefined) ?? undefined,
           expiresAt: (args.expires_at as string | undefined) ?? undefined,
         });
@@ -1683,6 +1734,17 @@ export class McpService implements OnModuleInit {
             },
             required: ['menu_item_id'],
           },
+          customer_eligibility: {
+            type: 'object',
+            description:
+              'Replaces the existing eligibility gating. Pass null/empty to clear. Same shape as CreateCouponDraft.customer_eligibility.',
+            properties: {
+              require_member: { type: 'boolean' },
+              first_order_only: { type: 'boolean' },
+              min_lifetime_orders: { type: 'number' },
+              min_loyalty_points: { type: 'number' },
+            },
+          },
           starts_at: { type: 'string' },
           expires_at: { type: 'string' },
         },
@@ -1703,6 +1765,15 @@ export class McpService implements OnModuleInit {
           args.free_item !== undefined
             ? this.parseFreeItem(args.free_item)
             : (existing.freeItem as { menuItemId: string; quantity: number } | null);
+        const newEligibility =
+          args.customer_eligibility !== undefined
+            ? this.parseCustomerEligibility(args.customer_eligibility)
+            : (existing.customerEligibility as {
+                requireMember?: boolean;
+                firstOrderOnly?: boolean;
+                minLifetimeOrders?: number;
+                minLoyaltyPoints?: number;
+              } | null);
 
         const draft = await this.couponsService.createDraft(ctx.organization.id, {
           updateOfCouponId: existing.id,
@@ -1716,6 +1787,7 @@ export class McpService implements OnModuleInit {
             args.per_customer_limit != null ? Number(args.per_customer_limit) : existing.perCustomerLimit,
           itemRestrictions: newRestrictions,
           freeItem: newFreeItem,
+          customerEligibility: newEligibility,
           startsAt: (args.starts_at as string | undefined) ?? existing.startsAt?.toISOString() ?? undefined,
           expiresAt: (args.expires_at as string | undefined) ?? existing.expiresAt?.toISOString() ?? undefined,
         });

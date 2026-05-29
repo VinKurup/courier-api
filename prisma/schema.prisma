@@ -745,10 +745,11 @@ model Coupon {
   usageCount       Int          @default(0)
   perCustomerLimit Int?
 
-  itemRestrictions Json?
-  freeItem         Json?
-  startsAt         DateTime? @db.Timestamptz
-  expiresAt        DateTime? @db.Timestamptz
+  itemRestrictions    Json?
+  freeItem            Json?
+  customerEligibility Json?
+  startsAt            DateTime? @db.Timestamptz
+  expiresAt           DateTime? @db.Timestamptz
   isActive         Boolean   @default(true)
   createdAt        DateTime  @default(now()) @db.Timestamptz
 

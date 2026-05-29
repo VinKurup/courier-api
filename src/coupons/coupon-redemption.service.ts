@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { Prisma, type Coupon } from 'src/generated/prisma/client';
 import { isCouponLive } from './coupons.service';
-import type { CouponItemRestrictions, CouponFreeItem } from './entities/coupon.entity';
+import type { CouponItemRestrictions, CouponFreeItem, CouponCustomerEligibility } from './entities/coupon.entity';
 
 export interface CouponQuoteItem {
   menuItemId?: string;
@@ -66,6 +66,7 @@ export class CouponRedemptionService {
         throw new BadRequestException('You have reached the per-customer limit on this promo');
       }
     }
+    await this.checkCustomerEligibility(db, coupon, args.customerId);
     if (coupon.minOrderInCents != null && args.subtotalInCents < coupon.minOrderInCents) {
       const min = (coupon.minOrderInCents / 100).toFixed(2);
       throw new BadRequestException(`Order must be at least $${min} to use this promo`);
@@ -109,6 +110,41 @@ export class CouponRedemptionService {
       where: { id: args.couponId },
       data: { usageCount: { increment: 1 } },
     });
+  }
+
+  /**
+   * Audience gates (members-only, first-order-only, loyalty thresholds) live
+   * on `coupon.customerEligibility`. All set gates are AND'd. Mirrors the
+   * `perCustomerLimit` pattern: skipped when customerId is not provided
+   * (preview / pre-checkout), enforced at checkout.
+   */
+  private async checkCustomerEligibility(db: PrismaLike, coupon: Coupon, customerId: string | null | undefined): Promise<void> {
+    const eligibility = coupon.customerEligibility as CouponCustomerEligibility | null;
+    if (!eligibility) return;
+    if (!customerId) return;
+
+    const customer = await db.customer.findUnique({
+      where: { id: customerId },
+      select: { totalOrders: true, loyaltyPoints: true },
+    });
+    if (!customer) {
+      throw new BadRequestException('This promo requires a customer record');
+    }
+
+    if (eligibility.firstOrderOnly && customer.totalOrders > 0) {
+      throw new BadRequestException('This promo is for first-time orders only');
+    }
+    if (eligibility.requireMember && customer.totalOrders === 0) {
+      throw new BadRequestException('This promo is for returning customers');
+    }
+    if (eligibility.minLifetimeOrders != null && customer.totalOrders < eligibility.minLifetimeOrders) {
+      throw new BadRequestException(
+        `This promo requires ${eligibility.minLifetimeOrders}+ prior order${eligibility.minLifetimeOrders === 1 ? '' : 's'}`,
+      );
+    }
+    if (eligibility.minLoyaltyPoints != null && customer.loyaltyPoints < eligibility.minLoyaltyPoints) {
+      throw new BadRequestException(`This promo requires ${eligibility.minLoyaltyPoints}+ loyalty points`);
+    }
   }
 
   private async computeEligibleSubtotal(db: PrismaLike, coupon: Coupon, items: CouponQuoteItem[]): Promise<number> {

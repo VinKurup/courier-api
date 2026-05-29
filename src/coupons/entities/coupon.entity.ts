@@ -19,6 +19,23 @@ export interface CouponFreeItem {
   quantity: number;
 }
 
+/**
+ * Gates WHO can redeem the coupon. All set sub-fields are AND'd together and
+ * checked at checkout (when customerId is known). Preview / pre-checkout
+ * validation does NOT enforce these — same pattern as `perCustomerLimit`.
+ *
+ * - `requireMember`: customer must have prior order history (totalOrders ≥ 1).
+ * - `firstOrderOnly`: customer.totalOrders must be 0.
+ * - `minLifetimeOrders`: customer.totalOrders must be ≥ N.
+ * - `minLoyaltyPoints`: customer.loyaltyPoints must be ≥ N.
+ */
+export interface CouponCustomerEligibility {
+  requireMember?: boolean;
+  firstOrderOnly?: boolean;
+  minLifetimeOrders?: number;
+  minLoyaltyPoints?: number;
+}
+
 export class CouponEntity {
   id: string;
   organizationId: string;
@@ -40,6 +57,9 @@ export class CouponEntity {
 
   @ApiPropertyOptional({ type: 'object', additionalProperties: true })
   freeItem: CouponFreeItem | null;
+
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true })
+  customerEligibility: CouponCustomerEligibility | null;
 
   startsAt: Date | null;
   expiresAt: Date | null;
@@ -75,6 +95,9 @@ export class CouponDraftEntity {
 
   @ApiPropertyOptional({ type: 'object', additionalProperties: true })
   freeItem: CouponFreeItem | null;
+
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true })
+  customerEligibility: CouponCustomerEligibility | null;
 
   startsAt: string | null;
   expiresAt: string | null;

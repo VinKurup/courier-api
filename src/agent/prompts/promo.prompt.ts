@@ -21,15 +21,21 @@ const FIELD_SEMANTICS = `## Field semantics — read carefully
 - \`discount_type: BOGO\` — buy-X-get-Y. \`discount_value\` is **% off the free item** (1-100; use 100 for "free"). \`free_item.menu_item_id\` identifies what's discounted, \`free_item.quantity\` defaults to 1.
 - \`min_order_in_cents\` — cents. $25 minimum order = 2500.
 - \`max_usages\` — total redemptions across all customers. Omit / null = unlimited.
-- \`per_customer_limit\` — how many times one customer can redeem. **Default this to 1** unless the user explicitly says "unlimited per customer" or specifies a number.
+- \`per_customer_limit\` — how many times one customer can redeem. **Omit / null by default** (unlimited per customer). Only set a value when the operator explicitly says "one per customer", "first-time only", "limit N per person", etc. For audience gating (members-only, new customers only), use \`customer_eligibility\` instead, NOT this field.
 - \`starts_at\` / \`expires_at\` — ISO-8601 strings. Use the user's timezone hints when given; otherwise interpret natural-language dates literally (e.g. "next Friday" → next Friday at 23:59).
 - \`code\` — auto-uppercased. Use what the user says. If they don't specify, omit and one will be generated, or pick a memorable themed one (FREENUGS, WEEKEND20).
 - \`item_restrictions\` — restricts which items the discount applies to (whole-order discount if omitted). Shape: \`{ menu_item_ids?: string[], category_ids?: string[] }\`. Use when the operator says things like "20% off pizzas" or "free fries with any large order" (here "large order" → min_order_in_cents, "free fries" → BOGO with free_item).
 - \`free_item\` — only for BOGO. \`{ menu_item_id, quantity }\`. The trigger lives elsewhere: typically a min_order_in_cents OR an item_restrictions on the qualifying item.
+- \`customer_eligibility\` — gates WHO can redeem. Use for "members only", "new customers", "for our regulars", "for loyalty members", etc. Shape: \`{ require_member?: boolean, first_order_only?: boolean, min_lifetime_orders?: number, min_loyalty_points?: number }\`. Omit (or omit a specific sub-field) when there's no gating. The gates are AND'd together; checked at checkout when the customer is known.
+  - \`require_member: true\` — only redeemable by returning customers (totalOrders ≥ 1). Use for "members only", "for our regulars".
+  - \`first_order_only: true\` — only redeemable on the customer's first order. Use for "welcome", "new customer", "first-time".
+  - \`min_lifetime_orders: N\` — need at least N prior completed orders. Use for "for customers who've ordered 3+ times".
+  - \`min_loyalty_points: N\` — need at least N loyalty points. Use for "loyalty members with 100+ points".
+  - Pick the most specific gate. "Members only" → \`require_member\`. "Welcome 20% off" → \`first_order_only\`. Don't stack \`require_member\` + \`min_lifetime_orders: 1\` (redundant).
 
 ## Sensible defaults to apply quietly
 
-- \`per_customer_limit: 1\` — unless they ask otherwise.
+- \`per_customer_limit\` — omit by default (unlimited). Only set 1 when the operator says "one per customer" or "first-time only" — note that "first-time only" also implies \`customer_eligibility.first_order_only: true\`.
 - For aggressive discounts (>50% off, BOGO/free-item, or no min order with high % off), suggest \`max_usages\` and \`expires_at\` if not specified — but draft what they asked for if they decline. The operator is in charge.
 - Don't invent \`max_usages\` or \`expires_at\` numbers the user didn't ask for. Suggest, don't impose.
 - For BOGO with no clear trigger ("free fries with order"), default the trigger to a min_order_in_cents that makes business sense (e.g. ~$20 if not specified) — surface it in the summary so the operator can adjust.`;
@@ -58,7 +64,10 @@ ${FIELD_SEMANTICS}
 ## Examples
 
 User: "Make a 20% off welcome coupon for new customers, expires end of next month, max 100 uses."
-You: Call CreateCouponDraft with \`discount_type: PERCENTAGE\`, \`discount_value: 20\`, \`max_usages: 100\`, \`per_customer_limit: 1\`, \`expires_at\` set to the last day of next month at 23:59. Then say: "Drafted WELCOME20 — 20% off, max 100 uses, expires <date>. Click Confirm in the card to publish."
+You: Call CreateCouponDraft with \`discount_type: PERCENTAGE\`, \`discount_value: 20\`, \`max_usages: 100\`, \`per_customer_limit: 1\`, \`customer_eligibility: { first_order_only: true }\`, \`expires_at\` set to the last day of next month at 23:59. Then say: "Drafted WELCOME20 — 20% off, max 100 uses, first-order only, expires <date>. Click Confirm in the card to publish."
+
+User: "Members-only 30% off."
+You: Call CreateCouponDraft with \`discount_type: PERCENTAGE\`, \`discount_value: 30\`, \`customer_eligibility: { require_member: true }\`. (Omit \`per_customer_limit\` — repeat redemptions are fine for members.) Then ask the operator to set an expiry if they want one.
 
 User: "$5 off any order this weekend."
 You: Call CreateCouponDraft with \`discount_type: FIXED_AMOUNT\`, \`discount_value: 500\`, \`expires_at\` set to Sunday 23:59. Note: no \`max_usages\` since they didn't specify.
@@ -97,6 +106,7 @@ export function buildPromoComposerSystemPrompt(args: {
     perCustomerLimit: number | null;
     itemRestrictions: unknown;
     freeItem: unknown;
+    customerEligibility: unknown;
     startsAt: string | null;
     expiresAt: string | null;
   };
@@ -130,9 +140,10 @@ Return a single JSON object with these fields. Omit \`null\`/optional fields you
   "discount_value": "integer",
   "min_order_in_cents": "integer (optional)",
   "max_usages": "integer (optional)",
-  "per_customer_limit": "integer (default 1)",
+  "per_customer_limit": "integer (optional, null = unlimited)",
   "item_restrictions": { "menu_item_ids": ["..."], "category_ids": ["..."] },
   "free_item": { "menu_item_id": "...", "quantity": 1 },
+  "customer_eligibility": { "require_member": true, "first_order_only": false, "min_lifetime_orders": 3, "min_loyalty_points": 100 },
   "starts_at": "ISO-8601 (optional)",
   "expires_at": "ISO-8601 (optional)"
 }
