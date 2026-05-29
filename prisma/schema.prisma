@@ -49,6 +49,7 @@ model Organization {
   storefrontAssets StorefrontAsset[]
   reservations     Reservation[]
   subscription     Subscription?
+  newsletters      Newsletter[]
 }
 
 // ─── Billing / Subscriptions ────────────────────────────────────────────────
@@ -510,14 +511,24 @@ model Customer {
   totalOrders       Int      @default(0)
   totalSpentInCents Int      @default(0)
   notes             String?  @db.Text
+  // Transactional kill-switch. Set by unsubscribe link, hard bounce, or
+  // spam complaint. Suppresses ALL email (transactional + marketing).
   emailOptOut       Boolean  @default(false)
+  // Explicit marketing consent — required to receive newsletter/promo blasts
+  // (CASL/CAN-SPAM). Independent of emailOptOut: an opted-in customer who
+  // bounces gets emailOptOut=true (no email at all) but marketingOptIn stays
+  // true so re-confirming an address re-enables marketing without a fresh ask.
+  marketingOptIn       Boolean   @default(false)
+  marketingOptInAt     DateTime? @db.Timestamptz
+  marketingOptInSource String?
   updatedAt         DateTime @updatedAt @db.Timestamptz
   createdAt         DateTime @default(now()) @db.Timestamptz
 
-  orders              Order[]
-  addresses           CustomerAddress[]
-  loyaltyTransactions LoyaltyTransaction[]
-  reservations        Reservation[]
+  orders               Order[]
+  addresses            CustomerAddress[]
+  loyaltyTransactions  LoyaltyTransaction[]
+  reservations         Reservation[]
+  newsletterRecipients NewsletterRecipient[]
 
   @@unique([organizationId, email])
   @@unique([organizationId, phone])
@@ -542,6 +553,65 @@ model CustomerAddress {
   createdAt  DateTime @default(now()) @db.Timestamptz
 
   @@index([customerId])
+}
+
+// ─── Newsletters / Marketing Email ──────────────────────────────────────────
+
+enum NewsletterStatus {
+  SENDING
+  SENT
+  FAILED
+}
+
+enum NewsletterRecipientStatus {
+  QUEUED
+  SENT
+  BOUNCED
+  COMPLAINED
+  FAILED
+}
+
+model Newsletter {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  subject     String
+  bodyHtml    String @db.Text
+  bodyText    String @db.Text
+  // Raw operator prompt — kept for debugging and future prompt-tuning. Never shown to recipients.
+  promptUsed  String @db.Text
+
+  status         NewsletterStatus @default(SENDING)
+  recipientCount Int              @default(0)
+  sentAt         DateTime?        @db.Timestamptz
+  createdAt      DateTime         @default(now()) @db.Timestamptz
+
+  recipients NewsletterRecipient[]
+
+  @@index([organizationId, createdAt])
+}
+
+model NewsletterRecipient {
+  id           String     @id @default(cuid())
+  newsletterId String
+  newsletter   Newsletter @relation(fields: [newsletterId], references: [id], onDelete: Cascade)
+  customerId   String
+  customer     Customer   @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  // Snapshot at send time so audit survives a later email-address change on Customer.
+  email         String
+  status        NewsletterRecipientStatus @default(QUEUED)
+  // Resend message id, used to correlate bounce/complaint webhooks back to a recipient.
+  resendId      String?
+  sentAt        DateTime?                 @db.Timestamptz
+  failureReason String?
+
+  // Idempotent fanout: re-running a confirm against the same draft must not
+  // double-create per-customer rows. (Drafts already delete on confirm, so
+  // this is belt-and-suspenders for retries inside a single confirm txn.)
+  @@unique([newsletterId, customerId])
+  @@index([resendId])
 }
 
 // ─── Operating Hours ────────────────────────────────────────────────────────

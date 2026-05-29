@@ -177,12 +177,29 @@ export class DispatchService {
         });
       }
 
+      // Checkout marketing checkbox only takes effect on True. Unchecked is
+      // not a revocation — that goes through the unsubscribe link / webhook.
+      const consentUpdate =
+        dto.marketingOptIn === true
+          ? { marketingOptIn: true, marketingOptInAt: new Date(), marketingOptInSource: 'checkout' }
+          : null;
+
       let customer;
       if (existing) {
-        const updates: { accountId?: string; email?: string; phone?: string } = {};
+        const updates: {
+          accountId?: string;
+          email?: string;
+          phone?: string;
+          marketingOptIn?: boolean;
+          marketingOptInAt?: Date;
+          marketingOptInSource?: string;
+        } = {};
         if (opts?.accountId && !existing.accountId) updates.accountId = opts.accountId;
         if (!existing.email && dto.customerEmail) updates.email = dto.customerEmail;
         if (dto.customerPhone && existing.phone !== dto.customerPhone) updates.phone = dto.customerPhone;
+        // Only stamp opt-in if not already opted in — preserves the original
+        // consent timestamp/source for audit.
+        if (consentUpdate && !existing.marketingOptIn) Object.assign(updates, consentUpdate);
         customer = Object.keys(updates).length
           ? await tx.customer.update({ where: { id: existing.id }, data: updates })
           : existing;
@@ -195,6 +212,7 @@ export class DispatchService {
             firstName,
             lastName,
             accountId: opts?.accountId ?? null,
+            ...(consentUpdate ?? {}),
           },
         });
       }

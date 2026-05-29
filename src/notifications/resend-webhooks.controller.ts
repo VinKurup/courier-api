@@ -79,6 +79,8 @@ export class ResendWebhooksController {
     const recipient = normalizeRecipient(event.data.to);
     this.logger.log(`Resend webhook: ${event.type} (${recipient ?? 'no-recipient'})`);
 
+    const resendMessageId = typeof event.data.email_id === 'string' ? event.data.email_id : null;
+
     if (event.type === 'email.bounced') {
       // Only hard-bounce on permanent failures. Resend's bounce.type for hard
       // bounces is "Permanent"; treat anything else as transient.
@@ -87,22 +89,55 @@ export class ResendWebhooksController {
         this.logger.debug(`Ignoring non-permanent bounce (${bounceType}) for ${recipient}`);
         return { received: true };
       }
-      await this.optOutByEmail(recipient, 'hard bounce');
+      await this.optOutByEmail(recipient, 'hard bounce', { revokeMarketing: false });
+      await this.flipNewsletterRecipientStatus(resendMessageId, 'BOUNCED');
     } else if (event.type === 'email.complained') {
-      await this.optOutByEmail(recipient, 'complaint');
+      // A spam complaint revokes marketing consent specifically — keep the
+      // customer reachable for transactional (order receipts) only after a
+      // complaint, since the user told their provider they don't want our mail.
+      // emailOptOut covers all email; marketingOptIn=false additionally
+      // signals "never enroll this customer in a future newsletter."
+      await this.optOutByEmail(recipient, 'complaint', { revokeMarketing: true });
+      await this.flipNewsletterRecipientStatus(resendMessageId, 'COMPLAINED');
     }
 
     return { received: true };
   }
 
-  private async optOutByEmail(email: string | null, reason: string): Promise<void> {
+  private async optOutByEmail(
+    email: string | null,
+    reason: string,
+    opts: { revokeMarketing: boolean },
+  ): Promise<void> {
     if (!email) return;
     const result = await this.prisma.customer.updateMany({
       where: { email, emailOptOut: false },
-      data: { emailOptOut: true },
+      data: {
+        emailOptOut: true,
+        ...(opts.revokeMarketing ? { marketingOptIn: false } : {}),
+      },
     });
     if (result.count > 0) {
       this.logger.log(`Opted out ${result.count} customer(s) for ${email} (${reason})`);
+    }
+  }
+
+  /**
+   * Update the per-recipient newsletter row matching this Resend message id.
+   * No-op if the bounce/complaint is for a transactional email — those have
+   * no NewsletterRecipient row to correlate against.
+   */
+  private async flipNewsletterRecipientStatus(
+    resendMessageId: string | null,
+    status: 'BOUNCED' | 'COMPLAINED',
+  ): Promise<void> {
+    if (!resendMessageId) return;
+    const result = await this.prisma.newsletterRecipient.updateMany({
+      where: { resendId: resendMessageId },
+      data: { status },
+    });
+    if (result.count > 0) {
+      this.logger.log(`Marked ${result.count} newsletter recipient(s) ${status} (resendId=${resendMessageId})`);
     }
   }
 }

@@ -12,6 +12,7 @@ import { ResendClient, SendInput } from './resend.client';
 
 export const SEND_EMAIL_JOB = 'send';
 export const RESERVATION_REMINDER_JOB = 'reservation-reminder';
+export const SEND_NEWSLETTER_JOB = 'send-newsletter';
 
 export interface SendEmailJobData {
   to: string;
@@ -26,6 +27,10 @@ export interface SendEmailJobData {
 
 export interface ReservationReminderJobData {
   reservationId: string;
+}
+
+export interface SendNewsletterJobData {
+  recipientId: string;
 }
 
 /**
@@ -256,6 +261,130 @@ export class EmailService {
     } satisfies SendInput);
   }
 
+  // ─── Newsletter send (per-recipient fan-out target) ────────────────────────
+
+  /**
+   * Send one newsletter to one recipient. Called by NotificationsProcessor for
+   * SEND_NEWSLETTER_JOB. Idempotent on re-run via the recipient's status check.
+   *
+   * The unsubscribe footer is appended here — never trust the agent's HTML to
+   * carry a compliant link. Same HMAC token + /u/ route as transactional mail.
+   *
+   * After updating the recipient, if no QUEUED siblings remain, the parent
+   * Newsletter is rolled up to SENT/FAILED. Inline rather than via a cross-
+   * module call to avoid an import circle with NewslettersService.
+   */
+  async sendNewsletterToRecipient(recipientId: string): Promise<void> {
+    const recipient = await this.prisma.newsletterRecipient.findUnique({
+      where: { id: recipientId },
+      include: {
+        newsletter: {
+          include: {
+            organization: {
+              include: {
+                restaurants: { take: 1, orderBy: { createdAt: 'asc' } },
+              },
+            },
+          },
+        },
+        customer: { select: { id: true, emailOptOut: true, marketingOptIn: true } },
+      },
+    });
+
+    if (!recipient) {
+      this.logger.warn(`skip newsletter: recipient ${recipientId} not found`);
+      return;
+    }
+    if (recipient.status !== 'QUEUED') {
+      this.logger.debug(`skip newsletter: recipient ${recipientId} already ${recipient.status}`);
+      return;
+    }
+    if (!recipient.customer) {
+      await this.markRecipientFailed(recipientId, 'customer row missing');
+      return;
+    }
+    // Re-check the customer's consent at send time — a fast unsubscribe between
+    // enqueue and delivery shouldn't result in a send.
+    if (recipient.customer.emailOptOut || !recipient.customer.marketingOptIn) {
+      await this.markRecipientFailed(recipientId, 'consent revoked before send');
+      await this.finalizeNewsletterIfComplete(recipient.newsletterId);
+      return;
+    }
+
+    const restaurant = recipient.newsletter.organization.restaurants[0];
+    const fromName = restaurant?.name ?? 'RunYourTable';
+    const replyTo = restaurant?.email ?? null;
+
+    const unsubscribeUrl = `${this.appPublicUrl}/u/${this.generateUnsubscribeToken(recipient.customerId)}`;
+    const html = wrapNewsletterHtml({
+      subject: recipient.newsletter.subject,
+      bodyHtml: recipient.newsletter.bodyHtml,
+      restaurantName: fromName,
+      unsubscribeUrl,
+    });
+
+    try {
+      const result = await this.resend.send({
+        from: `${fromName} <${this.fromAddress}>`,
+        to: recipient.email,
+        replyTo: replyTo ?? undefined,
+        subject: recipient.newsletter.subject,
+        html,
+        text: recipient.newsletter.bodyText + `\n\n---\nUnsubscribe: ${unsubscribeUrl}`,
+        headers: {
+          'X-Entity-Ref-ID': `newsletter-recipient-${recipientId}`,
+          // RFC 8058 one-click — Resend / Gmail / Yahoo all read this.
+          'List-Unsubscribe': `<${unsubscribeUrl}>`,
+          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+        },
+        tags: [
+          { name: 'type', value: 'newsletter' },
+          { name: 'newsletter_id', value: recipient.newsletterId },
+        ],
+      } satisfies SendInput);
+
+      await this.prisma.newsletterRecipient.update({
+        where: { id: recipientId },
+        data: { status: 'SENT', sentAt: new Date(), resendId: result.id },
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'send failed';
+      await this.markRecipientFailed(recipientId, message);
+      throw err; // surface to BullMQ for retry
+    } finally {
+      await this.finalizeNewsletterIfComplete(recipient.newsletterId);
+    }
+  }
+
+  private async markRecipientFailed(recipientId: string, reason: string): Promise<void> {
+    await this.prisma.newsletterRecipient.updateMany({
+      where: { id: recipientId, status: 'QUEUED' },
+      data: { status: 'FAILED', failureReason: reason.slice(0, 500) },
+    });
+  }
+
+  /**
+   * Roll the parent Newsletter to a terminal status when no QUEUED siblings
+   * remain. Idempotent — only writes if the parent is still SENDING.
+   */
+  private async finalizeNewsletterIfComplete(newsletterId: string): Promise<void> {
+    const remaining = await this.prisma.newsletterRecipient.count({
+      where: { newsletterId, status: 'QUEUED' },
+    });
+    if (remaining > 0) return;
+
+    const sentCount = await this.prisma.newsletterRecipient.count({
+      where: { newsletterId, status: 'SENT' },
+    });
+    await this.prisma.newsletter.updateMany({
+      where: { id: newsletterId, status: 'SENDING' },
+      data: {
+        status: sentCount > 0 ? 'SENT' : 'FAILED',
+        sentAt: new Date(),
+      },
+    });
+  }
+
   // ─── Internal helpers ──────────────────────────────────────────────────────
 
   private async renderAndEnqueue(opts: {
@@ -438,6 +567,49 @@ function reminderJobId(reservationId: string): string {
 
 function base64url(buf: Buffer): string {
   return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/**
+ * Wrap the agent-produced newsletter HTML in a minimal email-safe layout
+ * with a compliant unsubscribe footer. The agent only writes the inner
+ * content (allowlisted tags only — validated upstream); the footer and
+ * outer chrome are owned by the platform and cannot be overridden.
+ */
+function wrapNewsletterHtml(args: {
+  subject: string;
+  bodyHtml: string;
+  restaurantName: string;
+  unsubscribeUrl: string;
+}): string {
+  const safeRestaurant = escapeHtmlBasic(args.restaurantName);
+  const safeSubject = escapeHtmlBasic(args.subject);
+  const safeUnsub = escapeHtmlBasic(args.unsubscribeUrl);
+  return `<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${safeSubject}</title>
+</head>
+<body style="margin:0;padding:0;background:#f5f5f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#222;">
+<div style="max-width:560px;margin:0 auto;padding:24px;background:#fff;">
+${args.bodyHtml}
+<hr style="border:none;border-top:1px solid #eee;margin:32px 0 16px;">
+<p style="font-size:12px;color:#888;line-height:1.5;margin:0;">
+You're receiving this because you opted in to updates from ${safeRestaurant}.
+<br>
+<a href="${safeUnsub}" style="color:#888;">Unsubscribe</a>
+</p>
+</div>
+</body></html>`;
+}
+
+function escapeHtmlBasic(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function base64urlDecode(s: string): Buffer {

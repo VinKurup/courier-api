@@ -31,6 +31,7 @@ import { LoyaltyModule } from './loyalty/loyalty.module';
 import { ReservationsModule } from './reservations/reservations.module';
 import { OperatingExceptionsModule } from './operating-exceptions/operating-exceptions.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { NewslettersModule } from './newsletters/newsletters.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { StripeModule } from './stripe/stripe.module';
 import { RealtimeModule } from './realtime/realtime.module';
@@ -74,6 +75,7 @@ import { SeoModule } from './seo/seo.module';
     ReservationsModule,
     OperatingExceptionsModule,
     NotificationsModule,
+    NewslettersModule,
     AnalyticsModule,
     RealtimeModule,
     SeoModule,

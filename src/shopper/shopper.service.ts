@@ -40,6 +40,103 @@ export class ShopperService {
     });
   }
 
+  /**
+   * Flip marketingOptIn for this shopper's Customer row at this org.
+   *
+   * Three cases:
+   *  1. Customer exists by (orgId, accountId) → update in place.
+   *  2. Customer exists by (orgId, email) from a prior guest order → backfill
+   *     accountId AND flip opt-in.
+   *  3. No Customer row yet → create a stub (firstName from Clerk) with opt-in.
+   *     This is the post-signin path: a shopper signs in but hasn't ordered.
+   *
+   * The Clerk profile lookup is the source of truth for email + name —
+   * the storefront never sends those, so a malicious caller can't spoof
+   * an email to subscribe somebody else.
+   */
+  async setMarketingOptIn(
+    accountId: string,
+    organizationId: string,
+    source: 'post-signin' | 'profile',
+  ): Promise<{ ok: true; customerId: string }> {
+    const existingByAccount = await this.prisma.customer.findFirst({
+      where: { organizationId, accountId },
+      select: { id: true, marketingOptIn: true },
+    });
+    if (existingByAccount) {
+      if (!existingByAccount.marketingOptIn) {
+        await this.prisma.customer.update({
+          where: { id: existingByAccount.id },
+          data: {
+            marketingOptIn: true,
+            marketingOptInAt: new Date(),
+            marketingOptInSource: source,
+          },
+        });
+      }
+      return { ok: true, customerId: existingByAccount.id };
+    }
+
+    const profile = await this.getProfile(accountId);
+    if (!profile.email) {
+      throw new Error('Cannot opt in — no email on file with auth provider');
+    }
+
+    const existingByEmail = await this.prisma.customer.findUnique({
+      where: { organizationId_email: { organizationId, email: profile.email } },
+      select: { id: true, marketingOptIn: true },
+    });
+    if (existingByEmail) {
+      await this.prisma.customer.update({
+        where: { id: existingByEmail.id },
+        data: {
+          accountId,
+          ...(existingByEmail.marketingOptIn
+            ? {}
+            : {
+                marketingOptIn: true,
+                marketingOptInAt: new Date(),
+                marketingOptInSource: source,
+              }),
+        },
+      });
+      return { ok: true, customerId: existingByEmail.id };
+    }
+
+    const created = await this.prisma.customer.create({
+      data: {
+        organizationId,
+        accountId,
+        email: profile.email,
+        firstName: profile.firstName ?? 'there',
+        lastName: profile.lastName ?? null,
+        marketingOptIn: true,
+        marketingOptInAt: new Date(),
+        marketingOptInSource: source,
+      },
+    });
+    return { ok: true, customerId: created.id };
+  }
+
+  /**
+   * Whether the bridge-authed shopper has marketingOptIn=true on the Customer
+   * row at this org. Returns false (not null) when no Customer row exists yet
+   * — that's the same state for the storefront banner ("ask them").
+   */
+  async getMarketingOptInStatus(
+    accountId: string,
+    organizationId: string,
+  ): Promise<{ optedIn: boolean; hasCustomerRow: boolean }> {
+    const customer = await this.prisma.customer.findFirst({
+      where: { organizationId, accountId },
+      select: { marketingOptIn: true },
+    });
+    return {
+      optedIn: customer?.marketingOptIn ?? false,
+      hasCustomerRow: !!customer,
+    };
+  }
+
   /** One row per restaurant the shopper has a Customer record at. */
   async getLoyalty(accountId: string) {
     const customers = await this.prisma.customer.findMany({

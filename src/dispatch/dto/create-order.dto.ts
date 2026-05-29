@@ -159,4 +159,14 @@ export class CreateOrderDto {
   @IsString()
   @IsOptional()
   couponCode?: string;
+
+  /**
+   * Explicit marketing consent captured at checkout. True flips the Customer's
+   * marketingOptIn flag (and stamps marketingOptInAt + source). False / omitted
+   * leaves existing consent untouched — an unchecked box on a repeat checkout
+   * is not a revocation; opt-out goes through the unsubscribe link.
+   */
+  @IsBoolean()
+  @IsOptional()
+  marketingOptIn?: boolean;
 }
