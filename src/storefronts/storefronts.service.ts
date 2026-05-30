@@ -174,10 +174,17 @@ export class StorefrontsService {
   }
 
   private async lookupStorefront(host: string) {
-    const byCustomDomain = await this.prisma.storefront.findUnique({
-      where: { customDomain: host },
-    });
-    if (byCustomDomain) return byCustomDomain;
+    // Try the host as registered, then the apex if it's a www variant. We
+    // store the apex (`saigontasteyeg.com`) and expect `www.` to resolve to
+    // the same storefront — Cloudflare delivers traffic on both since the
+    // Worker Custom Domain is bound to each.
+    const candidates = host.startsWith('www.') ? [host, host.slice(4)] : [host];
+    for (const candidate of candidates) {
+      const match = await this.prisma.storefront.findUnique({
+        where: { customDomain: candidate },
+      });
+      if (match) return match;
+    }
 
     const subdomain = this.extractSubdomain(host);
     if (!subdomain) return null;
