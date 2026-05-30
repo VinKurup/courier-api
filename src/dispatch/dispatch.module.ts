@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { DispatchService } from './dispatch.service';
 import { DispatchController } from './dispatch.controller';
 import { DispatchProcessor } from './dispatch.processor';
@@ -12,6 +12,8 @@ import { NotificationsModule } from 'src/notifications/notifications.module';
 import { LoyaltyModule } from 'src/loyalty/loyalty.module';
 import { CouponsModule } from 'src/coupons/coupons.module';
 import { RealtimeModule } from 'src/realtime/realtime.module';
+import { OrderEventsModule } from 'src/order-events/order-events.module';
+import { PaymentsModule } from 'src/payments/payments.module';
 
 @Module({
   imports: [
@@ -25,6 +27,8 @@ import { RealtimeModule } from 'src/realtime/realtime.module';
     LoyaltyModule,
     CouponsModule,
     RealtimeModule,
+    OrderEventsModule,
+    forwardRef(() => PaymentsModule),
   ],
   controllers: [DispatchController],
   providers: [DispatchService, DispatchProcessor],

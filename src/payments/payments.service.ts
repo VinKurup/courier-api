@@ -1,4 +1,4 @@
-import { Injectable, Logger, BadRequestException, NotFoundException, Inject } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, NotFoundException, Inject, forwardRef } from '@nestjs/common';
 import Stripe from 'stripe';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { DispatchService } from 'src/dispatch/dispatch.service';
@@ -6,6 +6,7 @@ import { CreateOrderDto } from 'src/dispatch/dto/create-order.dto';
 import { Order, OrderStatus, PaymentMethod, PaymentStatus } from 'src/generated/prisma/client';
 import { STRIPE_CLIENT } from 'src/stripe/stripe.module';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
+import { OrderEventsService } from 'src/order-events/order-events.service';
 
 export type CheckoutResult =
   | {
@@ -29,8 +30,10 @@ export class PaymentsService {
 
   constructor(
     private prisma: PrismaService,
+    @Inject(forwardRef(() => DispatchService))
     private dispatchService: DispatchService,
     private loyalty: LoyaltyService,
+    private events: OrderEventsService,
     @Inject(STRIPE_CLIENT) private readonly stripe: Stripe,
   ) {}
 
@@ -291,6 +294,19 @@ export class PaymentsService {
       await this.loyalty.reverseOrderEarn(order.id);
     }
 
+    await this.events.record({
+      orderId: order.id,
+      type: 'REFUND_ISSUED',
+      actorId: opts.operatorId,
+      payload: {
+        amountInCents: amount,
+        cumulativeRefundedInCents: newRefundedTotal,
+        fullyRefunded,
+        reason: opts.reason ?? null,
+        stripeRefundId: refund.id,
+      },
+    });
+
     this.logger.log(
       `Refunded ${amount}¢ on order ${order.id} (refund ${refund.id}; ${newRefundedTotal}/${order.totalInCents} total) by operator ${opts.operatorId ?? 'unknown'}`,
     );
@@ -338,13 +354,17 @@ export class PaymentsService {
     if (charge.amount_refunded === order.refundedInCents) return; // already in sync
 
     const fullyRefunded = charge.amount_refunded >= order.totalInCents;
+    // Preserve CANCELLED — an operator cancel that issued a refund will trip
+    // this webhook moments later; we don't want to overwrite the operator's
+    // intent (CANCELLED) with the payment-side terminal (REFUNDED).
+    const shouldOverwriteStatus = fullyRefunded && order.status !== OrderStatus.CANCELLED;
     await this.prisma.order.update({
       where: { id: order.id },
       data: {
         refundedInCents: charge.amount_refunded,
         refundedAt: new Date(),
         paymentStatus: fullyRefunded ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED,
-        ...(fullyRefunded ? { status: OrderStatus.REFUNDED } : {}),
+        ...(shouldOverwriteStatus ? { status: OrderStatus.REFUNDED } : {}),
       },
     });
     if (fullyRefunded) {

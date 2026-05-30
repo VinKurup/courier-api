@@ -1,8 +1,16 @@
-import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  BadRequestException,
+  ConflictException,
+  Inject,
+  forwardRef,
+} from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { Order, OrderStatus, OrderType, DeliveryOffsetMode, Restaurant } from 'src/generated/prisma/client';
+import { Order, OrderStatus, OrderType, PaymentMethod, PaymentStatus, DeliveryOffsetMode, Restaurant } from 'src/generated/prisma/client';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { DISPATCH_QUEUE } from 'src/queues/queues.module';
 import { DoorDashService } from 'src/doordash/doordash.service';
@@ -11,6 +19,8 @@ import { EmailService } from 'src/notifications/email.service';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
 import { CouponRedemptionService } from 'src/coupons/coupon-redemption.service';
 import { RealtimeService } from 'src/realtime/realtime.service';
+import { OrderEventsService } from 'src/order-events/order-events.service';
+import { PaymentsService } from 'src/payments/payments.service';
 import { computeTaxInCents, taxRateForRestaurant } from 'src/tax/canadian-tax';
 
 /**
@@ -23,7 +33,7 @@ import { computeTaxInCents, taxRateForRestaurant } from 'src/tax/canadian-tax';
  * DispatchService stays provider-agnostic; only the picked instance differs.
  */
 type CourierProvider = 'doordash' | 'uber_direct';
-type CourierService = Pick<DoorDashService, 'getQuote' | 'createDelivery'>;
+type CourierService = Pick<DoorDashService, 'getQuote' | 'createDelivery' | 'cancelDelivery'>;
 
 export interface DeliveryQuoteResult {
   available: boolean;
@@ -50,6 +60,9 @@ export class DispatchService {
     private loyalty: LoyaltyService,
     private couponRedemption: CouponRedemptionService,
     private realtime: RealtimeService,
+    private events: OrderEventsService,
+    @Inject(forwardRef(() => PaymentsService))
+    private payments: PaymentsService,
     @InjectQueue(DISPATCH_QUEUE) private dispatchQueue: Queue,
   ) {
     const raw = (process.env.COURIER_PROVIDER ?? 'doordash').toLowerCase();
@@ -341,7 +354,7 @@ export class DispatchService {
    * Ready" button. Idempotent: a second call after the first is a no-op (so
    * the customer doesn't get two ready emails if the staff double-taps).
    */
-  async markOrderReady(orderId: string, organizationId: string): Promise<Order> {
+  async markOrderReady(orderId: string, organizationId: string, operatorId?: string): Promise<Order> {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
       include: { restaurant: { select: { organizationId: true } } },
@@ -354,14 +367,383 @@ export class DispatchService {
       throw new BadRequestException('Only pickup orders can be marked ready');
     }
     if (order.status === OrderStatus.READY) return order;
+    if (order.status === OrderStatus.PICKED_UP) return order;
 
     const updated = await this.prisma.order.update({
       where: { id: orderId },
       data: { status: OrderStatus.READY, readyAt: new Date() },
     });
+    await this.events.record({
+      orderId,
+      type: 'MARKED_READY',
+      actorId: operatorId,
+      payload: { previousStatus: order.status },
+    });
     await this.creditLoyaltyOnPickupReady(orderId);
     await this.email.sendOrderReady(orderId);
     return updated;
+  }
+
+  /**
+   * Mark a PICKUP order as picked up by the customer — the true terminal for
+   * pickup. Must follow READY. Idempotent on re-entry. No customer email
+   * fires (READY already told them); loyalty was already credited on READY.
+   */
+  async markOrderPickedUp(orderId: string, organizationId: string, operatorId?: string): Promise<Order> {
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: { restaurant: { select: { organizationId: true } } },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.restaurant.organizationId !== organizationId) {
+      throw new NotFoundException('Order not found');
+    }
+    if (order.type !== OrderType.PICKUP) {
+      throw new BadRequestException('Only pickup orders can be marked picked up from this endpoint');
+    }
+    if (order.status === OrderStatus.PICKED_UP) return order;
+    if (order.status !== OrderStatus.READY) {
+      throw new BadRequestException('Order must be marked ready before it can be marked picked up');
+    }
+
+    const updated = await this.prisma.order.update({
+      where: { id: orderId },
+      data: { status: OrderStatus.PICKED_UP, pickedUpAt: new Date() },
+    });
+    await this.events.record({
+      orderId,
+      type: 'MARKED_PICKED_UP',
+      actorId: operatorId,
+    });
+    return updated;
+  }
+
+  /**
+   * Operator-initiated cancel. Composes courier cancel (if dispatched),
+   * optional refund (delegates to PaymentsService.refundOrder), status flip
+   * to CANCELLED, audit event, customer email, and realtime broadcast.
+   *
+   * Order of operations matters. The courier call goes first so we don't
+   * issue a refund only to discover the driver already grabbed the food —
+   * if the courier rejects the cancel, we abort with 409 and refund nothing.
+   * The status flip happens last because refundOrder() sets status=REFUNDED
+   * on a full refund; we want CANCELLED to win (it reflects operator intent).
+   * The webhook handler is patched to preserve CANCELLED for the same reason.
+   *
+   * refundMode:
+   *   - 'full'    refund the remaining balance
+   *   - 'partial' refund opts.refundAmountInCents (required if partial)
+   *   - 'none'    don't touch Stripe (use for IN_STORE or comped orders)
+   * If the order isn't refundable (IN_STORE / not captured), refund is
+   * silently skipped — the cancel still proceeds.
+   */
+  async cancelOrder(
+    orderId: string,
+    organizationId: string,
+    opts: {
+      reason: string;
+      refundMode: 'full' | 'partial' | 'none';
+      refundAmountInCents?: number;
+      operatorId?: string;
+    },
+  ): Promise<Order> {
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: { restaurant: { select: { organizationId: true } } },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.restaurant.organizationId !== organizationId) {
+      throw new NotFoundException('Order not found');
+    }
+    if (order.status === OrderStatus.CANCELLED) return order;
+    const nonCancellable: OrderStatus[] = [
+      OrderStatus.PICKED_UP,
+      OrderStatus.DELIVERED,
+      OrderStatus.COMPLETED,
+      OrderStatus.REFUNDED,
+    ];
+    if (nonCancellable.includes(order.status)) {
+      throw new BadRequestException(
+        `Order is past the point of cancel (${order.status}). Use refund instead.`,
+      );
+    }
+    if (opts.refundMode === 'partial' && (!opts.refundAmountInCents || opts.refundAmountInCents <= 0)) {
+      throw new BadRequestException('refundAmountInCents is required when refundMode is partial');
+    }
+
+    if (order.courierExternalId) {
+      try {
+        await this.courier().cancelDelivery(order.courierExternalId);
+      } catch (err) {
+        const msg = (err as Error).message;
+        this.logger.warn(`Cancel rejected by ${this.courierProvider} for order ${orderId}: ${msg}`);
+        throw new ConflictException(
+          `Courier rejected the cancel: ${msg}. Driver may already be en route — cancel through ${this.courierProvider} directly.`,
+        );
+      }
+    }
+
+    if (opts.refundMode !== 'none') {
+      const refundable =
+        order.paymentMethod === PaymentMethod.ONLINE &&
+        order.stripePaymentIntentId &&
+        (order.paymentStatus === PaymentStatus.CAPTURED ||
+          order.paymentStatus === PaymentStatus.PARTIALLY_REFUNDED) &&
+        order.refundedInCents < order.totalInCents;
+      if (refundable) {
+        await this.payments.refundOrder(orderId, organizationId, {
+          amountInCents: opts.refundMode === 'full' ? undefined : opts.refundAmountInCents,
+          reason: opts.reason,
+          operatorId: opts.operatorId,
+        });
+      } else {
+        this.logger.log(
+          `cancelOrder: skipping refund on ${orderId} — not Stripe-refundable (payment=${order.paymentMethod}/${order.paymentStatus})`,
+        );
+      }
+    }
+
+    const updated = await this.prisma.order.update({
+      where: { id: orderId },
+      data: {
+        status: OrderStatus.CANCELLED,
+        cancelledAt: new Date(),
+        cancellationReason: opts.reason,
+        cancelledBy: opts.operatorId ?? null,
+      },
+    });
+
+    await this.events.record({
+      orderId,
+      type: 'CANCELLED',
+      actorId: opts.operatorId,
+      payload: {
+        reason: opts.reason,
+        refundMode: opts.refundMode,
+        refundAmountInCents: opts.refundAmountInCents ?? null,
+        previousStatus: order.status,
+        courierCancelled: !!order.courierExternalId,
+      },
+    });
+    await this.email.sendOrderCancelled(orderId);
+    await this.realtime.emitOrderCancelledById(orderId);
+
+    this.logger.log(
+      `Order ${orderId} cancelled by operator ${opts.operatorId ?? 'unknown'} (was ${order.status}, refundMode=${opts.refundMode})`,
+    );
+    return updated;
+  }
+
+  /**
+   * Remove a line item from an order. Refunds the item's full line value
+   * (subtotal + proportional tax) when the order is Stripe-refundable; for
+   * IN_STORE / uncaptured orders the item is removed and the operator
+   * handles the cash adjustment.
+   *
+   * Only allowed before the kitchen has plated (status in
+   * PENDING/CONFIRMED/PREPARING). Past READY, food is ready — refund without
+   * editing the line, or cancel the whole order.
+   */
+  async removeOrderItem(
+    orderId: string,
+    itemId: string,
+    organizationId: string,
+    opts: { reason: string; operatorId?: string },
+  ): Promise<Order> {
+    const { order, item } = await this.loadEditableItem(orderId, itemId, organizationId);
+
+    await this.prisma.orderItem.delete({ where: { id: itemId } });
+
+    const refundedInCents = await this.issueItemEditRefund(
+      orderId,
+      organizationId,
+      item.totalInCents,
+      opts.reason,
+      opts.operatorId,
+    );
+
+    await this.events.record({
+      orderId,
+      type: 'ITEM_REMOVED',
+      actorId: opts.operatorId,
+      payload: {
+        itemId,
+        name: item.name,
+        quantity: item.quantity,
+        itemTotalInCents: item.totalInCents,
+        refundedInCents,
+        reason: opts.reason,
+        orderStatus: order.status,
+      },
+    });
+
+    this.logger.log(
+      `Item ${itemId} (${item.name}) removed from order ${orderId} by ${opts.operatorId ?? 'unknown'}; refunded ${refundedInCents}¢`,
+    );
+
+    return this.fetchOrderWithItems(orderId);
+  }
+
+  /**
+   * Edit a line item's quantity or notes. Quantity may only be reduced —
+   * adding to an order means a new charge against the customer, which the
+   * captured PaymentIntent can't accommodate; that path is deferred to a
+   * future add-to-order flow.
+   *
+   * The refund for a quantity reduction is `(oldQty - newQty) ×
+   * unitPriceInCents`, plus proportional tax. Modifiers are flat (not
+   * scaled by quantity) per the order create math, so they're untouched.
+   */
+  async updateOrderItem(
+    orderId: string,
+    itemId: string,
+    organizationId: string,
+    opts: { quantity?: number; notes?: string | null; reason: string; operatorId?: string },
+  ): Promise<Order> {
+    if (opts.quantity == null && opts.notes === undefined) {
+      throw new BadRequestException('Provide quantity or notes to update');
+    }
+
+    const { order, item } = await this.loadEditableItem(orderId, itemId, organizationId);
+
+    const dataUpdate: { quantity?: number; totalInCents?: number; notes?: string | null } = {};
+    let subtotalRefundInCents = 0;
+
+    if (opts.quantity != null) {
+      if (!Number.isInteger(opts.quantity) || opts.quantity <= 0) {
+        throw new BadRequestException('Quantity must be a positive integer (use remove to set to zero)');
+      }
+      if (opts.quantity > item.quantity) {
+        throw new BadRequestException(
+          'Quantity can only be reduced. Ring up additions as a separate order.',
+        );
+      }
+      if (opts.quantity < item.quantity) {
+        const reducedBy = item.quantity - opts.quantity;
+        subtotalRefundInCents = reducedBy * item.unitPriceInCents;
+        dataUpdate.quantity = opts.quantity;
+        dataUpdate.totalInCents = item.totalInCents - subtotalRefundInCents;
+      }
+    }
+
+    if (opts.notes !== undefined) {
+      dataUpdate.notes = opts.notes;
+    }
+
+    if (Object.keys(dataUpdate).length === 0) {
+      // Quantity unchanged and notes unchanged — nothing to do.
+      return this.fetchOrderWithItems(orderId);
+    }
+
+    await this.prisma.orderItem.update({ where: { id: itemId }, data: dataUpdate });
+
+    const refundedInCents =
+      subtotalRefundInCents > 0
+        ? await this.issueItemEditRefund(
+            orderId,
+            organizationId,
+            subtotalRefundInCents,
+            opts.reason,
+            opts.operatorId,
+          )
+        : 0;
+
+    await this.events.record({
+      orderId,
+      type: 'ITEM_UPDATED',
+      actorId: opts.operatorId,
+      payload: {
+        itemId,
+        name: item.name,
+        before: { quantity: item.quantity, notes: item.notes, totalInCents: item.totalInCents },
+        after: dataUpdate,
+        refundedInCents,
+        reason: opts.reason,
+        orderStatus: order.status,
+      },
+    });
+
+    this.logger.log(
+      `Item ${itemId} on order ${orderId} updated by ${opts.operatorId ?? 'unknown'} (refunded ${refundedInCents}¢)`,
+    );
+
+    return this.fetchOrderWithItems(orderId);
+  }
+
+  /** Shared validation + load for the item-edit endpoints. */
+  private async loadEditableItem(orderId: string, itemId: string, organizationId: string) {
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: { restaurant: { select: { organizationId: true } } },
+    });
+    if (!order || order.restaurant.organizationId !== organizationId) {
+      throw new NotFoundException('Order not found');
+    }
+    const editable: OrderStatus[] = [
+      OrderStatus.PENDING,
+      OrderStatus.CONFIRMED,
+      OrderStatus.PREPARING,
+    ];
+    if (!editable.includes(order.status)) {
+      throw new BadRequestException(
+        `Order can't be edited at status ${order.status}. Items can only change before the kitchen marks ready.`,
+      );
+    }
+    const item = await this.prisma.orderItem.findUnique({ where: { id: itemId } });
+    if (!item || item.orderId !== orderId) {
+      throw new NotFoundException('Order item not found');
+    }
+    return { order, item };
+  }
+
+  /**
+   * Issue a refund for an item-edit's subtotal delta, including proportional
+   * tax. No-ops (returns 0) for IN_STORE or pre-capture orders — the item
+   * change still happens; payment adjustment is operator-handled.
+   */
+  private async issueItemEditRefund(
+    orderId: string,
+    organizationId: string,
+    subtotalRefundInCents: number,
+    reason: string,
+    operatorId?: string,
+  ): Promise<number> {
+    if (subtotalRefundInCents <= 0) return 0;
+    const order = await this.prisma.order.findUnique({ where: { id: orderId } });
+    if (!order) return 0;
+    const refundable =
+      order.paymentMethod === PaymentMethod.ONLINE &&
+      order.stripePaymentIntentId &&
+      (order.paymentStatus === PaymentStatus.CAPTURED ||
+        order.paymentStatus === PaymentStatus.PARTIALLY_REFUNDED) &&
+      order.refundedInCents < order.totalInCents;
+    if (!refundable) {
+      this.logger.log(
+        `issueItemEditRefund: skipping ${subtotalRefundInCents}¢ refund on ${orderId} — order not Stripe-refundable`,
+      );
+      return 0;
+    }
+    const taxRefund =
+      order.subtotalInCents > 0
+        ? Math.round(subtotalRefundInCents * (order.taxInCents / order.subtotalInCents))
+        : 0;
+    const target = subtotalRefundInCents + taxRefund;
+    const maxRefundable = order.totalInCents - order.refundedInCents;
+    const amount = Math.min(target, maxRefundable);
+    if (amount <= 0) return 0;
+    await this.payments.refundOrder(orderId, organizationId, {
+      amountInCents: amount,
+      reason,
+      operatorId,
+    });
+    return amount;
+  }
+
+  private fetchOrderWithItems(orderId: string): Promise<Order> {
+    return this.prisma.order.findUniqueOrThrow({
+      where: { id: orderId },
+      include: { items: { include: { modifiers: true } } },
+    });
   }
 
   /**

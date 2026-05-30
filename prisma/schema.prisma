@@ -430,6 +430,8 @@ model Order {
   refundReason    String?
   refundedBy      String?
 
+  cancelledBy String?
+
   scheduledFor DateTime? @db.Timestamptz
 
   externalId         String?
@@ -451,6 +453,7 @@ model Order {
   acknowledgedBy String?
 
   items               OrderItem[]
+  events              OrderEvent[]
   couponUsages        CouponUsage[]
   loyaltyTransactions LoyaltyTransaction[]
 
@@ -460,6 +463,24 @@ model Order {
   @@index([customerId])
   @@index([status])
   @@index([createdAt])
+}
+
+/// Append-only audit log of every operator action and material status change on
+/// an Order. The status field on Order is the current value; events are the
+/// history. Type is a free-form string by design — adding a new event type
+/// shouldn't require a schema migration.
+model OrderEvent {
+  id        String   @id @default(cuid())
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  type      String
+  payload   Json     @default("{}")
+  actorId   String?
+  actorRole String?
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  @@index([orderId, createdAt])
+  @@index([type])
 }
 
 model OrderItem {
