@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { RealtimeGateway } from './realtime.gateway';
+import type { OrderStatus } from 'src/generated/prisma/client';
 
 export interface OrderNewPayload {
   orderId: string;
@@ -85,6 +86,27 @@ export class RealtimeService {
     });
     if (!order) return;
     this.emitOrderCancelled(order.restaurant.organizationId, orderId);
+  }
+
+  /**
+   * Generic status-transition broadcast. The orders page invalidates its
+   * Today query on this so a pickup hitting READY (or a delivery hitting
+   * DELIVERED) moves between in-flight and finished without waiting for
+   * a refetch tick. Cancels keep their dedicated `order:cancelled` event —
+   * don't double-emit from a cancel path.
+   */
+  emitOrderStatus(organizationId: string, orderId: string, status: OrderStatus): void {
+    this.gateway.server.to(`org:${organizationId}`).emit('order:status', { orderId, status });
+  }
+
+  /** Look up org and emit status. No-op if the order is gone. */
+  async emitOrderStatusById(orderId: string, status: OrderStatus): Promise<void> {
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      select: { restaurant: { select: { organizationId: true } } },
+    });
+    if (!order) return;
+    this.emitOrderStatus(order.restaurant.organizationId, orderId, status);
   }
 
   async emitReservationNew(reservationId: string): Promise<void> {

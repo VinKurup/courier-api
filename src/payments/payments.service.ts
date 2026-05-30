@@ -7,6 +7,7 @@ import { Order, OrderStatus, PaymentMethod, PaymentStatus } from 'src/generated/
 import { STRIPE_CLIENT } from 'src/stripe/stripe.module';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
 import { OrderEventsService } from 'src/order-events/order-events.service';
+import { RealtimeService } from 'src/realtime/realtime.service';
 
 export type CheckoutResult =
   | {
@@ -34,6 +35,7 @@ export class PaymentsService {
     private dispatchService: DispatchService,
     private loyalty: LoyaltyService,
     private events: OrderEventsService,
+    private realtime: RealtimeService,
     @Inject(STRIPE_CLIENT) private readonly stripe: Stripe,
   ) {}
 
@@ -292,6 +294,7 @@ export class PaymentsService {
 
     if (fullyRefunded) {
       await this.loyalty.reverseOrderEarn(order.id);
+      await this.realtime.emitOrderStatusById(order.id, OrderStatus.REFUNDED);
     }
 
     await this.events.record({
@@ -369,6 +372,9 @@ export class PaymentsService {
     });
     if (fullyRefunded) {
       await this.loyalty.reverseOrderEarn(order.id);
+    }
+    if (shouldOverwriteStatus) {
+      await this.realtime.emitOrderStatusById(order.id, OrderStatus.REFUNDED);
     }
     this.logger.log(
       `Reconciled refund on order ${order.id} from webhook (${charge.amount_refunded}/${order.totalInCents} total)`,

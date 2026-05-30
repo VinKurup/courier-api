@@ -460,6 +460,8 @@ model Order {
   @@unique([restaurantId, orderNumber])
   @@index([restaurantId])
   @@index([restaurantId, acknowledgedAt])
+  @@index([restaurantId, createdAt])
+  @@index([restaurantId, status])
   @@index([customerId])
   @@index([status])
   @@index([createdAt])

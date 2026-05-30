@@ -5,6 +5,7 @@ import axios, { AxiosError, AxiosInstance } from 'axios';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
 import { EmailService } from 'src/notifications/email.service';
+import { RealtimeService } from 'src/realtime/realtime.service';
 import { OrderStatus } from 'src/generated/prisma/client';
 import {
   QuoteParams,
@@ -31,6 +32,7 @@ export class DoorDashService {
     private prisma: PrismaService,
     private loyalty: LoyaltyService,
     private email: EmailService,
+    private realtime: RealtimeService,
   ) {
     this.developerId = process.env.DOORDASH_DEVELOPER_ID ?? '';
     this.keyId = process.env.DOORDASH_KEY_ID ?? '';
@@ -136,11 +138,16 @@ export class DoorDashService {
 
     if (orderStatus === OrderStatus.PICKED_UP) {
       await this.email.sendOrderOutForDelivery(order.id);
+      await this.realtime.emitOrderStatusById(order.id, orderStatus);
     } else if (orderStatus === OrderStatus.DELIVERED) {
       await this.creditLoyaltyOnDelivery(order.id);
       await this.email.sendOrderDelivered(order.id);
+      await this.realtime.emitOrderStatusById(order.id, orderStatus);
     } else if (orderStatus === OrderStatus.CANCELLED) {
       await this.email.sendOrderCancelled(order.id);
+      // Use the existing cancel channel for consistency with operator-initiated
+      // cancels; the orders page already invalidates Today on order:cancelled.
+      await this.realtime.emitOrderCancelledById(order.id);
     }
   }
 

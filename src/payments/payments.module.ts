@@ -6,9 +6,10 @@ import { DispatchModule } from 'src/dispatch/dispatch.module';
 import { AuthModule } from 'src/auth/auth.module';
 import { LoyaltyModule } from 'src/loyalty/loyalty.module';
 import { OrderEventsModule } from 'src/order-events/order-events.module';
+import { RealtimeModule } from 'src/realtime/realtime.module';
 
 @Module({
-  imports: [PrismaModule, forwardRef(() => DispatchModule), AuthModule, LoyaltyModule, OrderEventsModule],
+  imports: [PrismaModule, forwardRef(() => DispatchModule), AuthModule, LoyaltyModule, OrderEventsModule, RealtimeModule],
   controllers: [PaymentsController],
   providers: [PaymentsService],
   exports: [PaymentsService],

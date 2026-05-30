@@ -18,6 +18,7 @@ import { CreateOrderDto } from './dto/create-order.dto';
 import { CancelOrderDto } from './dto/cancel-order.dto';
 import { RemoveOrderItemDto } from './dto/remove-order-item.dto';
 import { UpdateOrderItemDto } from './dto/update-order-item.dto';
+import { OrderEventsService } from 'src/order-events/order-events.service';
 import { Public } from 'src/auth/public.decorator';
 import { Roles } from 'src/auth/roles.decorator';
 import { AuthService } from 'src/auth/auth.service';
@@ -32,6 +33,7 @@ export class DispatchController {
     private readonly dispatchService: DispatchService,
     private readonly restaurantsService: RestaurantsService,
     private readonly authService: AuthService,
+    private readonly orderEvents: OrderEventsService,
   ) {}
 
   /** Get a delivery fee quote (called from storefront checkout — no auth) */
@@ -86,7 +88,7 @@ export class DispatchController {
     return order;
   }
 
-  /** Get orders for a restaurant (restaurant dashboard) */
+  /** Get orders for a restaurant (restaurant dashboard, legacy) */
   @Get('restaurants/:restaurantId/orders')
   async getOrders(
     @Req() req: Request,
@@ -96,6 +98,41 @@ export class DispatchController {
     const restaurant = await this.restaurantsService.findOne(restaurantId, req.organization!.id);
     if (!restaurant) throw new NotFoundException('Restaurant not found');
     return this.dispatchService.getOrdersByRestaurant(restaurantId, status);
+  }
+
+  /**
+   * The live operator queue: in-flight orders (any date) plus terminal
+   * orders from today (restaurant-local midnight). Bounded by a single
+   * day's volume — no pagination here.
+   */
+  @Get('restaurants/:restaurantId/orders/today')
+  async getTodayOrders(@Req() req: Request, @Param('restaurantId') restaurantId: string) {
+    const restaurant = await this.restaurantsService.findOne(restaurantId, req.organization!.id);
+    if (!restaurant) throw new NotFoundException('Restaurant not found');
+    return this.dispatchService.getTodayOrders(restaurantId);
+  }
+
+  /**
+   * Prior-day terminal orders, cursor-paginated. The only paginated surface
+   * in this controller.
+   */
+  @Get('restaurants/:restaurantId/orders/history')
+  async getOrderHistory(
+    @Req() req: Request,
+    @Param('restaurantId') restaurantId: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    const restaurant = await this.restaurantsService.findOne(restaurantId, req.organization!.id);
+    if (!restaurant) throw new NotFoundException('Restaurant not found');
+    return this.dispatchService.getOrderHistory(restaurantId, {
+      cursor: cursor || undefined,
+      limit: limit ? parseInt(limit, 10) : undefined,
+      from: from ? new Date(from) : undefined,
+      to: to ? new Date(to) : undefined,
+    });
   }
 
   /**
@@ -177,5 +214,16 @@ export class DispatchController {
       reason: dto.reason,
       operatorId: req.user?.id,
     });
+  }
+
+  /**
+   * Chronological audit timeline for an order — every status change, refund,
+   * cancel, and item edit recorded against this order. Returns raw `actorId`
+   * (Clerk user id) on each row; the UI renders operator-name resolution
+   * separately (deferred).
+   */
+  @Get('orders/:orderId/events')
+  async getOrderEvents(@Req() req: Request, @Param('orderId') orderId: string) {
+    return this.orderEvents.listForOrder(orderId, req.organization!.id);
   }
 }

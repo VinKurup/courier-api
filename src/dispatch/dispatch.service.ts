@@ -21,7 +21,12 @@ import { CouponRedemptionService } from 'src/coupons/coupon-redemption.service';
 import { RealtimeService } from 'src/realtime/realtime.service';
 import { OrderEventsService } from 'src/order-events/order-events.service';
 import { PaymentsService } from 'src/payments/payments.service';
-import { computeTaxInCents, taxRateForRestaurant } from 'src/tax/canadian-tax';
+import {
+  computeTaxInCents,
+  taxRateForRestaurant,
+  todayStartInTimezone,
+} from 'src/tax/canadian-tax';
+import { Prisma } from 'src/generated/prisma/client';
 
 /**
  * Active courier provider, selected at boot via `COURIER_PROVIDER` env var.
@@ -381,6 +386,7 @@ export class DispatchService {
     });
     await this.creditLoyaltyOnPickupReady(orderId);
     await this.email.sendOrderReady(orderId);
+    await this.realtime.emitOrderStatusById(orderId, OrderStatus.READY);
     return updated;
   }
 
@@ -415,6 +421,7 @@ export class DispatchService {
       type: 'MARKED_PICKED_UP',
       actorId: operatorId,
     });
+    await this.realtime.emitOrderStatusById(orderId, OrderStatus.PICKED_UP);
     return updated;
   }
 
@@ -832,6 +839,7 @@ export class DispatchService {
           confirmedAt: new Date(),
         },
       });
+      await this.realtime.emitOrderStatusById(order.id, OrderStatus.CONFIRMED);
       this.logger.log(`Order ${order.id} dispatched to ${this.courierProvider} (${result.externalDeliveryId})`);
     } catch (err) {
       const status = (err as { status?: number }).status;
@@ -868,6 +876,151 @@ export class DispatchService {
       orderBy: { createdAt: 'desc' },
     });
   }
+
+  /**
+   * "Today" feed for the live operator queue:
+   *   - every in-flight order (any date)
+   *   - plus every terminal order from today (restaurant-local)
+   *
+   * Single-day volume is bounded, so no pagination. Sorting puts in-flight
+   * first by status-priority then age, with today's finished orders below.
+   */
+  async getTodayOrders(restaurantId: string): Promise<Order[]> {
+    const restaurant = await this.prisma.restaurant.findUniqueOrThrow({
+      where: { id: restaurantId },
+      select: { timezone: true },
+    });
+    const todayStart = todayStartInTimezone(restaurant.timezone);
+
+    const orders = await this.prisma.order.findMany({
+      where: {
+        restaurantId,
+        OR: [
+          ...inFlightOrderWhere(),
+          {
+            createdAt: { gte: todayStart },
+            OR: terminalOrderWhere(),
+          },
+        ],
+      },
+      include: { items: { include: { modifiers: true } } },
+    });
+
+    return sortTodayOrders(orders);
+  }
+
+  /**
+   * Prior-day terminal orders, cursor-paginated. Cursor on `id` with
+   * orderBy `[createdAt desc, id desc]` so ties on createdAt don't drop or
+   * dupe rows across pages.
+   */
+  async getOrderHistory(
+    restaurantId: string,
+    opts: { cursor?: string; limit?: number; from?: Date; to?: Date } = {},
+  ): Promise<{ items: Order[]; nextCursor: string | null }> {
+    const restaurant = await this.prisma.restaurant.findUniqueOrThrow({
+      where: { id: restaurantId },
+      select: { timezone: true },
+    });
+    const todayStart = todayStartInTimezone(restaurant.timezone);
+    const limit = Math.min(Math.max(opts.limit ?? 30, 1), 100);
+
+    const createdAtFilter: Prisma.DateTimeFilter = {
+      lt: opts.to && opts.to < todayStart ? opts.to : todayStart,
+    };
+    if (opts.from) createdAtFilter.gte = opts.from;
+
+    const orders = await this.prisma.order.findMany({
+      where: {
+        restaurantId,
+        createdAt: createdAtFilter,
+        OR: terminalOrderWhere(),
+      },
+      include: { items: { include: { modifiers: true } } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+      ...(opts.cursor && { cursor: { id: opts.cursor }, skip: 1 }),
+    });
+
+    const hasMore = orders.length > limit;
+    const items = hasMore ? orders.slice(0, limit) : orders;
+    const nextCursor = hasMore ? items[items.length - 1].id : null;
+    return { items, nextCursor };
+  }
+}
+
+// ─── Terminal / in-flight predicates (type-aware) ───────────────────────────
+//
+// Pickup and dine-in end at PICKED_UP (the operator-confirmed handoff).
+// Delivery ends at DELIVERED — PICKED_UP for delivery means "driver in
+// transit," which is still in-flight from the operator's POV.
+
+const IN_FLIGHT_STATUSES_PICKUP: OrderStatus[] = [
+  OrderStatus.PENDING,
+  OrderStatus.CONFIRMED,
+  OrderStatus.PREPARING,
+  OrderStatus.READY,
+];
+const IN_FLIGHT_STATUSES_DELIVERY: OrderStatus[] = [
+  OrderStatus.PENDING,
+  OrderStatus.CONFIRMED,
+  OrderStatus.PREPARING,
+  OrderStatus.READY,
+  OrderStatus.PICKED_UP,
+];
+
+function inFlightOrderWhere(): Prisma.OrderWhereInput[] {
+  return [
+    { type: OrderType.PICKUP, status: { in: IN_FLIGHT_STATUSES_PICKUP } },
+    { type: OrderType.DINE_IN, status: { in: IN_FLIGHT_STATUSES_PICKUP } },
+    { type: OrderType.DELIVERY, status: { in: IN_FLIGHT_STATUSES_DELIVERY } },
+  ];
+}
+
+function terminalOrderWhere(): Prisma.OrderWhereInput[] {
+  return [
+    { status: { in: [OrderStatus.DELIVERED, OrderStatus.CANCELLED, OrderStatus.REFUNDED] } },
+    {
+      type: { in: [OrderType.PICKUP, OrderType.DINE_IN] },
+      status: OrderStatus.PICKED_UP,
+    },
+  ];
+}
+
+function isTerminalForType(type: OrderType, status: OrderStatus): boolean {
+  if (status === OrderStatus.DELIVERED || status === OrderStatus.CANCELLED || status === OrderStatus.REFUNDED) {
+    return true;
+  }
+  if (status === OrderStatus.PICKED_UP && (type === OrderType.PICKUP || type === OrderType.DINE_IN)) {
+    return true;
+  }
+  return false;
+}
+
+// In-flight sort priority: things needing attention first.
+const IN_FLIGHT_PRIORITY: Record<string, number> = {
+  PENDING: 0,
+  CONFIRMED: 1,
+  PREPARING: 2,
+  READY: 3,
+  PICKED_UP: 4,
+};
+
+function sortTodayOrders<O extends { type: OrderType; status: OrderStatus; createdAt: Date }>(orders: O[]): O[] {
+  return orders.slice().sort((a, b) => {
+    const aTerm = isTerminalForType(a.type, a.status);
+    const bTerm = isTerminalForType(b.type, b.status);
+    if (aTerm !== bTerm) return aTerm ? 1 : -1;
+    if (aTerm) {
+      // finished: most recent first
+      return b.createdAt.getTime() - a.createdAt.getTime();
+    }
+    // in-flight: status priority, then oldest-first within tier
+    const pa = IN_FLIGHT_PRIORITY[a.status] ?? 99;
+    const pb = IN_FLIGHT_PRIORITY[b.status] ?? 99;
+    if (pa !== pb) return pa - pb;
+    return a.createdAt.getTime() - b.createdAt.getTime();
+  });
 }
 
 /**

@@ -3,6 +3,7 @@ import * as crypto from 'crypto';
 import axios, { AxiosError, AxiosInstance } from 'axios';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
+import { RealtimeService } from 'src/realtime/realtime.service';
 import { OrderStatus } from 'src/generated/prisma/client';
 import {
   QuoteParams,
@@ -33,6 +34,7 @@ export class UberDirectService {
   constructor(
     private prisma: PrismaService,
     private loyalty: LoyaltyService,
+    private realtime: RealtimeService,
   ) {
     this.customerId = process.env.UBER_DIRECT_CUSTOMER_ID ?? '';
     this.clientId = process.env.UBER_DIRECT_CLIENT_ID ?? '';
@@ -163,6 +165,12 @@ export class UberDirectService {
 
     if (orderStatus === OrderStatus.DELIVERED) {
       await this.creditLoyaltyOnDelivery(order.id);
+    }
+
+    if (orderStatus === OrderStatus.CANCELLED) {
+      await this.realtime.emitOrderCancelledById(order.id);
+    } else {
+      await this.realtime.emitOrderStatusById(order.id, orderStatus);
     }
   }
 

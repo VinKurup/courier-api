@@ -78,3 +78,29 @@ export function taxRateForRestaurant(restaurant: { province: string; collectsTax
 export function computeTaxInCents(subtotalInCents: number, ratePercent: number): number {
   return Math.round((subtotalInCents * ratePercent) / 100);
 }
+
+/**
+ * Local midnight (the start of "today") for a given IANA timezone, returned
+ * as a UTC Date for use in DB queries. Uses Intl.DateTimeFormat — no
+ * dependency on Luxon/date-fns-tz.
+ */
+export function todayStartInTimezone(timezone: string, now: Date = new Date()): Date {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '00';
+  // Walk back from "now in tz" to local midnight by subtracting the local
+  // hour/min/sec from the current UTC instant.
+  const hours = parseInt(get('hour'), 10);
+  const minutes = parseInt(get('minute'), 10);
+  const seconds = parseInt(get('second'), 10);
+  const msSinceLocalMidnight = ((hours * 60 + minutes) * 60 + seconds) * 1000;
+  return new Date(now.getTime() - msSinceLocalMidnight);
+}
