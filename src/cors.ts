@@ -46,7 +46,16 @@ export function buildCorsOriginChecker(prisma: PrismaService) {
         where: { customDomain: { not: null } },
         select: { customDomain: true },
       });
-      customDomains = new Set(storefronts.map((s) => s.customDomain!).flatMap((d) => [`https://${d}`, `http://${d}`]));
+      // Accept both apex and www. variants regardless of which form the operator
+      // stored — browsers send Origin based on the host the customer loaded, not
+      // the host we provisioned.
+      customDomains = new Set(
+        storefronts.flatMap((s) => {
+          const apex = s.customDomain!.replace(/^www\./, '');
+          const www = `www.${apex}`;
+          return [`https://${apex}`, `http://${apex}`, `https://${www}`, `http://${www}`];
+        }),
+      );
     } catch (err) {
       logger.warn(`Failed to refresh custom domains: ${err}`);
     }
