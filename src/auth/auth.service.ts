@@ -75,9 +75,14 @@ export class AuthService {
   }
 
   private async authenticateWithClerkJwt(token: string): Promise<AuthResult> {
-    const payload = await verifyToken(token, {
-      secretKey: process.env.CLERK_SECRET_KEY,
-    });
+    let payload;
+    try {
+      payload = await verifyToken(token, {
+        secretKey: process.env.CLERK_SECRET_KEY,
+      });
+    } catch {
+      throw new UnauthorizedException('Invalid or expired session');
+    }
     if (!payload) {
       throw new UnauthorizedException('Invalid session');
     }
@@ -120,9 +125,14 @@ export class AuthService {
    * the source of truth, and the ID is stored on `Customer.accountId`.
    */
   async verifyShopperToken(token: string): Promise<{ id: string }> {
-    const payload = await verifyToken(token, {
-      secretKey: process.env.SHOPPER_CLERK_SECRET_KEY,
-    });
+    let payload;
+    try {
+      payload = await verifyToken(token, {
+        secretKey: process.env.SHOPPER_CLERK_SECRET_KEY,
+      });
+    } catch {
+      throw new UnauthorizedException('Invalid or expired shopper session');
+    }
     if (!payload?.sub) {
       throw new UnauthorizedException('Invalid shopper session');
     }
