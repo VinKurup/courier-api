@@ -125,7 +125,7 @@ export class CouponRedemptionService {
 
     const customer = await db.customer.findUnique({
       where: { id: customerId },
-      select: { totalOrders: true, loyaltyPoints: true },
+      select: { totalOrders: true, loyaltyPoints: true, accountId: true },
     });
     if (!customer) {
       throw new BadRequestException('This promo requires a customer record');
@@ -134,8 +134,11 @@ export class CouponRedemptionService {
     if (eligibility.firstOrderOnly && customer.totalOrders > 0) {
       throw new BadRequestException('This promo is for first-time orders only');
     }
-    if (eligibility.requireMember && customer.totalOrders === 0) {
-      throw new BadRequestException('This promo is for returning customers');
+    // "Member" = has an account with this restaurant (accountId is the signed-in
+    // shopper's Clerk id, stamped on the Customer row at checkout). A guest who
+    // has ordered before still has no account, so gate on accountId, not orders.
+    if (eligibility.requireMember && !customer.accountId) {
+      throw new BadRequestException('This promo is for members — sign in to use it');
     }
     if (eligibility.minLifetimeOrders != null && customer.totalOrders < eligibility.minLifetimeOrders) {
       throw new BadRequestException(

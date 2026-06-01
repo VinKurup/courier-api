@@ -202,9 +202,9 @@ describe('CouponRedemptionService', () => {
       expect(discountInCents).toBe(100);
     });
 
-    it('requireMember rejects when customer has no prior orders', async () => {
+    it('requireMember rejects a guest with no account', async () => {
       prisma.coupon.findUnique.mockResolvedValue(couponDefaults({ customerEligibility: { requireMember: true } }));
-      prisma.customer.findUnique.mockResolvedValue({ totalOrders: 0, loyaltyPoints: 0 });
+      prisma.customer.findUnique.mockResolvedValue({ totalOrders: 5, loyaltyPoints: 0, accountId: null });
       await expect(
         service.quote({
           organizationId: 'org_1',
@@ -213,12 +213,12 @@ describe('CouponRedemptionService', () => {
           subtotalInCents: 1000,
           customerId: 'cust_1',
         }),
-      ).rejects.toThrow(/returning customers/);
+      ).rejects.toThrow(/members/);
     });
 
-    it('requireMember accepts returning customer', async () => {
+    it('requireMember accepts a signed-in member with zero orders', async () => {
       prisma.coupon.findUnique.mockResolvedValue(couponDefaults({ customerEligibility: { requireMember: true } }));
-      prisma.customer.findUnique.mockResolvedValue({ totalOrders: 3, loyaltyPoints: 0 });
+      prisma.customer.findUnique.mockResolvedValue({ totalOrders: 0, loyaltyPoints: 0, accountId: 'user_clerk_1' });
       const { discountInCents } = await service.quote({
         organizationId: 'org_1',
         code: 'TEST',

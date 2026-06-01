@@ -213,8 +213,24 @@ export class DispatchService {
           marketingOptInSource?: string;
         } = {};
         if (opts?.accountId && !existing.accountId) updates.accountId = opts.accountId;
-        if (!existing.email && dto.customerEmail) updates.email = dto.customerEmail;
-        if (dto.customerPhone && existing.phone !== dto.customerPhone) updates.phone = dto.customerPhone;
+        // Opportunistic contact backfill, but never adopt an email/phone that
+        // already belongs to a DIFFERENT customer in this org — the
+        // (organizationId, email)/(organizationId, phone) uniques would throw
+        // P2002 and 500 the whole checkout. Keep what's on the row instead.
+        if (!existing.email && dto.customerEmail) {
+          const emailOwner = await tx.customer.findUnique({
+            where: { organizationId_email: { organizationId: restaurant.organizationId, email: dto.customerEmail } },
+            select: { id: true },
+          });
+          if (!emailOwner || emailOwner.id === existing.id) updates.email = dto.customerEmail;
+        }
+        if (dto.customerPhone && existing.phone !== dto.customerPhone) {
+          const phoneOwner = await tx.customer.findUnique({
+            where: { organizationId_phone: { organizationId: restaurant.organizationId, phone: dto.customerPhone } },
+            select: { id: true },
+          });
+          if (!phoneOwner || phoneOwner.id === existing.id) updates.phone = dto.customerPhone;
+        }
         // Only stamp opt-in if not already opted in — preserves the original
         // consent timestamp/source for audit.
         if (consentUpdate && !existing.marketingOptIn) Object.assign(updates, consentUpdate);
@@ -872,6 +888,7 @@ export class DispatchService {
       },
       include: {
         items: { include: { modifiers: true } },
+        couponUsages: { include: { coupon: { select: { code: true, description: true } } } },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -903,7 +920,10 @@ export class DispatchService {
           },
         ],
       },
-      include: { items: { include: { modifiers: true } } },
+      include: {
+        items: { include: { modifiers: true } },
+        couponUsages: { include: { coupon: { select: { code: true, description: true } } } },
+      },
     });
 
     return sortTodayOrders(orders);
@@ -936,7 +956,10 @@ export class DispatchService {
         createdAt: createdAtFilter,
         OR: terminalOrderWhere(),
       },
-      include: { items: { include: { modifiers: true } } },
+      include: {
+        items: { include: { modifiers: true } },
+        couponUsages: { include: { coupon: { select: { code: true, description: true } } } },
+      },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
       ...(opts.cursor && { cursor: { id: opts.cursor }, skip: 1 }),
