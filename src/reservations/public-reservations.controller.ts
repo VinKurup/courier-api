@@ -20,6 +20,18 @@ export class PublicReservationsController {
     private readonly availability: AvailabilityService,
   ) {}
 
+  @Get('reservation-buckets')
+  @Public()
+  async getBuckets(@Param('slug') slug: string) {
+    const restaurant = await this.findBookableBySlug(slug);
+    const buckets = await this.prisma.reservationBucket.findMany({
+      where: { restaurantId: restaurant.id },
+      orderBy: [{ sortOrder: 'asc' }, { minPartySize: 'asc' }],
+      select: { label: true, minPartySize: true, maxPartySize: true },
+    });
+    return { buckets };
+  }
+
   @Get('availability')
   @Public()
   async getAvailability(@Param('slug') slug: string, @Query() q: AvailabilityQueryDto) {

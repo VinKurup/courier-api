@@ -103,7 +103,13 @@ export class StorefrontsService {
     });
     if (!restaurant) return null;
 
-    const menu = await this.restaurants.getMenuCategories(restaurant.id);
+    const [menu, operatingHours] = await Promise.all([
+      this.restaurants.getMenuCategories(restaurant.id),
+      this.prisma.operatingHour.findMany({
+        where: { restaurantId: restaurant.id },
+        orderBy: { dayOfWeek: 'asc' },
+      }),
+    ]);
     const filteredStorefront = withResolvedFonts(await this.hideDeadCarouselSlides(storefront));
 
     return {
@@ -112,6 +118,9 @@ export class StorefrontsService {
         ...restaurant,
         // Computed so the storefront shows the same tax the server will charge.
         taxRatePercent: taxRateForRestaurant(restaurant),
+        // Weekly hours so the storefront's Hours section renders the same
+        // source of truth the open/closed logic uses — no free-text drift.
+        operatingHours,
         organization: {
           id: storefront.organizationId,
           storefront: filteredStorefront,
@@ -296,13 +305,20 @@ export class StorefrontsService {
     });
     if (!restaurant) return null;
 
-    const menu = await this.restaurants.getMenuCategories(restaurant.id);
+    const [menu, operatingHours] = await Promise.all([
+      this.restaurants.getMenuCategories(restaurant.id),
+      this.prisma.operatingHour.findMany({
+        where: { restaurantId: restaurant.id },
+        orderBy: { dayOfWeek: 'asc' },
+      }),
+    ]);
     const filtered = withResolvedFonts(await this.hideDeadCarouselSlides(merged));
     return {
       storefront: filtered,
       restaurant: {
         ...restaurant,
         taxRatePercent: taxRateForRestaurant(restaurant),
+        operatingHours,
         organization: {
           id: orgId,
           storefront: filtered,

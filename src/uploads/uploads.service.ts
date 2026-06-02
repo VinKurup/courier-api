@@ -117,6 +117,13 @@ export class UploadsService {
       throw new BadRequestException('URL must be http(s)');
     }
 
+    // Already hosted in our own bucket (e.g. the agent re-hosting an image the
+    // operator just attached). Re-hosting it would create a second storage
+    // object AND a duplicate gallery row. Reuse the existing asset instead.
+    if (this.storage.isOwnObjectUrl(sourceUrl)) {
+      return this.reuseOwnImage(orgId, sourceUrl);
+    }
+
     let res: Response;
     try {
       // 8s timeout — restaurant marketing sites should respond fast or be skipped.
@@ -139,6 +146,35 @@ export class UploadsService {
       skipAssetRow: opts.skipAssetRow,
       contextHint: opts.contextHint,
     });
+  }
+
+  // The source URL already points at one of our own uploads. Recover its
+  // dimensions from the existing gallery row when we have one; otherwise probe
+  // it live. Either way we neither re-upload nor persist a new asset row, so
+  // the image stays a single entry in the operator's library.
+  private async reuseOwnImage(orgId: string, url: string): Promise<UploadedImage> {
+    const existing = await this.prisma.storefrontAsset.findFirst({
+      where: { organizationId: orgId, kind: 'IMAGE', payload: { path: ['url'], equals: url } },
+    });
+    if (existing) {
+      const p = existing.payload as { url: string; width?: number; height?: number; mimeType?: string };
+      return { url, width: p.width, height: p.height, mimeType: p.mimeType ?? 'image/jpeg' };
+    }
+    // Ours but not in the gallery (e.g. uploaded with skipAssetRow). Probe for
+    // dimensions without creating a copy.
+    let res: Response;
+    try {
+      res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    } catch (err) {
+      throw new BadRequestException(`Failed to fetch ${url}: ${(err as Error).message}`);
+    }
+    if (!res.ok) throw new BadRequestException(`Source returned ${res.status}`);
+    const mimeType = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+    if (!ALLOWED_MIMES.has(mimeType)) {
+      throw new BadRequestException(`Unsupported content-type: ${mimeType || '(none)'}`);
+    }
+    const dims = this.probeDimensions(Buffer.from(await res.arrayBuffer()));
+    return { url, width: dims?.width, height: dims?.height, mimeType };
   }
 
   // Insert a StorefrontAsset row so the operator can pick this image from the
