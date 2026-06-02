@@ -866,6 +866,74 @@ export class McpService implements OnModuleInit {
       },
     );
 
+    this.register(
+      'DetachModifierGroupFromItems',
+      'Remove a modifier group from specific menu items. The group itself and its other attachments are kept. Use this when an option should stop appearing on some items but stay on others.',
+      {
+        type: 'object' as const,
+        properties: {
+          group_id: { type: 'string', description: 'Modifier group ID' },
+          item_ids: { type: 'array', items: { type: 'string' }, description: 'Menu item IDs to detach from' },
+        },
+        required: ['group_id', 'item_ids'],
+      },
+      async (args, ctx) => {
+        const group = await this.prisma.modifierGroup.findFirst({
+          where: { id: args.group_id as string, organizationId: ctx.organization.id },
+        });
+        if (!group) return this.err('Modifier group not found');
+        const itemIds = args.item_ids as string[];
+        const { count } = await this.prisma.menuItemModifierGroup.deleteMany({
+          where: { groupId: group.id, itemId: { in: itemIds } },
+        });
+        return this.ok(`Modifier group "${group.name}" detached from ${count} items`);
+      },
+    );
+
+    this.register(
+      'DeleteModifierGroup',
+      'Delete a modifier group entirely, including its modifiers. It is removed from every item it was attached to. Past orders are unaffected. To remove it from only some items, use DetachModifierGroupFromItems instead.',
+      {
+        type: 'object' as const,
+        properties: {
+          group_id: { type: 'string', description: 'Modifier group ID to delete' },
+        },
+        required: ['group_id'],
+      },
+      async (args, ctx) => {
+        const group = await this.prisma.modifierGroup.findFirst({
+          where: { id: args.group_id as string, organizationId: ctx.organization.id },
+          include: { _count: { select: { items: true, modifiers: true } } },
+        });
+        if (!group) return this.err('Modifier group not found');
+        await this.prisma.modifierGroup.delete({ where: { id: group.id } });
+        return this.ok(
+          `Modifier group "${group.name}" deleted (${group._count.modifiers} modifiers, was attached to ${group._count.items} items)`,
+        );
+      },
+    );
+
+    this.register(
+      'RemoveModifier',
+      'Delete a single modifier option from a group (e.g., remove "Large" from the "Size" group). Past orders are unaffected.',
+      {
+        type: 'object' as const,
+        properties: {
+          modifier_id: { type: 'string', description: 'Modifier ID to delete' },
+        },
+        required: ['modifier_id'],
+      },
+      async (args, ctx) => {
+        const modifier = await this.prisma.modifier.findFirst({
+          where: { id: args.modifier_id as string, group: { organizationId: ctx.organization.id } },
+          include: { group: { select: { name: true } } },
+        });
+        if (!modifier) return this.err('Modifier not found');
+        await this.prisma.modifier.delete({ where: { id: modifier.id } });
+        return this.ok(`Modifier "${modifier.name}" removed from "${modifier.group.name}"`);
+      },
+    );
+
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     //  RESTAURANT — Read & Write
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

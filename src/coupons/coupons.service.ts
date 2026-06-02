@@ -86,6 +86,36 @@ export class CouponsService {
     return this.prisma.coupon.delete({ where: { id } });
   }
 
+  /**
+   * Snapshot an existing coupon into an editable draft. The draft carries
+   * `updateOfCouponId`, so confirming it updates the live coupon in place
+   * rather than creating a new one. The composer loads this as a "prior draft"
+   * so the operator can describe just the change ("limit 1 per customer") and
+   * the unchanged fields — including the discount — are preserved.
+   */
+  async seedDraftFromCoupon(couponId: string, organizationId: string): Promise<CouponDraft> {
+    const coupon = await this.prisma.coupon.findFirst({
+      where: { id: couponId, organizationId },
+    });
+    if (!coupon) throw new NotFoundException('Coupon not found');
+
+    return this.createDraft(organizationId, {
+      updateOfCouponId: coupon.id,
+      code: coupon.code,
+      description: coupon.description ?? undefined,
+      discountType: coupon.discountType,
+      discountValue: coupon.discountValue,
+      minOrderInCents: coupon.minOrderInCents,
+      maxUsages: coupon.maxUsages,
+      perCustomerLimit: coupon.perCustomerLimit,
+      itemRestrictions: coupon.itemRestrictions as unknown as CouponItemRestrictions | null,
+      freeItem: coupon.freeItem as unknown as CouponFreeItem | null,
+      customerEligibility: coupon.customerEligibility as unknown as CouponCustomerEligibility | null,
+      startsAt: coupon.startsAt ? coupon.startsAt.toISOString() : null,
+      expiresAt: coupon.expiresAt ? coupon.expiresAt.toISOString() : null,
+    });
+  }
+
   // ─── Drafts (used by MCP tools, the magic composer, and the confirm endpoint) ──
 
   /**

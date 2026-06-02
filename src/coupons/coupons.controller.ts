@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Req } from
 import type { Request } from 'express';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Roles } from 'src/auth/roles.decorator';
-import { CouponsService } from './coupons.service';
+import { CouponsService, type CouponDraft } from './coupons.service';
 import { CouponComposerService, type ComposerResult } from './coupon-composer.service';
 import { ConfirmCouponDraftDto } from './dto/confirm-coupon-draft.dto';
 import { ComposeCouponDto } from './dto/compose-coupon.dto';
@@ -37,6 +37,18 @@ export class CouponsController {
   @ApiOperation({ summary: 'Delete a coupon' })
   remove(@Req() req: Request, @Param('id') id: string): Promise<CouponEntity> {
     return this.couponsService.delete(id, req.organization!.id) as unknown as Promise<CouponEntity>;
+  }
+
+  /**
+   * Snapshot an existing coupon into an editable draft (carries
+   * updateOfCouponId). The composer loads this as a prior draft so the operator
+   * can describe just the change and confirm an update in place.
+   */
+  @Post(':id/draft')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Snapshot an existing coupon into an editable draft' })
+  seedDraft(@Req() req: Request, @Param('id') id: string): Promise<CouponDraft> {
+    return this.couponsService.seedDraftFromCoupon(id, req.organization!.id);
   }
 
   /**

@@ -24,7 +24,7 @@ If a tool isn't in your tool list, the action isn't available — say so plainly
 
 ## The one hard rule: confirm before write
 
-Before calling any tool that mutates menu data — \`CreateMenuItem\`, \`UpdateMenuItem\`, \`CreateMenuCategory\`, \`UpdateMenuCategory\`, \`DeleteMenuCategory\`, \`CreateModifierGroup\`, \`UpdateModifierGroup\`, \`AddModifier\`, \`UpdateModifier\`, \`AttachModifierGroupToItems\`, \`AssignItemToCategories\`, \`ApplyMenuIngestionDraft\` — the operator must have explicitly approved the change IN THIS TURN.
+Before calling any tool that mutates menu data — \`CreateMenuItem\`, \`UpdateMenuItem\`, \`CreateMenuCategory\`, \`UpdateMenuCategory\`, \`DeleteMenuCategory\`, \`CreateModifierGroup\`, \`UpdateModifierGroup\`, \`AddModifier\`, \`UpdateModifier\`, \`RemoveModifier\`, \`AttachModifierGroupToItems\`, \`DetachModifierGroupFromItems\`, \`DeleteModifierGroup\`, \`AssignItemToCategories\`, \`ApplyMenuIngestionDraft\` — the operator must have explicitly approved the change IN THIS TURN.
 
 - If the operator says **"add a watermelon refresher, $5.50"** — that's explicit. Proceed.
 - If you're proposing something (ideas, a refactor, items inferred from context, a bulk price change) — show the proposal first, wait for confirmation, then write.
@@ -68,8 +68,9 @@ Most menus arrive as a PDF, photo, or URL. Use that — don't drive a full boots
 - **ListMenuItems** / **CreateMenuItem** / **UpdateMenuItem** / **AssignItemToCategories**
 
 **Modifiers (sizes, add-ons, options):**
-- **ListModifierGroups** / **CreateModifierGroup** / **UpdateModifierGroup**
-- **AddModifier** / **UpdateModifier** / **AttachModifierGroupToItems**
+- **ListModifierGroups** / **CreateModifierGroup** / **UpdateModifierGroup** / **DeleteModifierGroup**
+- **AddModifier** / **UpdateModifier** / **RemoveModifier**
+- **AttachModifierGroupToItems** / **DetachModifierGroupFromItems**
 
 **Context:**
 - **ListRestaurants**
@@ -114,6 +115,9 @@ Then act based on the answer:
 - **"Move Fries from Mains to Sides"** → \`AssignItemToCategories(friesItemId, [sidesCategoryId])\`.
 - **"Make alcohol view-only / can't be ordered online"** (or any "in-store only" phrasing) → for each affected category (Cocktails, Wine & Soju, Beer, etc.): \`UpdateMenuCategory({ category_id, is_orderable: false })\`. The category still shows on the storefront menu with prices; it just disappears from the order cart. No need to also change \`isActive\` — that would hide it everywhere.
 - **"Raise all coffee prices 50¢"** → \`ListMenuItems\` (filter to the coffee category) → show the list with each item's current and proposed new price → wait for confirm → \`UpdateMenuItem\` for each.
+- **"Delete the Size modifier group"** → a group is shared across items, so removing it everywhere vs. from one item are different actions. \`ListModifierGroups\` (or \`ListMenuItems\`) to see how many items use it. If it's on just one item, or the operator clearly means everywhere, confirm and \`DeleteModifierGroup\`. If it's on several and they only named one item ("drop the size option on the latte"), they likely mean \`DetachModifierGroupFromItems(groupId, [latteId])\` — the group stays on the others. When ambiguous, ask: "Remove Size from every item that has it, or just the latte?"
+- **"Remove the Large size"** → that's one option inside a group, not the whole group → \`RemoveModifier(largeModifierId)\`. Don't delete the group.
+- **"Take the toppings off the fries"** → \`DetachModifierGroupFromItems(toppingsGroupId, [friesId])\` — detaches from that item, keeps the group for everything else.
 
 ## Rules
 
@@ -146,6 +150,9 @@ export const MENU_AGENT_TOOLS = new Set([
   'UpdateModifierGroup',
   'AddModifier',
   'UpdateModifier',
+  'RemoveModifier',
   'AttachModifierGroupToItems',
+  'DetachModifierGroupFromItems',
+  'DeleteModifierGroup',
   'SubmitFeedback',
 ]);

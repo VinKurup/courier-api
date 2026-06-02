@@ -112,7 +112,7 @@ export class CouponComposerService {
     });
 
     const llmResponse = await this.callLLM(apiKey, systemPrompt, prompt);
-    const parsed = this.parseLLMResponse(llmResponse);
+    const parsed = this.parseLLMResponse(llmResponse, priorDraft);
 
     if ('error' in parsed) {
       return {
@@ -198,7 +198,7 @@ export class CouponComposerService {
     return content;
   }
 
-  private parseLLMResponse(raw: string): LLMSuccess | LLMError {
+  private parseLLMResponse(raw: string, priorDraft?: CouponDraft | null): LLMSuccess | LLMError {
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
@@ -237,15 +237,26 @@ export class CouponComposerService {
       };
     }
 
-    if (
-      typeof obj.discount_type !== 'string' ||
-      !['PERCENTAGE', 'FIXED_AMOUNT', 'BOGO'].includes(obj.discount_type) ||
-      typeof obj.discount_value !== 'number'
-    ) {
-      return {
-        error: 'I need a clearer discount. Try naming the % off or $ off.',
-        suggestions: ['20% off orders over $30', '$5 off any order'],
-      };
+    const hasValidDiscount =
+      typeof obj.discount_type === 'string' &&
+      ['PERCENTAGE', 'FIXED_AMOUNT', 'BOGO'].includes(obj.discount_type) &&
+      typeof obj.discount_value === 'number';
+
+    if (!hasValidDiscount) {
+      // Editing an existing coupon: the operator described a change ("limit 1
+      // per customer"), not a fresh discount. Carry the prior discount forward
+      // so the edit doesn't get rejected for lacking a % / $ the user never
+      // needed to restate. Only applies when a prior draft is in context — a
+      // genuinely new promo with no discount still gets the clarifying error.
+      if (priorDraft) {
+        obj.discount_type = priorDraft.discountType;
+        obj.discount_value = priorDraft.discountValue;
+      } else {
+        return {
+          error: 'I need a clearer discount. Try naming the % off or $ off.',
+          suggestions: ['20% off orders over $30', '$5 off any order'],
+        };
+      }
     }
 
     return obj as unknown as LLMSuccess;
