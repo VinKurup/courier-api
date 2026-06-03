@@ -170,6 +170,73 @@ export class MenuChangeSetService {
       await tx.menuItem.update({ where: { id: item.id }, data });
       return;
     }
+    if (op.type === 'createCategory') {
+      const restaurantId = a.restaurant_id as string;
+      const restaurant = await tx.restaurant.findFirst({ where: { id: restaurantId, organizationId } });
+      if (!restaurant) throw new NotFoundException(`Restaurant ${restaurantId} not found`);
+      const window = validateAvailabilityWindow(
+        a.available_from as string | null | undefined,
+        a.available_to as string | null | undefined,
+      );
+      const created = await tx.menuCategory.create({
+        data: {
+          restaurantId,
+          name: a.name as string,
+          description: (a.description as string) ?? null,
+          sortOrder: Number(a.sort_order) || 0,
+          imageUrl: (a.image_url as string) ?? null,
+          isOrderable: a.is_orderable === undefined ? true : (a.is_orderable as boolean),
+          availableFrom: window.availableFrom,
+          availableTo: window.availableTo,
+        },
+      });
+      if (op.tempId) idMap.set(op.tempId, created.id);
+      return;
+    }
+    if (op.type === 'updateCategory') {
+      const categoryId = this.resolveId(idMap, a.category_id as string);
+      const category = await tx.menuCategory.findFirst({
+        where: { id: categoryId, restaurant: { organizationId } },
+      });
+      if (!category) throw new NotFoundException(`Category ${categoryId} no longer exists`);
+      const data: Record<string, unknown> = {};
+      if (a.name !== undefined) data.name = a.name;
+      if (a.description !== undefined) data.description = a.description;
+      if (a.sort_order !== undefined) data.sortOrder = Number(a.sort_order);
+      if (a.image_url !== undefined) data.imageUrl = a.image_url;
+      if (a.is_active !== undefined) data.isActive = a.is_active;
+      if (a.is_orderable !== undefined) data.isOrderable = a.is_orderable;
+      if (a.available_from !== undefined || a.available_to !== undefined) {
+        const window = validateAvailabilityWindow(
+          a.available_from as string | null | undefined,
+          a.available_to as string | null | undefined,
+        );
+        data.availableFrom = window.availableFrom;
+        data.availableTo = window.availableTo;
+      }
+      await tx.menuCategory.update({ where: { id: category.id }, data });
+      return;
+    }
+    if (op.type === 'deleteCategory') {
+      const categoryId = this.resolveId(idMap, a.category_id as string);
+      const category = await tx.menuCategory.findFirst({
+        where: { id: categoryId, restaurant: { organizationId } },
+      });
+      if (!category) throw new NotFoundException(`Category ${categoryId} no longer exists`);
+      await tx.menuCategory.delete({ where: { id: category.id } });
+      return;
+    }
+    if (op.type === 'assignItemToCategories') {
+      const itemId = this.resolveId(idMap, a.item_id as string);
+      const categoryIds = ((a.category_ids as string[]) ?? []).map((id) => this.resolveId(idMap, id));
+      const item = await tx.menuItem.findFirst({ where: { id: itemId, organizationId } });
+      if (!item) throw new NotFoundException(`Item ${itemId} no longer exists`);
+      await tx.menuCategoryItem.deleteMany({ where: { itemId: item.id } });
+      for (let i = 0; i < categoryIds.length; i++) {
+        await tx.menuCategoryItem.create({ data: { categoryId: categoryIds[i], itemId: item.id, sortOrder: i } });
+      }
+      return;
+    }
     throw new Error(`Unhandled menu change op type: ${(op as MenuChangeOp).type}`);
   }
 }
