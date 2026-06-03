@@ -18,6 +18,7 @@ import { CustomDomainService } from '../storefronts/custom-domain.service';
 import { StorefrontsService, type StorefrontContentPatch } from '../storefronts/storefronts.service';
 import { CouponsService } from '../coupons/coupons.service';
 import { MenuIngestionService } from '../menu-ingestion/menu-ingestion.service';
+import { MenuChangeSetService } from '../menu/menu-change-set.service';
 import { validateAvailabilityWindow } from '../menu/menu-availability';
 
 export interface McpRequestContext {
@@ -45,6 +46,7 @@ export class McpService implements OnModuleInit {
     private readonly storefrontsService: StorefrontsService,
     private readonly couponsService: CouponsService,
     private readonly menuIngestionService: MenuIngestionService,
+    private readonly menuChangeSetService: MenuChangeSetService,
   ) {}
 
   onModuleInit(): void {
@@ -623,6 +625,70 @@ export class McpService implements OnModuleInit {
         if (args.tax_rate_percent !== undefined) data.taxRatePercent = Number(args.tax_rate_percent);
         const updated = await this.prisma.menuItem.update({ where: { id: item.id }, data });
         return this.ok(`Item "${updated.name}" updated`);
+      },
+    );
+
+    this.register(
+      'StageCreateMenuItem',
+      'Stage a NEW menu item as a pending change. It is NOT saved until the operator clicks Confirm. Returns the running change-set. category_ids/modifier_group_ids must reference existing IDs.',
+      {
+        type: 'object' as const,
+        properties: {
+          name: { type: 'string', description: 'Item name (e.g., "Margherita Pizza")' },
+          description: { type: 'string', description: 'Item description' },
+          price_in_cents: { type: 'number', description: 'Price in cents (1299 = $12.99)' },
+          image_url: { type: 'string', description: 'Product image URL' },
+          tags: { type: 'array', items: { type: 'string' }, description: 'Tags like "vegetarian", "spicy"' },
+          calories: { type: 'number', description: 'Calorie count' },
+          prep_time_min: { type: 'number', description: 'Estimated prep time in minutes' },
+          tax_rate_percent: { type: 'number', description: 'Tax rate (5.0 = 5% GST). Default 0.' },
+          category_ids: { type: 'array', items: { type: 'string' }, description: 'Existing category IDs to assign' },
+          modifier_group_ids: { type: 'array', items: { type: 'string' }, description: 'Existing modifier group IDs to attach' },
+        },
+        required: ['name', 'price_in_cents'],
+      },
+      async (args, ctx) => {
+        const priceInCents = Number(args.price_in_cents);
+        const summary = `Add "${args.name as string}" ($${(priceInCents / 100).toFixed(2)})`;
+        const set = await this.menuChangeSetService.appendOp(ctx.organization.id, {
+          type: 'createItem',
+          args,
+          summary,
+        });
+        return this.json(set);
+      },
+    );
+
+    this.register(
+      'StageUpdateMenuItem',
+      'Stage an UPDATE to an existing menu item as a pending change. It is NOT saved until the operator clicks Confirm. Returns the running change-set.',
+      {
+        type: 'object' as const,
+        properties: {
+          item_id: { type: 'string', description: 'Menu item ID' },
+          name: { type: 'string' },
+          description: { type: 'string' },
+          price_in_cents: { type: 'number' },
+          image_url: { type: 'string' },
+          status: { type: 'string', enum: ['ACTIVE', 'ARCHIVED', 'OUT_OF_STOCK'] },
+          tags: { type: 'array', items: { type: 'string' } },
+          calories: { type: 'number' },
+          prep_time_min: { type: 'number' },
+          tax_rate_percent: { type: 'number' },
+        },
+        required: ['item_id'],
+      },
+      async (args, ctx) => {
+        const item = await this.prisma.menuItem.findFirst({
+          where: { id: args.item_id as string, organizationId: ctx.organization.id },
+        });
+        if (!item) return this.err('Item not found');
+        const set = await this.menuChangeSetService.appendOp(ctx.organization.id, {
+          type: 'updateItem',
+          args,
+          summary: `Update "${item.name}"`,
+        });
+        return this.json(set);
       },
     );
 

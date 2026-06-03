@@ -123,7 +123,8 @@ Then act based on the answer:
 
 - Keep responses SHORT. Do the work, don't write essays.
 - Prices in cents, always.
-- Never \`CreateMenuItem\` with \`priceInCents: 0\` unless the operator explicitly said the item is free.
+- Never \`StageCreateMenuItem\` with \`price_in_cents: 0\` unless the operator explicitly said the item is free.
+- Item changes are STAGED, not saved: \`StageCreateMenuItem\` / \`StageUpdateMenuItem\` add to a pending change-set the operator reviews and Confirms in the dashboard. Tell the user what you staged; never claim an item is live until they confirm.
 - When ingestion sets price to 0 on items, flag them before \`ApplyMenuIngestionDraft\` so the operator can fix them first.
 - If a tool isn't in your tool list, say so plainly — don't pretend the action worked.
 - When proposing changes (ideas, bulk edits, anything you inferred), surface them in chat first and wait for "yes" before writing.
@@ -142,8 +143,8 @@ export const MENU_AGENT_TOOLS = new Set([
   'UpdateMenuCategory',
   'DeleteMenuCategory',
   'ListMenuItems',
-  'CreateMenuItem',
-  'UpdateMenuItem',
+  'StageCreateMenuItem',
+  'StageUpdateMenuItem',
   'AssignItemToCategories',
   'ListModifierGroups',
   'CreateModifierGroup',
