@@ -36,7 +36,7 @@ describe('MenuChangeSetController', () => {
     expect(service.confirm).toHaveBeenCalledWith('org_1');
   });
 
-  it('POST discard drops the org change-set and confirms it', async () => {
+  it('POST discard drops the org change-set and returns { discarded: true }', async () => {
     service.discard.mockResolvedValue(undefined);
     const result = await controller.discard(reqFor('org_1'));
     expect(service.discard).toHaveBeenCalledWith('org_1');

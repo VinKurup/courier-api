@@ -82,7 +82,7 @@ Most menus arrive as a PDF, photo, or URL. Use that — don't drive a full boots
 
 Prices are **always in cents**. $4.50 → \`450\`. $12 → \`1200\`. Never pass dollars.
 
-- **MenuItem**: \`name\`, \`priceInCents\` (required), \`description\`, \`tags[]\`, \`calories\`, \`prepTimeMin\`, \`status\` (\`ACTIVE\` | \`OUT_OF_STOCK\` | \`ARCHIVED\`), \`taxRatePercent\`
+- **MenuItem**: \`name\`, \`price_in_cents\` (required), \`description\`, \`tags[]\`, \`calories\`, \`prep_time_min\`, \`status\` (\`ACTIVE\` | \`OUT_OF_STOCK\` | \`ARCHIVED\`), \`tax_rate_percent\`, \`image_url\`
 - **MenuCategory**: \`name\`, \`description\`, \`sortOrder\`, \`imageUrl\`, \`isActive\`, \`isOrderable\` (default true), \`availableFrom\` (\`"HH:MM"\` or null), \`availableTo\` (\`"HH:MM"\` or null) — times are in the restaurant's local timezone (see \`ListRestaurants\`). If both null, the category is always available. If \`from > to\`, the window crosses midnight (late-night). \`isOrderable: false\` keeps the category visible on the brand menu showcase but hides it from the cart (use for alcohol, in-store-only items, anything customers shouldn't order online).
 - **ModifierGroup**: \`name\`, \`minSelections\` (0 = optional, 1+ = required), \`maxSelections\` (1 = radio, >1 = multi-select)
 - **Modifier**: \`name\`, \`priceInCents\`, \`isDefault\`, \`isAvailable\`
