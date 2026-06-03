@@ -10,7 +10,7 @@ function makeCacheMock() {
     store,
     get: vi.fn(async (k: string) => store.get(k) ?? undefined),
     set: vi.fn(async (k: string, v: unknown) => {
-      store.set(k, v);
+      store.set(k, JSON.parse(JSON.stringify(v))); // serialize like Redis/Keyv does
     }),
     del: vi.fn(async (k: string) => {
       store.delete(k);
