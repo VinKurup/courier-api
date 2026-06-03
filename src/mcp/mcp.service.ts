@@ -1210,18 +1210,56 @@ export class McpService implements OnModuleInit {
 
     this.register(
       'ListModifierGroups',
-      'List all modifier groups for the organization with their modifiers.',
+      'List modifier groups (summary: name, selection rules, modifier count). Call GetModifierGroup(modifier_group_id) for the full modifier list.',
       {
         type: 'object' as const,
-        properties: {},
+        properties: {
+          limit: { type: 'number', description: 'Max groups to return (default 200)' },
+        },
       },
-      async (_args, ctx) => {
-        const groups = await this.prisma.modifierGroup.findMany({
+      async (args, ctx) => {
+        const take = Number(args.limit) || 200;
+        const rows = await this.prisma.modifierGroup.findMany({
           where: { organizationId: ctx.organization.id },
-          include: { modifiers: { orderBy: { sortOrder: 'asc' } } },
+          select: {
+            id: true,
+            name: true,
+            description: true,
+            minSelections: true,
+            maxSelections: true,
+            _count: { select: { modifiers: true } },
+          },
           orderBy: { name: 'asc' },
+          take: take + 1,
         });
-        return this.json(groups);
+        const truncated = rows.length > take;
+        const groups = (truncated ? rows.slice(0, take) : rows).map((g) => ({
+          id: g.id,
+          name: g.name,
+          description: g.description,
+          minSelections: g.minSelections,
+          maxSelections: g.maxSelections,
+          modifierCount: g._count.modifiers,
+        }));
+        return this.json({ groups, count: groups.length, truncated });
+      },
+    );
+
+    this.register(
+      'GetModifierGroup',
+      'Get one modifier group with all its modifiers (name, price, default/availability).',
+      {
+        type: 'object' as const,
+        properties: { modifier_group_id: { type: 'string', description: 'Modifier group ID' } },
+        required: ['modifier_group_id'],
+      },
+      async (args, ctx) => {
+        const group = await this.prisma.modifierGroup.findFirst({
+          where: { id: args.modifier_group_id as string, organizationId: ctx.organization.id },
+          include: { modifiers: { orderBy: { sortOrder: 'asc' } } },
+        });
+        if (!group) return this.err('Modifier group not found');
+        return this.json(group);
       },
     );
 
