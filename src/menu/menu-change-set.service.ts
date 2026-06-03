@@ -16,7 +16,15 @@ export type MenuChangeOpType =
   | 'createCategory'
   | 'updateCategory'
   | 'deleteCategory'
-  | 'assignItemToCategories';
+  | 'assignItemToCategories'
+  | 'createModifierGroup'
+  | 'updateModifierGroup'
+  | 'deleteModifierGroup'
+  | 'addModifier'
+  | 'updateModifier'
+  | 'removeModifier'
+  | 'attachModifierGroupToItems'
+  | 'detachModifierGroupFromItems';
 
 export interface MenuChangeOp {
   opId: string;
@@ -235,6 +243,96 @@ export class MenuChangeSetService {
       for (let i = 0; i < categoryIds.length; i++) {
         await tx.menuCategoryItem.create({ data: { categoryId: categoryIds[i], itemId: item.id, sortOrder: i } });
       }
+      return;
+    }
+    if (op.type === 'createModifierGroup') {
+      const modifiers = (a.modifiers as Array<{ name: string; price_in_cents?: number; is_default?: boolean }>) ?? [];
+      const itemIds = ((a.item_ids as string[]) ?? []).map((id) => this.resolveId(idMap, id));
+      const created = await tx.modifierGroup.create({
+        data: {
+          organizationId,
+          name: a.name as string,
+          description: (a.description as string) ?? null,
+          minSelections: Number(a.min_selections) || 0,
+          maxSelections: Number(a.max_selections) || 1,
+          modifiers: { create: modifiers.map((m, i) => ({ name: m.name, priceInCents: Number(m.price_in_cents) || 0, isDefault: m.is_default ?? false, sortOrder: i })) },
+          items: { create: itemIds.map((id, i) => ({ itemId: id, sortOrder: i })) },
+        },
+      });
+      if (op.tempId) idMap.set(op.tempId, created.id);
+      return;
+    }
+    if (op.type === 'updateModifierGroup') {
+      const groupId = this.resolveId(idMap, a.group_id as string);
+      const group = await tx.modifierGroup.findFirst({ where: { id: groupId, organizationId } });
+      if (!group) throw new NotFoundException(`Modifier group ${groupId} no longer exists`);
+      const data: Record<string, unknown> = {};
+      if (a.name !== undefined) data.name = a.name;
+      if (a.description !== undefined) data.description = a.description;
+      if (a.min_selections !== undefined) data.minSelections = Number(a.min_selections);
+      if (a.max_selections !== undefined) data.maxSelections = Number(a.max_selections);
+      await tx.modifierGroup.update({ where: { id: group.id }, data });
+      return;
+    }
+    if (op.type === 'deleteModifierGroup') {
+      const groupId = this.resolveId(idMap, a.group_id as string);
+      const group = await tx.modifierGroup.findFirst({ where: { id: groupId, organizationId } });
+      if (!group) throw new NotFoundException(`Modifier group ${groupId} no longer exists`);
+      await tx.modifierGroup.delete({ where: { id: group.id } });
+      return;
+    }
+    if (op.type === 'addModifier') {
+      const groupId = this.resolveId(idMap, a.group_id as string);
+      const group = await tx.modifierGroup.findFirst({ where: { id: groupId, organizationId } });
+      if (!group) throw new NotFoundException(`Modifier group ${groupId} no longer exists`);
+      const maxSort = await tx.modifier.aggregate({ where: { groupId: group.id }, _max: { sortOrder: true } });
+      await tx.modifier.create({
+        data: {
+          groupId: group.id,
+          name: a.name as string,
+          priceInCents: Number(a.price_in_cents) || 0,
+          isDefault: (a.is_default as boolean) ?? false,
+          sortOrder: (maxSort._max.sortOrder ?? -1) + 1,
+        },
+      });
+      return;
+    }
+    if (op.type === 'updateModifier') {
+      const modifierId = this.resolveId(idMap, a.modifier_id as string);
+      const modifier = await tx.modifier.findFirst({ where: { id: modifierId, group: { organizationId } } });
+      if (!modifier) throw new NotFoundException(`Modifier ${modifierId} no longer exists`);
+      const data: Record<string, unknown> = {};
+      if (a.name !== undefined) data.name = a.name;
+      if (a.price_in_cents !== undefined) data.priceInCents = Number(a.price_in_cents);
+      if (a.is_default !== undefined) data.isDefault = a.is_default;
+      if (a.is_available !== undefined) data.isAvailable = a.is_available;
+      await tx.modifier.update({ where: { id: modifier.id }, data });
+      return;
+    }
+    if (op.type === 'removeModifier') {
+      const modifierId = this.resolveId(idMap, a.modifier_id as string);
+      const modifier = await tx.modifier.findFirst({ where: { id: modifierId, group: { organizationId } } });
+      if (!modifier) throw new NotFoundException(`Modifier ${modifierId} no longer exists`);
+      await tx.modifier.delete({ where: { id: modifier.id } });
+      return;
+    }
+    if (op.type === 'attachModifierGroupToItems') {
+      const groupId = this.resolveId(idMap, a.group_id as string);
+      const group = await tx.modifierGroup.findFirst({ where: { id: groupId, organizationId } });
+      if (!group) throw new NotFoundException(`Modifier group ${groupId} no longer exists`);
+      const itemIds = ((a.item_ids as string[]) ?? []).map((id) => this.resolveId(idMap, id));
+      for (const itemId of itemIds) {
+        const exists = await tx.menuItemModifierGroup.findUnique({ where: { itemId_groupId: { itemId, groupId: group.id } } });
+        if (!exists) await tx.menuItemModifierGroup.create({ data: { itemId, groupId: group.id, sortOrder: 0 } });
+      }
+      return;
+    }
+    if (op.type === 'detachModifierGroupFromItems') {
+      const groupId = this.resolveId(idMap, a.group_id as string);
+      const group = await tx.modifierGroup.findFirst({ where: { id: groupId, organizationId } });
+      if (!group) throw new NotFoundException(`Modifier group ${groupId} no longer exists`);
+      const itemIds = ((a.item_ids as string[]) ?? []).map((id) => this.resolveId(idMap, id));
+      await tx.menuItemModifierGroup.deleteMany({ where: { groupId: group.id, itemId: { in: itemIds } } });
       return;
     }
     throw new Error(`Unhandled menu change op type: ${(op as MenuChangeOp).type}`);
