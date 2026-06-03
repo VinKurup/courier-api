@@ -13,6 +13,8 @@ function buildService() {
     menuItem: { findFirst: vi.fn() },
     menuCategory: { findFirst: vi.fn() },
     restaurant: { findFirst: vi.fn() },
+    modifierGroup: { findFirst: vi.fn() },
+    modifier: { findFirst: vi.fn() },
   };
   const changeSet = {
     appendOp: vi.fn(async (_org: string, op: unknown) => ({ changeSetId: 'cs_1', ops: [op] })),
@@ -111,6 +113,30 @@ describe('menu staging tools', () => {
     h.prisma.menuItem.findFirst.mockResolvedValue({ id: 'item_1', name: 'X' });
     const handler = h.handlers.get('StageAssignItemToCategories')!;
     const res = await handler({ item_id: 'item_1', category_ids: ['tmp_missing'] }, ctx);
+    expect(res.isError).toBe(true);
+    expect(h.changeSet.appendOp).not.toHaveBeenCalled();
+  });
+
+  it('MENU_AGENT_TOOLS exposes staged modifier tools, not direct writers', () => {
+    for (const t of ['StageCreateModifierGroup','StageUpdateModifierGroup','StageDeleteModifierGroup','StageAddModifier','StageUpdateModifier','StageRemoveModifier','StageAttachModifierGroupToItems','StageDetachModifierGroupFromItems']) {
+      expect(MENU_AGENT_TOOLS.has(t)).toBe(true);
+    }
+    for (const t of ['CreateModifierGroup','UpdateModifierGroup','DeleteModifierGroup','AddModifier','UpdateModifier','RemoveModifier','AttachModifierGroupToItems','DetachModifierGroupFromItems']) {
+      expect(MENU_AGENT_TOOLS.has(t)).toBe(false);
+    }
+  });
+
+  it('StageCreateModifierGroup mints a tempId and stages createModifierGroup', async () => {
+    const handler = h.handlers.get('StageCreateModifierGroup')!;
+    const res = await handler({ name: 'Size' }, ctx);
+    expect(h.changeSet.appendOp).toHaveBeenCalledWith('org_1', expect.objectContaining({ type: 'createModifierGroup', tempId: 'tmp_new' }));
+    expect(JSON.parse((res.content[0] as { text: string }).text)).toMatchObject({ tempId: 'tmp_new' });
+  });
+
+  it('StageAttachModifierGroupToItems rejects an unknown temp group ref', async () => {
+    h.changeSet.unresolvedTempRefs.mockReturnValue(['tmp_badgrp']);
+    const handler = h.handlers.get('StageAttachModifierGroupToItems')!;
+    const res = await handler({ group_id: 'tmp_badgrp', item_ids: ['item_1'] }, ctx);
     expect(res.isError).toBe(true);
     expect(h.changeSet.appendOp).not.toHaveBeenCalled();
   });

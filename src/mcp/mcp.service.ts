@@ -860,6 +860,273 @@ export class McpService implements OnModuleInit {
     );
 
     this.register(
+      'StageCreateModifierGroup',
+      'Stage a NEW modifier group (e.g., "Size", "Toppings") with its modifiers as a pending change (not saved until Confirm). Returns a tempId you can pass to StageAttachModifierGroupToItems or as a modifier_group_id.',
+      {
+        type: 'object' as const,
+        properties: {
+          name: { type: 'string', description: 'Group name (e.g., "Pizza Size")' },
+          description: { type: 'string', description: 'Optional description' },
+          min_selections: { type: 'number', description: '0 = optional, 1 = must pick at least one. Default 0.' },
+          max_selections: { type: 'number', description: '1 = radio/single choice, >1 = multi-select. Default 1.' },
+          modifiers: {
+            type: 'array',
+            description: 'Modifiers to create with this group',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string', description: 'Modifier name (e.g., "Large")' },
+                price_in_cents: { type: 'number', description: 'Additional cost in cents. 0 = no upcharge.' },
+                is_default: { type: 'boolean', description: 'Pre-selected by default?' },
+              },
+              required: ['name'],
+            },
+          },
+          item_ids: { type: 'array', items: { type: 'string' }, description: 'Menu item IDs to attach this group to' },
+        },
+        required: ['name'],
+      },
+      async (args, ctx) => {
+        const active = await this.menuChangeSetService.getActive(ctx.organization.id);
+        const itemIds = (args.item_ids as string[]) ?? [];
+        const badItems = this.menuChangeSetService.unresolvedTempRefs(active, itemIds, 'createItem');
+        if (badItems.length) return this.err(`Unknown staged item ref(s): ${badItems.join(', ')}. Stage the item first.`);
+        const tempId = this.menuChangeSetService.newTempId();
+        const set = await this.menuChangeSetService.appendOp(ctx.organization.id, {
+          type: 'createModifierGroup',
+          args,
+          summary: `Add modifier group "${args.name as string}"`,
+          tempId,
+        });
+        return this.json({ tempId, set });
+      },
+    );
+
+    this.register(
+      'StageUpdateModifierGroup',
+      'Stage an UPDATE to a modifier group (not saved until Confirm). group_id may be a real id or a tempId from StageCreateModifierGroup.',
+      {
+        type: 'object' as const,
+        properties: {
+          group_id: { type: 'string', description: 'Modifier group ID' },
+          name: { type: 'string' },
+          description: { type: 'string' },
+          min_selections: { type: 'number' },
+          max_selections: { type: 'number' },
+        },
+        required: ['group_id'],
+      },
+      async (args, ctx) => {
+        const groupId = args.group_id as string;
+        let name = groupId;
+        if (!groupId.startsWith('tmp_')) {
+          const group = await this.prisma.modifierGroup.findFirst({
+            where: { id: groupId, organizationId: ctx.organization.id },
+          });
+          if (!group) return this.err('Modifier group not found');
+          name = group.name;
+        }
+        const set = await this.menuChangeSetService.appendOp(ctx.organization.id, {
+          type: 'updateModifierGroup',
+          args,
+          summary: `Update modifier group "${name}"`,
+        });
+        return this.json(set);
+      },
+    );
+
+    this.register(
+      'StageDeleteModifierGroup',
+      'Stage a DELETE of a modifier group (not saved until Confirm). group_id may be a real id or a tempId from StageCreateModifierGroup.',
+      {
+        type: 'object' as const,
+        properties: {
+          group_id: { type: 'string', description: 'Modifier group ID to delete' },
+        },
+        required: ['group_id'],
+      },
+      async (args, ctx) => {
+        const groupId = args.group_id as string;
+        let name = groupId;
+        if (!groupId.startsWith('tmp_')) {
+          const group = await this.prisma.modifierGroup.findFirst({
+            where: { id: groupId, organizationId: ctx.organization.id },
+          });
+          if (!group) return this.err('Modifier group not found');
+          name = group.name;
+        }
+        const set = await this.menuChangeSetService.appendOp(ctx.organization.id, {
+          type: 'deleteModifierGroup',
+          args,
+          summary: `Delete modifier group "${name}"`,
+        });
+        return this.json(set);
+      },
+    );
+
+    this.register(
+      'StageAddModifier',
+      'Stage adding a modifier option to an existing or staged group (not saved until Confirm).',
+      {
+        type: 'object' as const,
+        properties: {
+          group_id: { type: 'string', description: 'Modifier group ID' },
+          name: { type: 'string', description: 'Modifier name (e.g., "Extra Cheese")' },
+          price_in_cents: { type: 'number', description: 'Additional cost in cents. Default 0.' },
+          is_default: { type: 'boolean', description: 'Pre-selected? Default false.' },
+        },
+        required: ['group_id', 'name'],
+      },
+      async (args, ctx) => {
+        const groupId = args.group_id as string;
+        if (groupId.startsWith('tmp_')) {
+          const active = await this.menuChangeSetService.getActive(ctx.organization.id);
+          const bad = this.menuChangeSetService.unresolvedTempRefs(active, [groupId], 'createModifierGroup');
+          if (bad.length) return this.err(`Unknown staged modifier group ref: ${bad.join(', ')}. Stage the group first.`);
+        } else {
+          const group = await this.prisma.modifierGroup.findFirst({
+            where: { id: groupId, organizationId: ctx.organization.id },
+          });
+          if (!group) return this.err('Modifier group not found');
+        }
+        const set = await this.menuChangeSetService.appendOp(ctx.organization.id, {
+          type: 'addModifier',
+          args,
+          summary: `Add modifier "${args.name as string}"`,
+        });
+        return this.json(set);
+      },
+    );
+
+    this.register(
+      'StageUpdateModifier',
+      'Stage an UPDATE to a modifier option (not saved until Confirm). modifier_id must be a real id (modifiers do not get temp ids).',
+      {
+        type: 'object' as const,
+        properties: {
+          modifier_id: { type: 'string', description: 'Modifier ID' },
+          name: { type: 'string' },
+          price_in_cents: { type: 'number' },
+          is_default: { type: 'boolean' },
+          is_available: { type: 'boolean', description: 'Set to false to mark temporarily unavailable' },
+        },
+        required: ['modifier_id'],
+      },
+      async (args, ctx) => {
+        const modifier = await this.prisma.modifier.findFirst({
+          where: { id: args.modifier_id as string, group: { organizationId: ctx.organization.id } },
+        });
+        if (!modifier) return this.err('Modifier not found');
+        const set = await this.menuChangeSetService.appendOp(ctx.organization.id, {
+          type: 'updateModifier',
+          args,
+          summary: `Update modifier "${modifier.name}"`,
+        });
+        return this.json(set);
+      },
+    );
+
+    this.register(
+      'StageRemoveModifier',
+      'Stage a DELETE of a modifier option (not saved until Confirm). modifier_id must be a real id.',
+      {
+        type: 'object' as const,
+        properties: {
+          modifier_id: { type: 'string', description: 'Modifier ID to delete' },
+        },
+        required: ['modifier_id'],
+      },
+      async (args, ctx) => {
+        const modifier = await this.prisma.modifier.findFirst({
+          where: { id: args.modifier_id as string, group: { organizationId: ctx.organization.id } },
+        });
+        if (!modifier) return this.err('Modifier not found');
+        const set = await this.menuChangeSetService.appendOp(ctx.organization.id, {
+          type: 'removeModifier',
+          args,
+          summary: `Remove modifier "${modifier.name}"`,
+        });
+        return this.json(set);
+      },
+    );
+
+    this.register(
+      'StageAttachModifierGroupToItems',
+      'Stage attaching a modifier group to one or more menu items (not saved until Confirm). group_id and item_ids may be real ids or tempIds from staged create tools.',
+      {
+        type: 'object' as const,
+        properties: {
+          group_id: { type: 'string', description: 'Modifier group ID' },
+          item_ids: { type: 'array', items: { type: 'string' }, description: 'Menu item IDs to attach to' },
+        },
+        required: ['group_id', 'item_ids'],
+      },
+      async (args, ctx) => {
+        const groupId = args.group_id as string;
+        const itemIds = (args.item_ids as string[]) ?? [];
+        const active = await this.menuChangeSetService.getActive(ctx.organization.id);
+        if (groupId.startsWith('tmp_')) {
+          const bad = this.menuChangeSetService.unresolvedTempRefs(active, [groupId], 'createModifierGroup');
+          if (bad.length) return this.err(`Unknown staged modifier group ref: ${bad.join(', ')}. Stage the group first.`);
+        }
+        const badItems = this.menuChangeSetService.unresolvedTempRefs(active, itemIds.filter((id) => id.startsWith('tmp_')), 'createItem');
+        if (badItems.length) return this.err(`Unknown staged item ref(s): ${badItems.join(', ')}. Stage the item first.`);
+        let groupName = groupId;
+        if (!groupId.startsWith('tmp_')) {
+          const group = await this.prisma.modifierGroup.findFirst({
+            where: { id: groupId, organizationId: ctx.organization.id },
+          });
+          if (!group) return this.err('Modifier group not found');
+          groupName = group.name;
+        }
+        const set = await this.menuChangeSetService.appendOp(ctx.organization.id, {
+          type: 'attachModifierGroupToItems',
+          args,
+          summary: `Attach "${groupName}" <-> ${itemIds.length} item${itemIds.length === 1 ? '' : 's'}`,
+        });
+        return this.json(set);
+      },
+    );
+
+    this.register(
+      'StageDetachModifierGroupFromItems',
+      'Stage removing a modifier group from specific menu items (not saved until Confirm). The group itself and its other attachments are kept.',
+      {
+        type: 'object' as const,
+        properties: {
+          group_id: { type: 'string', description: 'Modifier group ID' },
+          item_ids: { type: 'array', items: { type: 'string' }, description: 'Menu item IDs to detach from' },
+        },
+        required: ['group_id', 'item_ids'],
+      },
+      async (args, ctx) => {
+        const groupId = args.group_id as string;
+        const itemIds = (args.item_ids as string[]) ?? [];
+        const active = await this.menuChangeSetService.getActive(ctx.organization.id);
+        if (groupId.startsWith('tmp_')) {
+          const bad = this.menuChangeSetService.unresolvedTempRefs(active, [groupId], 'createModifierGroup');
+          if (bad.length) return this.err(`Unknown staged modifier group ref: ${bad.join(', ')}. Stage the group first.`);
+        }
+        const badItems = this.menuChangeSetService.unresolvedTempRefs(active, itemIds.filter((id) => id.startsWith('tmp_')), 'createItem');
+        if (badItems.length) return this.err(`Unknown staged item ref(s): ${badItems.join(', ')}. Stage the item first.`);
+        let groupName = groupId;
+        if (!groupId.startsWith('tmp_')) {
+          const group = await this.prisma.modifierGroup.findFirst({
+            where: { id: groupId, organizationId: ctx.organization.id },
+          });
+          if (!group) return this.err('Modifier group not found');
+          groupName = group.name;
+        }
+        const set = await this.menuChangeSetService.appendOp(ctx.organization.id, {
+          type: 'detachModifierGroupFromItems',
+          args,
+          summary: `Detach "${groupName}" <-> ${itemIds.length} item${itemIds.length === 1 ? '' : 's'}`,
+        });
+        return this.json(set);
+      },
+    );
+
+    this.register(
       'AssignItemToCategories',
       'Set which categories a menu item belongs to. Replaces existing assignments.',
       {
