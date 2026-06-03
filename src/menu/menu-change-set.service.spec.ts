@@ -79,3 +79,82 @@ describe('MenuChangeSetService — cache CRUD', () => {
     expect(await service.getActive('org_1')).toBeNull();
   });
 });
+
+describe('MenuChangeSetService — confirm', () => {
+  let service: MenuChangeSetService;
+  let cache: ReturnType<typeof makeCacheMock>;
+  let prisma: ReturnType<typeof makePrismaMock>;
+
+  beforeEach(async () => {
+    cache = makeCacheMock();
+    prisma = makePrismaMock();
+    // Function-form transaction: run the callback with the prisma mock as `tx`.
+    prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => cb(prisma));
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        MenuChangeSetService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: CACHE_MANAGER, useValue: cache },
+      ],
+    }).compile();
+    service = moduleRef.get(MenuChangeSetService);
+  });
+
+  it('throws when there is nothing to confirm', async () => {
+    await expect(service.confirm('org_1')).rejects.toThrow('No pending menu changes');
+  });
+
+  it('applies a createItem op and clears the set', async () => {
+    prisma.menuItem.create.mockResolvedValue({ id: 'item_1' });
+    await service.appendOp('org_1', {
+      type: 'createItem',
+      args: { name: 'Margherita Pizza', price_in_cents: 1400, category_ids: ['cat_1'] },
+      summary: 'Add "Margherita Pizza" ($14.00)',
+    });
+
+    const result = await service.confirm('org_1');
+
+    expect(result).toEqual({ applied: 1 });
+    expect(prisma.menuItem.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        organizationId: 'org_1',
+        name: 'Margherita Pizza',
+        priceInCents: 1400,
+        categories: { create: [{ categoryId: 'cat_1', sortOrder: 0 }] },
+      }),
+    });
+    expect(await service.getActive('org_1')).toBeNull();
+  });
+
+  it('applies an updateItem op (org-scoped lookup + mapped fields)', async () => {
+    prisma.menuItem.findFirst.mockResolvedValue({ id: 'item_9', name: 'Old' });
+    prisma.menuItem.update.mockResolvedValue({ id: 'item_9', name: 'New' });
+    await service.appendOp('org_1', {
+      type: 'updateItem',
+      args: { item_id: 'item_9', name: 'New', price_in_cents: 999 },
+      summary: 'Update "Old"',
+    });
+
+    await service.confirm('org_1');
+
+    expect(prisma.menuItem.findFirst).toHaveBeenCalledWith({
+      where: { id: 'item_9', organizationId: 'org_1' },
+    });
+    expect(prisma.menuItem.update).toHaveBeenCalledWith({
+      where: { id: 'item_9' },
+      data: { name: 'New', priceInCents: 999 },
+    });
+  });
+
+  it('rejects (rolls back) when an updateItem target no longer exists', async () => {
+    prisma.menuItem.findFirst.mockResolvedValue(null);
+    await service.appendOp('org_1', {
+      type: 'updateItem',
+      args: { item_id: 'gone', name: 'X' },
+      summary: 'Update gone',
+    });
+    await expect(service.confirm('org_1')).rejects.toThrow('no longer exists');
+    // Set is preserved on failure so the operator can retry/discard.
+    expect(await service.getActive('org_1')).not.toBeNull();
+  });
+});
