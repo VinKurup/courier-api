@@ -630,7 +630,7 @@ export class McpService implements OnModuleInit {
 
     this.register(
       'StageCreateMenuItem',
-      'Stage a NEW menu item as a pending change. It is NOT saved until the operator clicks Confirm. Returns the running change-set. category_ids/modifier_group_ids must reference existing IDs.',
+      'Stage a NEW menu item as a pending change. It is NOT saved until the operator clicks Confirm. Returns the running change-set. category_ids/modifier_group_ids must reference existing IDs. Returns a tempId you can pass to later staged tools (e.g. category_ids on StageCreateMenuItem, or StageAssignItemToCategories).',
       {
         type: 'object' as const,
         properties: {
@@ -650,12 +650,14 @@ export class McpService implements OnModuleInit {
       async (args, ctx) => {
         const priceInCents = Number(args.price_in_cents);
         const summary = `Add "${args.name as string}" ($${(priceInCents / 100).toFixed(2)})`;
+        const tempId = this.menuChangeSetService.newTempId();
         const set = await this.menuChangeSetService.appendOp(ctx.organization.id, {
           type: 'createItem',
           args,
           summary,
+          tempId,
         });
-        return this.json(set);
+        return this.json({ tempId, set });
       },
     );
 
@@ -687,6 +689,171 @@ export class McpService implements OnModuleInit {
           type: 'updateItem',
           args,
           summary: `Update "${item.name}"`,
+        });
+        return this.json(set);
+      },
+    );
+
+    this.register(
+      'StageCreateMenuCategory',
+      'Stage a NEW menu category as a pending change (not saved until Confirm). Returns a tempId you can pass as a category_id to staged item tools.',
+      {
+        type: 'object' as const,
+        properties: {
+          restaurant_id: { type: 'string', description: 'Restaurant ID' },
+          name: { type: 'string', description: 'Category name (e.g., "Appetizers")' },
+          description: { type: 'string', description: 'Optional description' },
+          sort_order: { type: 'number', description: 'Display order (lower = first). Default 0.' },
+          image_url: { type: 'string', description: 'Optional category image URL' },
+          is_orderable: {
+            type: 'boolean',
+            description:
+              'When false, the category is visible on the menu showcase but hidden from the cart. Use for alcohol or in-store-only categories. Defaults to true.',
+          },
+          available_from: {
+            type: 'string',
+            description:
+              '"HH:MM" 24h in the restaurant\'s local timezone. Omit (or pass with available_to omitted) for "always available". Required if available_to is set.',
+          },
+          available_to: {
+            type: 'string',
+            description:
+              '"HH:MM" 24h. If less than available_from, the window crosses midnight (e.g. 23:00–03:00 = late-night). Required if available_from is set.',
+          },
+        },
+        required: ['restaurant_id', 'name'],
+      },
+      async (args, ctx) => {
+        const restaurant = await this.prisma.restaurant.findFirst({
+          where: { id: args.restaurant_id as string, organizationId: ctx.organization.id },
+        });
+        if (!restaurant) return this.err('Restaurant not found');
+        try {
+          validateAvailabilityWindow(args.available_from as string | null | undefined, args.available_to as string | null | undefined);
+        } catch (err) {
+          return this.err((err as Error).message);
+        }
+        const tempId = this.menuChangeSetService.newTempId();
+        const set = await this.menuChangeSetService.appendOp(ctx.organization.id, {
+          type: 'createCategory',
+          args,
+          summary: `Add category "${args.name as string}"`,
+          tempId,
+        });
+        return this.json({ tempId, set });
+      },
+    );
+
+    this.register(
+      'StageUpdateMenuCategory',
+      'Stage an UPDATE to a category (not saved until Confirm). category_id may be a real id or a tempId from StageCreateMenuCategory.',
+      {
+        type: 'object' as const,
+        properties: {
+          category_id: { type: 'string', description: 'Category ID to update' },
+          name: { type: 'string', description: 'New name' },
+          description: { type: 'string', description: 'New description' },
+          sort_order: { type: 'number', description: 'New display order' },
+          image_url: { type: 'string', description: 'New image URL' },
+          is_active: { type: 'boolean', description: 'Show/hide category everywhere (true by default)' },
+          is_orderable: {
+            type: 'boolean',
+            description:
+              'When false, the category is visible on the menu showcase but hidden from the cart. Use for alcohol, in-store-only items, or anything that needs staff guidance to order. Defaults to true.',
+          },
+          available_from: {
+            type: 'string',
+            description:
+              '"HH:MM" 24h in the restaurant\'s local timezone. Pass null to clear. Must be paired with available_to.',
+          },
+          available_to: {
+            type: 'string',
+            description: '"HH:MM" 24h. If less than available_from, the window crosses midnight. Pass null to clear.',
+          },
+        },
+        required: ['category_id'],
+      },
+      async (args, ctx) => {
+        const categoryId = args.category_id as string;
+        let name = categoryId;
+        if (!categoryId.startsWith('tmp_')) {
+          const category = await this.prisma.menuCategory.findFirst({
+            where: { id: categoryId, restaurant: { organizationId: ctx.organization.id } },
+          });
+          if (!category) return this.err('Category not found');
+          name = category.name;
+        }
+        const set = await this.menuChangeSetService.appendOp(ctx.organization.id, {
+          type: 'updateCategory',
+          args,
+          summary: `Update category "${name}"`,
+        });
+        return this.json(set);
+      },
+    );
+
+    this.register(
+      'StageDeleteMenuCategory',
+      'Stage a DELETE of a category (not saved until Confirm). category_id may be a real id or a tempId from StageCreateMenuCategory.',
+      {
+        type: 'object' as const,
+        properties: {
+          category_id: { type: 'string', description: 'Category ID to delete' },
+        },
+        required: ['category_id'],
+      },
+      async (args, ctx) => {
+        const categoryId = args.category_id as string;
+        let name = categoryId;
+        if (!categoryId.startsWith('tmp_')) {
+          const category = await this.prisma.menuCategory.findFirst({
+            where: { id: categoryId, restaurant: { organizationId: ctx.organization.id } },
+          });
+          if (!category) return this.err('Category not found');
+          name = category.name;
+        }
+        const set = await this.menuChangeSetService.appendOp(ctx.organization.id, {
+          type: 'deleteCategory',
+          args,
+          summary: `Delete category "${name}"`,
+        });
+        return this.json(set);
+      },
+    );
+
+    this.register(
+      'StageAssignItemToCategories',
+      'Stage an item↔category assignment as a pending change (not saved until Confirm). Replaces existing assignments. category_ids and item_id may be real ids or tempIds from staged create tools.',
+      {
+        type: 'object' as const,
+        properties: {
+          item_id: { type: 'string', description: 'Menu item ID' },
+          category_ids: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Category IDs to assign (replaces current)',
+          },
+        },
+        required: ['item_id', 'category_ids'],
+      },
+      async (args, ctx) => {
+        const itemId = args.item_id as string;
+        const categoryIds = (args.category_ids as string[]) ?? [];
+        const active = await this.menuChangeSetService.getActive(ctx.organization.id);
+        const badCats = this.menuChangeSetService.unresolvedTempRefs(active, categoryIds, 'createCategory');
+        if (badCats.length) return this.err(`Unknown staged category ref(s): ${badCats.join(', ')}. Stage the category first.`);
+        let name = itemId;
+        if (!itemId.startsWith('tmp_')) {
+          const item = await this.prisma.menuItem.findFirst({ where: { id: itemId, organizationId: ctx.organization.id } });
+          if (!item) return this.err('Item not found');
+          name = item.name;
+        } else if (this.menuChangeSetService.unresolvedTempRefs(active, [itemId], 'createItem').length) {
+          return this.err(`Unknown staged item ref: ${itemId}. Stage the item first.`);
+        }
+        const set = await this.menuChangeSetService.appendOp(ctx.organization.id, {
+          type: 'assignItemToCategories',
+          args,
+          summary: `Assign "${name}" to ${categoryIds.length} categor${categoryIds.length === 1 ? 'y' : 'ies'}`,
         });
         return this.json(set);
       },
