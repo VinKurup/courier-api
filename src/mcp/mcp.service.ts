@@ -2452,13 +2452,13 @@ export class McpService implements OnModuleInit {
 
     this.register(
       'ListOrders',
-      'List orders for a restaurant. Optionally filter by status.',
+      'List orders (summary rows, newest first). Call GetOrder(order_id) for full line items + modifiers. The result has a truncated flag — raise the limit or filter if true.',
       {
         type: 'object' as const,
         properties: {
           restaurant_id: { type: 'string', description: 'Restaurant ID' },
           status: { type: 'string', description: 'Filter by order status (optional)' },
-          limit: { type: 'number', description: 'Max orders to return (default 20)' },
+          limit: { type: 'number', description: 'Max orders to return (default 50)' },
         },
         required: ['restaurant_id'],
       },
@@ -2466,15 +2466,34 @@ export class McpService implements OnModuleInit {
         await this.verifyRestaurant(args.restaurant_id as string, ctx.organization.id);
         const where: Record<string, unknown> = { restaurantId: args.restaurant_id };
         if (args.status) where.status = args.status;
-        const orders = await this.prisma.order.findMany({
+        const take = Number(args.limit) || 50;
+        const rows = await this.prisma.order.findMany({
           where,
-          include: {
-            items: { include: { modifiers: true } },
+          select: {
+            id: true,
+            orderNumber: true,
+            status: true,
+            type: true,
+            totalInCents: true,
+            customerName: true,
+            createdAt: true,
+            _count: { select: { items: true } },
           },
           orderBy: { createdAt: 'desc' },
-          take: Number(args.limit) || 20,
+          take: take + 1,
         });
-        return this.json(orders);
+        const truncated = rows.length > take;
+        const orders = (truncated ? rows.slice(0, take) : rows).map((o) => ({
+          id: o.id,
+          orderNumber: o.orderNumber,
+          status: o.status,
+          type: o.type,
+          totalInCents: o.totalInCents,
+          customerName: o.customerName,
+          createdAt: o.createdAt,
+          itemCount: o._count.items,
+        }));
+        return this.json({ orders, count: orders.length, truncated });
       },
     );
 
