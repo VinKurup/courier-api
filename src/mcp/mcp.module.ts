@@ -9,6 +9,7 @@ import { IngestionModule } from '../storefronts/ingestion/ingestion.module';
 import { StorefrontsModule } from '../storefronts/storefronts.module';
 import { CouponsModule } from '../coupons/coupons.module';
 import { MenuIngestionModule } from '../menu-ingestion/menu-ingestion.module';
+import { MenuChangeSetModule } from '../menu/menu-change-set.module';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { MenuIngestionModule } from '../menu-ingestion/menu-ingestion.module';
     StorefrontsModule,
     CouponsModule,
     MenuIngestionModule,
+    MenuChangeSetModule,
   ],
   controllers: [McpController],
   providers: [McpService],
