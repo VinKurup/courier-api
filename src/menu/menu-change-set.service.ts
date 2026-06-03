@@ -1,4 +1,4 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { randomBytes } from 'node:crypto';
@@ -77,7 +77,7 @@ export class MenuChangeSetService {
   async confirm(organizationId: string): Promise<{ applied: number }> {
     const set = await this.getActive(organizationId);
     if (!set || set.ops.length === 0) {
-      throw new NotFoundException('No pending menu changes to confirm');
+      throw new UnprocessableEntityException('No pending menu changes to confirm');
     }
     await this.prisma.$transaction(async (tx) => {
       for (const op of set.ops) {
@@ -114,27 +114,30 @@ export class MenuChangeSetService {
       });
       return;
     }
-    // op.type === 'updateItem'
-    const item = await tx.menuItem.findFirst({
-      where: { id: a.item_id as string, organizationId },
-    });
-    if (!item) {
-      throw new NotFoundException(`Item ${a.item_id as string} no longer exists`);
+    if (op.type === 'updateItem') {
+      const item = await tx.menuItem.findFirst({
+        where: { id: a.item_id as string, organizationId },
+      });
+      if (!item) {
+        throw new NotFoundException(`Item ${a.item_id as string} no longer exists`);
+      }
+      const data: Record<string, unknown> = {};
+      if (a.name !== undefined) data.name = a.name;
+      if (a.description !== undefined) data.description = a.description;
+      if (a.price_in_cents !== undefined) data.priceInCents = Number(a.price_in_cents);
+      if (a.image_url !== undefined) data.imageUrl = a.image_url;
+      if (a.status !== undefined) {
+        data.status = a.status;
+        if (a.status === 'ARCHIVED') data.archivedAt = new Date();
+        if (a.status === 'ACTIVE') data.archivedAt = null;
+      }
+      if (a.tags !== undefined) data.tags = a.tags;
+      if (a.calories !== undefined) data.calories = Number(a.calories);
+      if (a.prep_time_min !== undefined) data.prepTimeMin = Number(a.prep_time_min);
+      if (a.tax_rate_percent !== undefined) data.taxRatePercent = Number(a.tax_rate_percent);
+      await tx.menuItem.update({ where: { id: item.id }, data });
+      return;
     }
-    const data: Record<string, unknown> = {};
-    if (a.name !== undefined) data.name = a.name;
-    if (a.description !== undefined) data.description = a.description;
-    if (a.price_in_cents !== undefined) data.priceInCents = Number(a.price_in_cents);
-    if (a.image_url !== undefined) data.imageUrl = a.image_url;
-    if (a.status !== undefined) {
-      data.status = a.status;
-      if (a.status === 'ARCHIVED') data.archivedAt = new Date();
-      if (a.status === 'ACTIVE') data.archivedAt = null;
-    }
-    if (a.tags !== undefined) data.tags = a.tags;
-    if (a.calories !== undefined) data.calories = Number(a.calories);
-    if (a.prep_time_min !== undefined) data.prepTimeMin = Number(a.prep_time_min);
-    if (a.tax_rate_percent !== undefined) data.taxRatePercent = Number(a.tax_rate_percent);
-    await tx.menuItem.update({ where: { id: item.id }, data });
+    throw new Error(`Unhandled menu change op type: ${(op as MenuChangeOp).type}`);
   }
 }

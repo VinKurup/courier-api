@@ -154,7 +154,9 @@ describe('MenuChangeSetService — confirm', () => {
       summary: 'Update gone',
     });
     await expect(service.confirm('org_1')).rejects.toThrow('no longer exists');
-    // Set is preserved on failure so the operator can retry/discard.
+    // The mock $transaction propagates the throw before cache.del is reached — this
+    // verifies the control-flow contract (cache not cleared on failure), not real DB
+    // rollback (that belongs to integration tests). Set is preserved for retry/discard.
     expect(await service.getActive('org_1')).not.toBeNull();
   });
 });
