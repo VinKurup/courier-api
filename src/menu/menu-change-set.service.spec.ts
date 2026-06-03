@@ -21,6 +21,12 @@ function makeCacheMock() {
 function makePrismaMock() {
   return {
     menuItem: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
+    menuCategory: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    menuCategoryItem: { deleteMany: vi.fn(), create: vi.fn() },
+    restaurant: { findFirst: vi.fn() },
+    modifierGroup: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    modifier: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), delete: vi.fn(), aggregate: vi.fn() },
+    menuItemModifierGroup: { findUnique: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
     $transaction: vi.fn(),
   };
 }
@@ -158,5 +164,226 @@ describe('MenuChangeSetService — confirm', () => {
     // verifies the control-flow contract (cache not cleared on failure), not real DB
     // rollback (that belongs to integration tests). Set is preserved for retry/discard.
     expect(await service.getActive('org_1')).not.toBeNull();
+  });
+});
+
+describe('MenuChangeSetService — temp-ID machinery', () => {
+  let service: MenuChangeSetService;
+  let cache: ReturnType<typeof makeCacheMock>;
+  let prisma: ReturnType<typeof makePrismaMock>;
+
+  beforeEach(async () => {
+    cache = makeCacheMock();
+    prisma = makePrismaMock();
+    prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => cb(prisma));
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        MenuChangeSetService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: CACHE_MANAGER, useValue: cache },
+      ],
+    }).compile();
+    service = moduleRef.get(MenuChangeSetService);
+  });
+
+  it('newTempId returns a tmp_-prefixed id', () => {
+    expect(service.newTempId()).toMatch(/^tmp_[0-9a-f]+$/);
+  });
+
+  it('appendOp persists the tempId on the op', async () => {
+    const set = await service.appendOp('org_1', { type: 'createItem', args: { name: 'X', price_in_cents: 1 }, summary: 's', tempId: 'tmp_abc' });
+    expect(set.ops[0].tempId).toBe('tmp_abc');
+  });
+
+  it('unresolvedTempRefs flags tmp_ ids with no matching create op of the type', async () => {
+    const set = await service.appendOp('org_1', { type: 'createItem', args: {}, summary: 's', tempId: 'tmp_item' });
+    expect(service.unresolvedTempRefs(set, ['real_1', 'tmp_item'], 'createItem')).toEqual([]);
+    expect(service.unresolvedTempRefs(set, ['tmp_missing'], 'createItem')).toEqual(['tmp_missing']);
+    expect(service.unresolvedTempRefs(set, ['tmp_item'], 'createCategory')).toEqual(['tmp_item']);
+  });
+
+  it('confirm resolves a temp item ref across ops (createItem tempId → updateItem item_id)', async () => {
+    prisma.menuItem.create.mockResolvedValue({ id: 'item_real' });
+    prisma.menuItem.findFirst.mockResolvedValue({ id: 'item_real', name: 'X' });
+    prisma.menuItem.update.mockResolvedValue({ id: 'item_real' });
+    await service.appendOp('org_1', { type: 'createItem', args: { name: 'X', price_in_cents: 100 }, summary: 's', tempId: 'tmp_x' });
+    await service.appendOp('org_1', { type: 'updateItem', args: { item_id: 'tmp_x', price_in_cents: 200 }, summary: 's' });
+
+    await service.confirm('org_1');
+
+    expect(prisma.menuItem.findFirst).toHaveBeenCalledWith({ where: { id: 'item_real', organizationId: 'org_1' } });
+    expect(prisma.menuItem.update).toHaveBeenCalledWith({ where: { id: 'item_real' }, data: { priceInCents: 200 } });
+  });
+});
+
+describe('MenuChangeSetService — category ops', () => {
+  let service: MenuChangeSetService;
+  let cache: ReturnType<typeof makeCacheMock>;
+  let prisma: ReturnType<typeof makePrismaMock>;
+
+  beforeEach(async () => {
+    cache = makeCacheMock();
+    prisma = makePrismaMock();
+    prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => cb(prisma));
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        MenuChangeSetService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: CACHE_MANAGER, useValue: cache },
+      ],
+    }).compile();
+    service = moduleRef.get(MenuChangeSetService);
+  });
+
+  it('createCategory verifies the restaurant belongs to the org and records its tempId', async () => {
+    prisma.restaurant.findFirst.mockResolvedValue({ id: 'rest_1' });
+    prisma.menuCategory.create.mockResolvedValue({ id: 'cat_real' });
+    await service.appendOp('org_1', { type: 'createCategory', args: { restaurant_id: 'rest_1', name: 'Specials' }, summary: 's', tempId: 'tmp_cat' });
+    await service.confirm('org_1');
+    expect(prisma.restaurant.findFirst).toHaveBeenCalledWith({ where: { id: 'rest_1', organizationId: 'org_1' } });
+    expect(prisma.menuCategory.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ restaurantId: 'rest_1', name: 'Specials' }),
+    });
+  });
+
+  it('cross-op: createCategory(tmp) then createItem referencing the temp category', async () => {
+    prisma.restaurant.findFirst.mockResolvedValue({ id: 'rest_1' });
+    prisma.menuCategory.create.mockResolvedValue({ id: 'cat_real' });
+    prisma.menuItem.create.mockResolvedValue({ id: 'item_real' });
+    await service.appendOp('org_1', { type: 'createCategory', args: { restaurant_id: 'rest_1', name: 'Pizzas' }, summary: 's', tempId: 'tmp_cat' });
+    await service.appendOp('org_1', { type: 'createItem', args: { name: 'Margherita', price_in_cents: 1400, category_ids: ['tmp_cat'] }, summary: 's', tempId: 'tmp_item' });
+
+    await service.confirm('org_1');
+
+    expect(prisma.menuItem.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        categories: { create: [{ categoryId: 'cat_real', sortOrder: 0 }] },
+      }),
+    });
+  });
+
+  it('updateCategory resolves a temp ref and is org-scoped', async () => {
+    prisma.restaurant.findFirst.mockResolvedValue({ id: 'rest_1' });
+    prisma.menuCategory.create.mockResolvedValue({ id: 'cat_real' });
+    prisma.menuCategory.findFirst.mockResolvedValue({ id: 'cat_real', name: 'Old' });
+    prisma.menuCategory.update.mockResolvedValue({ id: 'cat_real', name: 'New' });
+    await service.appendOp('org_1', { type: 'createCategory', args: { restaurant_id: 'rest_1', name: 'Old' }, summary: 's', tempId: 'tmp_cat' });
+    await service.appendOp('org_1', { type: 'updateCategory', args: { category_id: 'tmp_cat', name: 'New' }, summary: 's' });
+    await service.confirm('org_1');
+    expect(prisma.menuCategory.findFirst).toHaveBeenCalledWith({ where: { id: 'cat_real', restaurant: { organizationId: 'org_1' } } });
+    expect(prisma.menuCategory.update).toHaveBeenCalledWith({ where: { id: 'cat_real' }, data: { name: 'New' } });
+  });
+
+  it('deleteCategory is org-scoped', async () => {
+    prisma.menuCategory.findFirst.mockResolvedValue({ id: 'cat_x', name: 'Gone' });
+    prisma.menuCategory.delete.mockResolvedValue({ id: 'cat_x' });
+    await service.appendOp('org_1', { type: 'deleteCategory', args: { category_id: 'cat_x' }, summary: 's' });
+    await service.confirm('org_1');
+    expect(prisma.menuCategory.delete).toHaveBeenCalledWith({ where: { id: 'cat_x' } });
+  });
+
+  it('assignItemToCategories replaces links, resolving temp refs', async () => {
+    prisma.menuItem.findFirst.mockResolvedValue({ id: 'item_x', name: 'Pie' });
+    prisma.menuCategoryItem.deleteMany.mockResolvedValue({ count: 0 });
+    prisma.menuCategoryItem.create.mockResolvedValue({});
+    await service.appendOp('org_1', { type: 'assignItemToCategories', args: { item_id: 'item_x', category_ids: ['cat_a', 'cat_b'] }, summary: 's' });
+    await service.confirm('org_1');
+    expect(prisma.menuCategoryItem.deleteMany).toHaveBeenCalledWith({ where: { itemId: 'item_x' } });
+    expect(prisma.menuCategoryItem.create).toHaveBeenCalledWith({ data: { categoryId: 'cat_a', itemId: 'item_x', sortOrder: 0 } });
+    expect(prisma.menuCategoryItem.create).toHaveBeenCalledWith({ data: { categoryId: 'cat_b', itemId: 'item_x', sortOrder: 1 } });
+  });
+});
+
+describe('MenuChangeSetService — modifier ops', () => {
+  let service: MenuChangeSetService;
+  let cache: ReturnType<typeof makeCacheMock>;
+  let prisma: ReturnType<typeof makePrismaMock>;
+
+  beforeEach(async () => {
+    cache = makeCacheMock();
+    prisma = makePrismaMock();
+    prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => cb(prisma));
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        MenuChangeSetService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: CACHE_MANAGER, useValue: cache },
+      ],
+    }).compile();
+    service = moduleRef.get(MenuChangeSetService);
+  });
+
+  it('createModifierGroup creates org-scoped with nested modifiers + item attaches, records tempId', async () => {
+    prisma.modifierGroup.create.mockResolvedValue({ id: 'grp_real' });
+    await service.appendOp('org_1', { type: 'createModifierGroup', args: { name: 'Size', min_selections: 1, max_selections: 1, modifiers: [{ name: 'Large', price_in_cents: 200, is_default: true }], item_ids: ['item_1'] }, summary: 's', tempId: 'tmp_grp' });
+    await service.confirm('org_1');
+    expect(prisma.modifierGroup.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        organizationId: 'org_1',
+        name: 'Size',
+        minSelections: 1,
+        maxSelections: 1,
+        modifiers: { create: [{ name: 'Large', priceInCents: 200, isDefault: true, sortOrder: 0 }] },
+        items: { create: [{ itemId: 'item_1', sortOrder: 0 }] },
+      }),
+    });
+  });
+
+  it('cross-op: createModifierGroup(tmp) then attach resolves the temp group id', async () => {
+    prisma.modifierGroup.create.mockResolvedValue({ id: 'grp_real' });
+    prisma.modifierGroup.findFirst.mockResolvedValue({ id: 'grp_real', name: 'Size' });
+    prisma.menuItemModifierGroup.findUnique.mockResolvedValue(null);
+    prisma.menuItemModifierGroup.create.mockResolvedValue({});
+    await service.appendOp('org_1', { type: 'createModifierGroup', args: { name: 'Size' }, summary: 's', tempId: 'tmp_grp' });
+    await service.appendOp('org_1', { type: 'attachModifierGroupToItems', args: { group_id: 'tmp_grp', item_ids: ['item_9'] }, summary: 's' });
+    await service.confirm('org_1');
+    expect(prisma.modifierGroup.findFirst).toHaveBeenCalledWith({ where: { id: 'grp_real', organizationId: 'org_1' } });
+    expect(prisma.menuItemModifierGroup.create).toHaveBeenCalledWith({ data: { itemId: 'item_9', groupId: 'grp_real', sortOrder: 0 } });
+  });
+
+  it('addModifier appends with sortOrder = max+1, org-scoped via group', async () => {
+    prisma.modifierGroup.findFirst.mockResolvedValue({ id: 'grp_1', name: 'Size' });
+    prisma.modifier.aggregate.mockResolvedValue({ _max: { sortOrder: 2 } });
+    prisma.modifier.create.mockResolvedValue({ id: 'mod_1' });
+    await service.appendOp('org_1', { type: 'addModifier', args: { group_id: 'grp_1', name: 'XL', price_in_cents: 300 }, summary: 's' });
+    await service.confirm('org_1');
+    expect(prisma.modifier.create).toHaveBeenCalledWith({ data: { groupId: 'grp_1', name: 'XL', priceInCents: 300, isDefault: false, sortOrder: 3 } });
+  });
+
+  it('updateModifier is scoped via group.organizationId', async () => {
+    prisma.modifier.findFirst.mockResolvedValue({ id: 'mod_1', name: 'L' });
+    prisma.modifier.update.mockResolvedValue({ id: 'mod_1' });
+    await service.appendOp('org_1', { type: 'updateModifier', args: { modifier_id: 'mod_1', price_in_cents: 250, is_available: false }, summary: 's' });
+    await service.confirm('org_1');
+    expect(prisma.modifier.findFirst).toHaveBeenCalledWith({ where: { id: 'mod_1', group: { organizationId: 'org_1' } } });
+    expect(prisma.modifier.update).toHaveBeenCalledWith({ where: { id: 'mod_1' }, data: { priceInCents: 250, isAvailable: false } });
+  });
+
+  it('removeModifier deletes scoped via group', async () => {
+    prisma.modifier.findFirst.mockResolvedValue({ id: 'mod_1', name: 'L' });
+    prisma.modifier.delete.mockResolvedValue({ id: 'mod_1' });
+    await service.appendOp('org_1', { type: 'removeModifier', args: { modifier_id: 'mod_1' }, summary: 's' });
+    await service.confirm('org_1');
+    expect(prisma.modifier.delete).toHaveBeenCalledWith({ where: { id: 'mod_1' } });
+  });
+
+  it('updateModifierGroup + deleteModifierGroup are org-scoped', async () => {
+    prisma.modifierGroup.findFirst.mockResolvedValue({ id: 'grp_1', name: 'Size' });
+    prisma.modifierGroup.update.mockResolvedValue({ id: 'grp_1' });
+    prisma.modifierGroup.delete.mockResolvedValue({ id: 'grp_1' });
+    await service.appendOp('org_1', { type: 'updateModifierGroup', args: { group_id: 'grp_1', name: 'Sizes' }, summary: 's' });
+    await service.confirm('org_1');
+    expect(prisma.modifierGroup.update).toHaveBeenCalledWith({ where: { id: 'grp_1' }, data: { name: 'Sizes' } });
+    await service.appendOp('org_1', { type: 'deleteModifierGroup', args: { group_id: 'grp_1' }, summary: 's' });
+    await service.confirm('org_1');
+    expect(prisma.modifierGroup.delete).toHaveBeenCalledWith({ where: { id: 'grp_1' } });
+  });
+
+  it('detachModifierGroupFromItems deletes the links', async () => {
+    prisma.modifierGroup.findFirst.mockResolvedValue({ id: 'grp_1', name: 'Size' });
+    prisma.menuItemModifierGroup.deleteMany.mockResolvedValue({ count: 2 });
+    await service.appendOp('org_1', { type: 'detachModifierGroupFromItems', args: { group_id: 'grp_1', item_ids: ['i1', 'i2'] }, summary: 's' });
+    await service.confirm('org_1');
+    expect(prisma.menuItemModifierGroup.deleteMany).toHaveBeenCalledWith({ where: { groupId: 'grp_1', itemId: { in: ['i1', 'i2'] } } });
   });
 });

@@ -9,8 +9,19 @@ type Handler = (args: Record<string, unknown>, ctx: McpRequestContext) => Promis
 const ctx = { organization: { id: 'org_1' } } as unknown as McpRequestContext;
 
 function buildService() {
-  const prisma = { menuItem: { findFirst: vi.fn() } };
-  const changeSet = { appendOp: vi.fn(async (_org: string, op: unknown) => ({ changeSetId: 'cs_1', ops: [op] })) };
+  const prisma = {
+    menuItem: { findFirst: vi.fn() },
+    menuCategory: { findFirst: vi.fn() },
+    restaurant: { findFirst: vi.fn() },
+    modifierGroup: { findFirst: vi.fn() },
+    modifier: { findFirst: vi.fn() },
+  };
+  const changeSet = {
+    appendOp: vi.fn(async (_org: string, op: unknown) => ({ changeSetId: 'cs_1', ops: [op] })),
+    newTempId: vi.fn(() => 'tmp_new'),
+    getActive: vi.fn(async () => ({ ops: [] })),
+    unresolvedTempRefs: vi.fn(() => []),
+  };
   const stub = {} as never;
   const service = new McpService(
     stub, // feedbackService
@@ -42,6 +53,17 @@ describe('menu staging tools', () => {
     expect(MENU_AGENT_TOOLS.has('UpdateMenuItem')).toBe(false);
   });
 
+  it('MENU_AGENT_TOOLS exposes staged category tools, not direct writers', () => {
+    expect(MENU_AGENT_TOOLS.has('StageCreateMenuCategory')).toBe(true);
+    expect(MENU_AGENT_TOOLS.has('StageUpdateMenuCategory')).toBe(true);
+    expect(MENU_AGENT_TOOLS.has('StageDeleteMenuCategory')).toBe(true);
+    expect(MENU_AGENT_TOOLS.has('StageAssignItemToCategories')).toBe(true);
+    expect(MENU_AGENT_TOOLS.has('CreateMenuCategory')).toBe(false);
+    expect(MENU_AGENT_TOOLS.has('UpdateMenuCategory')).toBe(false);
+    expect(MENU_AGENT_TOOLS.has('DeleteMenuCategory')).toBe(false);
+    expect(MENU_AGENT_TOOLS.has('AssignItemToCategories')).toBe(false);
+  });
+
   it('StageCreateMenuItem appends a createItem op with a price-formatted summary', async () => {
     const handler = h.handlers.get('StageCreateMenuItem')!;
     await handler({ name: 'Margherita Pizza', price_in_cents: 1400 }, ctx);
@@ -49,6 +71,12 @@ describe('menu staging tools', () => {
       'org_1',
       expect.objectContaining({ type: 'createItem', summary: 'Add "Margherita Pizza" ($14.00)' }),
     );
+  });
+
+  it('StageCreateMenuItem now mints a tempId', async () => {
+    const handler = h.handlers.get('StageCreateMenuItem')!;
+    await handler({ name: 'X', price_in_cents: 100 }, ctx);
+    expect(h.changeSet.appendOp).toHaveBeenCalledWith('org_1', expect.objectContaining({ type: 'createItem', tempId: 'tmp_new' }));
   });
 
   it('StageUpdateMenuItem verifies the item exists (org-scoped) before staging', async () => {
@@ -69,6 +97,47 @@ describe('menu staging tools', () => {
     const handler = h.handlers.get('StageUpdateMenuItem')!;
     const result = await handler({ item_id: 'gone' }, ctx);
     expect(result.isError).toBe(true);
+    expect(h.changeSet.appendOp).not.toHaveBeenCalled();
+  });
+
+  it('StageCreateMenuCategory mints a tempId and stages a createCategory op', async () => {
+    h.prisma.restaurant.findFirst.mockResolvedValue({ id: 'rest_1' });
+    const handler = h.handlers.get('StageCreateMenuCategory')!;
+    const res = await handler({ restaurant_id: 'rest_1', name: 'Specials' }, ctx);
+    expect(h.changeSet.appendOp).toHaveBeenCalledWith('org_1', expect.objectContaining({ type: 'createCategory', tempId: 'tmp_new' }));
+    expect(JSON.parse((res.content[0] as { text: string }).text)).toMatchObject({ tempId: 'tmp_new' });
+  });
+
+  it('StageAssignItemToCategories rejects unknown temp category refs', async () => {
+    h.changeSet.unresolvedTempRefs.mockReturnValue(['tmp_missing']);
+    h.prisma.menuItem.findFirst.mockResolvedValue({ id: 'item_1', name: 'X' });
+    const handler = h.handlers.get('StageAssignItemToCategories')!;
+    const res = await handler({ item_id: 'item_1', category_ids: ['tmp_missing'] }, ctx);
+    expect(res.isError).toBe(true);
+    expect(h.changeSet.appendOp).not.toHaveBeenCalled();
+  });
+
+  it('MENU_AGENT_TOOLS exposes staged modifier tools, not direct writers', () => {
+    for (const t of ['StageCreateModifierGroup','StageUpdateModifierGroup','StageDeleteModifierGroup','StageAddModifier','StageUpdateModifier','StageRemoveModifier','StageAttachModifierGroupToItems','StageDetachModifierGroupFromItems']) {
+      expect(MENU_AGENT_TOOLS.has(t)).toBe(true);
+    }
+    for (const t of ['CreateModifierGroup','UpdateModifierGroup','DeleteModifierGroup','AddModifier','UpdateModifier','RemoveModifier','AttachModifierGroupToItems','DetachModifierGroupFromItems']) {
+      expect(MENU_AGENT_TOOLS.has(t)).toBe(false);
+    }
+  });
+
+  it('StageCreateModifierGroup mints a tempId and stages createModifierGroup', async () => {
+    const handler = h.handlers.get('StageCreateModifierGroup')!;
+    const res = await handler({ name: 'Size' }, ctx);
+    expect(h.changeSet.appendOp).toHaveBeenCalledWith('org_1', expect.objectContaining({ type: 'createModifierGroup', tempId: 'tmp_new' }));
+    expect(JSON.parse((res.content[0] as { text: string }).text)).toMatchObject({ tempId: 'tmp_new' });
+  });
+
+  it('StageAttachModifierGroupToItems rejects an unknown temp group ref', async () => {
+    h.changeSet.unresolvedTempRefs.mockReturnValue(['tmp_badgrp']);
+    const handler = h.handlers.get('StageAttachModifierGroupToItems')!;
+    const res = await handler({ group_id: 'tmp_badgrp', item_ids: ['item_1'] }, ctx);
+    expect(res.isError).toBe(true);
     expect(h.changeSet.appendOp).not.toHaveBeenCalled();
   });
 });
