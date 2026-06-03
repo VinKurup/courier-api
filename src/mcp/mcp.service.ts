@@ -500,7 +500,7 @@ export class McpService implements OnModuleInit {
 
     this.register(
       'ListMenuItems',
-      'List menu items for the organization. Optionally filter by category or status.',
+      'List menu items for the organization. Filter by category_id, status, or name_contains. To find a specific item, pass name_contains. The result includes a `truncated` flag — if it is true the list is incomplete, so narrow it (name_contains / category_id) or raise the limit before telling the operator an item does not exist.',
       {
         type: 'object' as const,
         properties: {
@@ -510,7 +510,12 @@ export class McpService implements OnModuleInit {
             enum: ['ACTIVE', 'ARCHIVED', 'OUT_OF_STOCK'],
             description: 'Filter by status (optional)',
           },
-          limit: { type: 'number', description: 'Max items to return (default 50)' },
+          name_contains: {
+            type: 'string',
+            description:
+              'Case-insensitive substring match on the item name. Use this to look up a specific item by name (e.g. "Banh Mi Pizza").',
+          },
+          limit: { type: 'number', description: 'Max items to return (default 200)' },
         },
       },
       async (args, ctx) => {
@@ -519,16 +524,22 @@ export class McpService implements OnModuleInit {
         if (args.category_id) {
           where.categories = { some: { categoryId: args.category_id } };
         }
-        const items = await this.prisma.menuItem.findMany({
+        if (args.name_contains) {
+          where.name = { contains: args.name_contains as string, mode: 'insensitive' };
+        }
+        const take = Number(args.limit) || 200;
+        const rows = await this.prisma.menuItem.findMany({
           where,
           include: {
             categories: { include: { category: { select: { id: true, name: true } } } },
             modifierGroups: { include: { group: { include: { modifiers: true } } } },
           },
           orderBy: { name: 'asc' },
-          take: Number(args.limit) || 50,
+          take: take + 1,
         });
-        return this.json(items);
+        const truncated = rows.length > take;
+        const items = truncated ? rows.slice(0, take) : rows;
+        return this.json({ items, count: items.length, truncated });
       },
     );
 
