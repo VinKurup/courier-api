@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { fromZonedTime } from 'date-fns-tz';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { OrderStatus } from 'src/generated/prisma/client';
+import { RestaurantAvailabilityService } from 'src/restaurants/restaurant-availability.service';
 
 const EXCLUDED_STATUSES: OrderStatus[] = [OrderStatus.CANCELLED, OrderStatus.REFUNDED];
 
@@ -24,6 +25,13 @@ export interface HourlyOrderPoint {
   count: number;
 }
 
+export interface ServiceWindow {
+  /** First hour to display, 0-23, restaurant-local. Inclusive. */
+  startHour: number;
+  /** One past the last hour to display, 1-24, restaurant-local. Exclusive. */
+  endHour: number;
+}
+
 export interface TopItem {
   name: string;
   quantity: number;
@@ -37,12 +45,17 @@ export interface AnalyticsSummary {
   yesterday: PeriodTotals & { date: string };
   last7Days: PeriodTotals & { dailyRevenue: DailyRevenuePoint[] };
   ordersByHour: HourlyOrderPoint[];
+  /** Today's open→close hour range, so the hourly chart skips dead hours. Null when closed today. */
+  serviceWindow: ServiceWindow | null;
   topItems: TopItem[];
 }
 
 @Injectable()
 export class AnalyticsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private availability: RestaurantAvailabilityService,
+  ) {}
 
   async getSummary(restaurantId: string, timezone: string): Promise<AnalyticsSummary> {
     const now = new Date();
@@ -75,6 +88,7 @@ export class AnalyticsService {
 
     const dailyRevenue = this.buildDailyRevenue(recentOrders, todayDate, timezone);
     const ordersByHour = this.buildHourlyDistribution(todayOrders, timezone);
+    const serviceWindow = await this.resolveServiceWindow(restaurantId, todayDate, timezone);
     const topItems = await this.getTopItems(restaurantId, sevenDaysAgoStart, tomorrowStart);
 
     return {
@@ -83,8 +97,40 @@ export class AnalyticsService {
       yesterday: { date: yesterdayDate, ...this.totals(yesterdayOrders) },
       last7Days: { ...this.totals(recentOrders), dailyRevenue },
       ordersByHour,
+      serviceWindow,
       topItems,
     };
+  }
+
+  /**
+   * Today's open→close hours, so the hourly chart shows only the service
+   * window instead of a mostly-dead 24h axis. Reuses the same open-window
+   * resolver the storefront uses (handles weekly hours + exceptions). Returns
+   * null when the restaurant is closed today.
+   */
+  private async resolveServiceWindow(
+    restaurantId: string,
+    todayDate: string,
+    timezone: string,
+  ): Promise<ServiceWindow | null> {
+    const window = await this.availability.resolveOpenWindow(restaurantId, todayDate, timezone);
+    if (!window) return null;
+
+    const startHour = this.localHourMinute(window.openUtc, timezone).hour;
+
+    let endHour: number;
+    if (this.localDateString(window.closeUtc, timezone) !== todayDate) {
+      // Closes after midnight — show through the end of today.
+      endHour = 24;
+    } else {
+      const close = this.localHourMinute(window.closeUtc, timezone);
+      // Include the closing hour's bucket only if it's a partial hour (e.g.
+      // 21:30 → show the 21:00 column; a clean 21:00 close stops at 20).
+      endHour = close.minute > 0 ? close.hour + 1 : close.hour;
+    }
+
+    endHour = Math.min(24, Math.max(startHour + 1, endHour));
+    return { startHour, endHour };
   }
 
   private totals(orders: { totalInCents: number }[]): PeriodTotals {
@@ -152,6 +198,22 @@ export class AnalyticsService {
       quantity: row._sum.quantity ?? 0,
       revenueInCents: row._sum.totalInCents ?? 0,
     }));
+  }
+
+  /** Wall-clock hour (0-23) and minute (0-59) for an instant in the given timezone. */
+  private localHourMinute(at: Date, timezone: string): { hour: number; minute: number } {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(at);
+    const get = (type: string) => parseInt(parts.find((p) => p.type === type)?.value ?? '0', 10);
+    const rawHour = get('hour');
+    return {
+      hour: Number.isFinite(rawHour) ? rawHour % 24 : 0,
+      minute: get('minute') || 0,
+    };
   }
 
   /** "YYYY-MM-DD" for the given instant in the supplied IANA timezone. */
