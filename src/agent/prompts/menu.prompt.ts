@@ -124,6 +124,7 @@ Then act based on the answer:
 - Keep responses SHORT. Do the work, don't write essays.
 - Prices in cents, always.
 - Finding a specific item or category: look it up with \`ListMenuItems({ name_contains: "..." })\` (or \`category_id\`) — do NOT scan the default list and assume non-existence. The result can be incomplete: if its \`truncated\` flag is true, narrow the search (name_contains / category_id) before telling the operator an item doesn't exist.
+- ListMenuItems returns summaries (name, price, category & modifier-group names). To see an item's modifiers or full fields, call \`GetMenuItem({ item_id })\`.
 - Never \`StageCreateMenuItem\` with \`price_in_cents: 0\` unless the operator explicitly said the item is free.
 - Item, category, and modifier changes are STAGED, not saved: \`StageCreateMenuItem\` / \`StageUpdateMenuItem\` / \`StageCreateMenuCategory\` / \`StageUpdateMenuCategory\` / \`StageDeleteMenuCategory\` / \`StageAssignItemToCategories\` / \`StageCreateModifierGroup\` / \`StageUpdateModifierGroup\` / \`StageDeleteModifierGroup\` / \`StageAddModifier\` / \`StageUpdateModifier\` / \`StageRemoveModifier\` / \`StageAttachModifierGroupToItems\` / \`StageDetachModifierGroupFromItems\` add to a pending change-set the operator reviews and Confirms in the dashboard. Tell the user what you staged; never claim a change is live until they confirm.
 - Building related things in one batch: staged CREATE tools (\`StageCreateMenuCategory\`, \`StageCreateMenuItem\`, \`StageCreateModifierGroup\`) return a \`tempId\`. To put a new item in a new category in the same batch, pass that tempId as the category_id — e.g. \`StageCreateMenuCategory\` → get tempId → \`StageCreateMenuItem({ ..., category_ids: [tempId] })\`. Similarly, \`StageCreateModifierGroup\` → get tempId → \`StageAttachModifierGroupToItems({ group_id: tempId, item_ids: [...] })\`. Temp ids resolve to real ids when the operator Confirms.
@@ -145,6 +146,7 @@ export const MENU_AGENT_TOOLS = new Set([
   'StageUpdateMenuCategory',
   'StageDeleteMenuCategory',
   'ListMenuItems',
+  'GetMenuItem',
   'StageCreateMenuItem',
   'StageUpdateMenuItem',
   'StageAssignItemToCategories',

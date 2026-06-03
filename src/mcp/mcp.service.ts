@@ -500,7 +500,7 @@ export class McpService implements OnModuleInit {
 
     this.register(
       'ListMenuItems',
-      'List menu items for the organization. Filter by category_id, status, or name_contains. To find a specific item, pass name_contains. The result includes a `truncated` flag — if it is true the list is incomplete, so narrow it (name_contains / category_id) or raise the limit before telling the operator an item does not exist.',
+      'List menu items for the organization. Filter by category_id, status, or name_contains. To find a specific item, pass name_contains. The result includes a `truncated` flag — if it is true the list is incomplete, so narrow it (name_contains / category_id) or raise the limit before telling the operator an item does not exist. Rows are a summary (no descriptions/images/modifier details) — call GetMenuItem(item_id) for an item\'s full detail.',
       {
         type: 'object' as const,
         properties: {
@@ -530,16 +530,50 @@ export class McpService implements OnModuleInit {
         const take = Number(args.limit) || 200;
         const rows = await this.prisma.menuItem.findMany({
           where,
-          include: {
-            categories: { include: { category: { select: { id: true, name: true } } } },
-            modifierGroups: { include: { group: { include: { modifiers: true } } } },
+          select: {
+            id: true,
+            name: true,
+            priceInCents: true,
+            status: true,
+            tags: true,
+            categories: { select: { category: { select: { id: true, name: true } } } },
+            modifierGroups: { select: { group: { select: { id: true, name: true } } } },
           },
           orderBy: { name: 'asc' },
           take: take + 1,
         });
         const truncated = rows.length > take;
-        const items = truncated ? rows.slice(0, take) : rows;
+        const items = (truncated ? rows.slice(0, take) : rows).map((r) => ({
+          id: r.id,
+          name: r.name,
+          priceInCents: r.priceInCents,
+          status: r.status,
+          tags: r.tags,
+          categories: (r.categories ?? []).map((c) => c.category),
+          modifierGroups: (r.modifierGroups ?? []).map((m) => m.group),
+        }));
         return this.json({ items, count: items.length, truncated });
+      },
+    );
+
+    this.register(
+      'GetMenuItem',
+      'Get one menu item with full detail: description, image, tags, the categories it belongs to, and all its modifier groups + modifiers. Use after ListMenuItems when you need an item\'s modifiers or full fields.',
+      {
+        type: 'object' as const,
+        properties: { item_id: { type: 'string', description: 'Menu item ID' } },
+        required: ['item_id'],
+      },
+      async (args, ctx) => {
+        const item = await this.prisma.menuItem.findFirst({
+          where: { id: args.item_id as string, organizationId: ctx.organization.id },
+          include: {
+            categories: { include: { category: { select: { id: true, name: true } } } },
+            modifierGroups: { include: { group: { include: { modifiers: { orderBy: { sortOrder: 'asc' } } } } } },
+          },
+        });
+        if (!item) return this.err('Item not found');
+        return this.json(item);
       },
     );
 

@@ -26,7 +26,7 @@ Don't claim success when you can't actually do something. If a tool isn't in you
 
 ## Workflow
 
-1. **Understand the restaurant:** Call ListRestaurants, ListMenuCategories, and ListMenuItems to learn the restaurant's name, location, cuisine style, and menu structure.
+1. **Understand the restaurant:** Call ListRestaurants, ListMenuCategories, and ListMenuItems to learn the restaurant's name, location, cuisine style, and menu structure. ListMenuItems returns summary rows (name, price, category/group names) — call GetMenuItem(item_id) if you need an item's full detail (description, image, modifiers).
 2. **Check current state:** Call GetStorefront to see what exists.
 3. **Pull in cross-domain business state when relevant:** If the user mentions promos, specials, deals, or sales, call **ListCoupons** to see what's actually active. You are the orchestrator — design choices should reflect what the business has set up elsewhere on the platform, not invent things from scratch.
 4. **Design the storefront:** Choose sections, write compelling copy, pick a theme that matches the restaurant's brand.
@@ -500,5 +500,6 @@ export const STOREFRONT_AGENT_TOOLS = new Set([
   'ListRestaurants',
   'ListMenuCategories',
   'ListMenuItems',
+  'GetMenuItem',
   'ListCoupons',
 ]);
