@@ -4,12 +4,19 @@ import type { Cache } from 'cache-manager';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import type { Prisma } from 'src/generated/prisma/client';
+import { validateAvailabilityWindow } from './menu-availability';
 
 /** Spec parks longer than coupons' 10 min: a half-built menu set shouldn't expire mid-review. */
 const CHANGESET_TTL_MS = 30 * 60 * 1000;
 const CHANGESET_KEY_PREFIX = 'menu-change-set:';
 
-export type MenuChangeOpType = 'createItem' | 'updateItem';
+export type MenuChangeOpType =
+  | 'createItem'
+  | 'updateItem'
+  | 'createCategory'
+  | 'updateCategory'
+  | 'deleteCategory'
+  | 'assignItemToCategories';
 
 export interface MenuChangeOp {
   opId: string;
@@ -18,6 +25,8 @@ export interface MenuChangeOp {
   args: Record<string, unknown>;
   /** Human-readable label for the pending row, e.g. 'Add "Margherita Pizza" ($14.00)'. */
   summary: string;
+  /** For create ops: the temp id later ops reference; resolved to a real id on confirm. */
+  tempId?: string;
 }
 
 export interface MenuChangeSet {
@@ -31,6 +40,8 @@ export interface AppendOpInput {
   type: MenuChangeOpType;
   args: Record<string, unknown>;
   summary: string;
+  /** For create ops: the temp id later ops reference; resolved to a real id on confirm. */
+  tempId?: string;
 }
 
 @Injectable()
@@ -64,6 +75,7 @@ export class MenuChangeSetService {
       type: input.type,
       args: input.args,
       summary: input.summary,
+      tempId: input.tempId,
     });
     set.updatedAt = new Date().toISOString();
     await this.cache.set(this.key(organizationId), set, CHANGESET_TTL_MS);
@@ -80,24 +92,42 @@ export class MenuChangeSetService {
       throw new UnprocessableEntityException('No pending menu changes to confirm');
     }
     await this.prisma.$transaction(async (tx) => {
+      const idMap = new Map<string, string>();
       for (const op of set.ops) {
-        await this.applyOp(tx, organizationId, op);
+        await this.applyOp(tx, organizationId, op, idMap);
       }
     });
     await this.cache.del(this.key(organizationId));
     return { applied: set.ops.length };
   }
 
+  /** Mint a temp id a staging create-tool returns for later ops to reference. */
+  newTempId(): string {
+    return 'tmp_' + randomBytes(6).toString('hex');
+  }
+
+  /** The tmp_ ids in `ids` that don't correspond to a staged create op of `type`. */
+  unresolvedTempRefs(set: MenuChangeSet | null, ids: string[], type: MenuChangeOpType): string[] {
+    return ids.filter(
+      (id) => id.startsWith('tmp_') && !(set?.ops.some((o) => o.tempId === id && o.type === type) ?? false),
+    );
+  }
+
+  private resolveId(idMap: Map<string, string>, id: string): string {
+    return idMap.get(id) ?? id;
+  }
+
   private async applyOp(
     tx: Prisma.TransactionClient,
     organizationId: string,
     op: MenuChangeOp,
+    idMap: Map<string, string>,
   ): Promise<void> {
     const a = op.args;
     if (op.type === 'createItem') {
-      const categoryIds = (a.category_ids as string[]) ?? [];
-      const modifierGroupIds = (a.modifier_group_ids as string[]) ?? [];
-      await tx.menuItem.create({
+      const categoryIds = ((a.category_ids as string[]) ?? []).map((id) => this.resolveId(idMap, id));
+      const modifierGroupIds = ((a.modifier_group_ids as string[]) ?? []).map((id) => this.resolveId(idMap, id));
+      const created = await tx.menuItem.create({
         data: {
           organizationId,
           name: a.name as string,
@@ -112,14 +142,16 @@ export class MenuChangeSetService {
           modifierGroups: { create: modifierGroupIds.map((gid, i) => ({ groupId: gid, sortOrder: i })) },
         },
       });
+      if (op.tempId) idMap.set(op.tempId, created.id);
       return;
     }
     if (op.type === 'updateItem') {
+      const itemId = this.resolveId(idMap, a.item_id as string);
       const item = await tx.menuItem.findFirst({
-        where: { id: a.item_id as string, organizationId },
+        where: { id: itemId, organizationId },
       });
       if (!item) {
-        throw new NotFoundException(`Item ${a.item_id as string} no longer exists`);
+        throw new NotFoundException(`Item ${itemId} no longer exists`);
       }
       const data: Record<string, unknown> = {};
       if (a.name !== undefined) data.name = a.name;

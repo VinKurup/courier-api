@@ -160,3 +160,52 @@ describe('MenuChangeSetService — confirm', () => {
     expect(await service.getActive('org_1')).not.toBeNull();
   });
 });
+
+describe('MenuChangeSetService — temp-ID machinery', () => {
+  let service: MenuChangeSetService;
+  let cache: ReturnType<typeof makeCacheMock>;
+  let prisma: ReturnType<typeof makePrismaMock>;
+
+  beforeEach(async () => {
+    cache = makeCacheMock();
+    prisma = makePrismaMock();
+    prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => cb(prisma));
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        MenuChangeSetService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: CACHE_MANAGER, useValue: cache },
+      ],
+    }).compile();
+    service = moduleRef.get(MenuChangeSetService);
+  });
+
+  it('newTempId returns a tmp_-prefixed id', () => {
+    expect(service.newTempId()).toMatch(/^tmp_[0-9a-f]+$/);
+  });
+
+  it('appendOp persists the tempId on the op', async () => {
+    const set = await service.appendOp('org_1', { type: 'createItem', args: { name: 'X', price_in_cents: 1 }, summary: 's', tempId: 'tmp_abc' });
+    expect(set.ops[0].tempId).toBe('tmp_abc');
+  });
+
+  it('unresolvedTempRefs flags tmp_ ids with no matching create op of the type', async () => {
+    const set = await service.appendOp('org_1', { type: 'createItem', args: {}, summary: 's', tempId: 'tmp_item' });
+    expect(service.unresolvedTempRefs(set, ['real_1', 'tmp_item'], 'createItem')).toEqual([]);
+    expect(service.unresolvedTempRefs(set, ['tmp_missing'], 'createItem')).toEqual(['tmp_missing']);
+    expect(service.unresolvedTempRefs(set, ['tmp_item'], 'createCategory')).toEqual(['tmp_item']);
+  });
+
+  it('confirm resolves a temp item ref across ops (createItem tempId → updateItem item_id)', async () => {
+    prisma.menuItem.create.mockResolvedValue({ id: 'item_real' });
+    prisma.menuItem.findFirst.mockResolvedValue({ id: 'item_real', name: 'X' });
+    prisma.menuItem.update.mockResolvedValue({ id: 'item_real' });
+    await service.appendOp('org_1', { type: 'createItem', args: { name: 'X', price_in_cents: 100 }, summary: 's', tempId: 'tmp_x' });
+    await service.appendOp('org_1', { type: 'updateItem', args: { item_id: 'tmp_x', price_in_cents: 200 }, summary: 's' });
+
+    await service.confirm('org_1');
+
+    expect(prisma.menuItem.findFirst).toHaveBeenCalledWith({ where: { id: 'item_real', organizationId: 'org_1' } });
+    expect(prisma.menuItem.update).toHaveBeenCalledWith({ where: { id: 'item_real' }, data: { priceInCents: 200 } });
+  });
+});
