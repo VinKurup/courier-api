@@ -60,7 +60,7 @@ export interface ExtractedSite {
   sourceUrls: string[];
 }
 
-const EXTRACTION_MODEL = process.env.INGESTION_MODEL ?? 'anthropic/claude-sonnet-4.5';
+const EXTRACTION_MODEL = process.env.INGESTION_MODEL ?? 'anthropic/claude-sonnet-4.6';
 
 // Total content budget across ALL pages in the user message (chars, not tokens).
 // ~150k chars ≈ 40k tokens. Menu extraction is intentionally out of scope here

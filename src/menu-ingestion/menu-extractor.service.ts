@@ -17,7 +17,7 @@ export type MenuExtractionInput =
   | { kind: 'pdf'; dataUrl: string }
   | { kind: 'image'; dataUrl: string };
 
-const MENU_MODEL = process.env.MENU_INGESTION_MODEL ?? 'anthropic/claude-sonnet-4.5';
+const MENU_MODEL = process.env.MENU_INGESTION_MODEL ?? 'anthropic/claude-sonnet-4.6';
 
 const SYSTEM_PROMPT = `You extract a restaurant menu into structured JSON.
 
