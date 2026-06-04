@@ -4,6 +4,7 @@ import { AgentService } from './agent.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { McpService } from '../mcp/mcp.service.js';
 import type { AgentEvent } from './agent.service.js';
+import { modelForAgentType, AGENT_MODEL, COMPOSER_MODEL } from './composer-model';
 
 // ============ Helpers ============
 
@@ -241,5 +242,15 @@ describe('AgentService', () => {
         if (originalKey) process.env.OPENROUTER_API_KEY = originalKey;
       }
     });
+  });
+});
+
+describe('modelForAgentType', () => {
+  it('uses the agent model for menu and storefront', () => {
+    expect(modelForAgentType('menu')).toBe(AGENT_MODEL);
+    expect(modelForAgentType('storefront')).toBe(AGENT_MODEL);
+  });
+  it('uses the composer model for promo', () => {
+    expect(modelForAgentType('promo')).toBe(COMPOSER_MODEL);
   });
 });

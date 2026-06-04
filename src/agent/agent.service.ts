@@ -7,7 +7,7 @@ import type { Organization, ChatMessage as PrismaChatMessage } from 'src/generat
 import { buildStorefrontSystemPrompt, STOREFRONT_AGENT_TOOLS } from './prompts/storefront.prompt';
 import { buildPromoSystemPrompt, PROMO_AGENT_TOOLS } from './prompts/promo.prompt';
 import { buildMenuSystemPrompt, MENU_AGENT_TOOLS } from './prompts/menu.prompt';
-import { COMPOSER_MODEL } from './composer-model';
+import { modelForAgentType } from './composer-model';
 
 // ============ Types ============
 
@@ -81,7 +81,7 @@ export class AgentService {
 
   async *chat(
     message: string,
-    model: string,
+    _model: string,
     organization: Organization,
     contextMessages: ORMessage[],
     opts: {
@@ -118,7 +118,9 @@ export class AgentService {
       const isStorefront = opts.agentType === 'storefront';
       const isPromo = opts.agentType === 'promo';
 
-      const effectiveModel = isPromo ? COMPOSER_MODEL : model;
+      // Model is server-owned, keyed on agentType. The client-supplied `model`
+      // arg is ignored (kept in the signature for now to avoid a wider refactor).
+      const effectiveModel = modelForAgentType(opts.agentType);
 
       let storefrontTools = STOREFRONT_AGENT_TOOLS;
       let orderingOnlyNotice: string | null = null;
