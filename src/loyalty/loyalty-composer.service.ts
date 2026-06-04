@@ -5,6 +5,58 @@ import { buildLoyaltyComposerSystemPrompt } from 'src/agent/prompts/loyalty.prom
 import { COMPOSER_MODEL } from 'src/agent/composer-model';
 import { LoyaltyEarnMode } from 'src/generated/prisma/client';
 
+// ---------------------------------------------------------------------------
+// validateParsedLoyaltyDraft — pure hard validation after parseLLMResponse.
+// kimi-k2 can't emit json_object, so the parsed object is untrusted: earn mode
+// must be a known enum, earn values sane, and every reward must reference a
+// real menu item with a positive point cost. Pure: never mutates its input.
+// Exported for unit-testing without the full NestJS module.
+// ---------------------------------------------------------------------------
+
+export interface LoyaltyMenuRefs {
+  itemIds: Set<string>;
+}
+
+export interface LoyaltyDraftValidationError {
+  error: string;
+  suggestions: string[];
+}
+
+/**
+ * Hard validation for the parsed loyalty draft (same untrusted-parse posture as
+ * the coupon composer — kimi-k2 can't emit json_object). Pure: never mutates
+ * its input. Earn mode must be a known enum, earn values sane, and every reward
+ * must reference a real menu item with a positive point cost.
+ */
+export function validateParsedLoyaltyDraft(
+  obj: Record<string, unknown>,
+  menu: LoyaltyMenuRefs,
+): Record<string, unknown> | LoyaltyDraftValidationError {
+  const reject = (error: string, suggestions: string[] = []): LoyaltyDraftValidationError => ({ error, suggestions });
+
+  if (obj.earn_mode !== 'PER_DOLLAR' && obj.earn_mode !== 'PER_ORDER') {
+    return reject('I can set points per dollar or per order. Which would you like?', ['1 point per dollar', '10 points per order']);
+  }
+
+  const rate = obj.earn_mode === 'PER_DOLLAR' ? obj.earn_rate_points_per_dollar : obj.earn_points_per_order;
+  if (rate != null && (typeof rate !== 'number' || rate < 0)) {
+    return reject('The earn rate looks off. Try restating it.', ['1 point per dollar']);
+  }
+
+  const rewards = Array.isArray(obj.rewards) ? obj.rewards : [];
+  for (const r of rewards) {
+    const reward = r as { menu_item_id?: unknown; point_cost?: unknown };
+    if (typeof reward.menu_item_id !== 'string' || !menu.itemIds.has(reward.menu_item_id)) {
+      return reject("One of the rewards points at an item that isn't on your menu.", []);
+    }
+    if (typeof reward.point_cost !== 'number' || reward.point_cost <= 0) {
+      return reject('Each reward needs a positive point cost.', ['100 points for a free side']);
+    }
+  }
+
+  return obj; // pure — no mutation needed (no clamping for loyalty)
+}
+
 const COMPOSER_TIMEOUT_MS = 30_000;
 const FALLBACK_SUBTOTAL_CENTS = 2500; // $25 default when org has no order history
 
@@ -109,6 +161,15 @@ export class LoyaltyComposerService {
 
     if ('error' in parsed) {
       return { ok: false, error: parsed.error, suggestions: parsed.suggestions ?? FALLBACK_SUGGESTIONS };
+    }
+
+    // Hard-validate the parsed draft before consuming it.
+    // Build LoyaltyMenuRefs from the data already loaded above — no new DB queries.
+    const loyaltyMenuRefs: LoyaltyMenuRefs = { itemIds: menuItemIds };
+    const validated = validateParsedLoyaltyDraft(parsed as unknown as Record<string, unknown>, loyaltyMenuRefs);
+    if ('error' in validated && typeof validated.error === 'string') {
+      const err = validated as LoyaltyDraftValidationError;
+      return { ok: false, error: err.error, suggestions: err.suggestions };
     }
 
     const validation = this.validate(parsed, menuItemIds);
