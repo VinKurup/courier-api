@@ -44,4 +44,34 @@ export class ShopperBridgedController {
     if (!session) throw new BadRequestException('No bridge session');
     return this.shopper.getMarketingOptInStatus(session.shopperId, session.organizationId);
   }
+
+  /**
+   * The shopper's loyalty balance at THIS storefront's org. Scoped to the
+   * bridge session's org so a tenant-scoped cookie can't read balances at other
+   * restaurants. Returns 0 or 1 rows; the storefront treats absence as 0.
+   * The bearer-authed ShopperController.loyalty serves primary-host callers.
+   * Path is distinct from that controller's `loyalty` to avoid a route clash
+   * (both share the `shopper` prefix).
+   */
+  @Get('loyalty-balance')
+  @BridgedShopperAuth()
+  async loyalty(@Req() req: Request) {
+    const session = req.bridgeSession;
+    if (!session) throw new BadRequestException('No bridge session');
+    return this.shopper.getLoyaltyForOrg(session.shopperId, session.organizationId);
+  }
+
+  /**
+   * The signed-in shopper's Clerk profile (email + name), so the storefront can
+   * show who they're signed in as and pre-fill checkout. The bridge cookie
+   * carries no profile, and the bearer `/v1/shopper/me` is unreachable from a
+   * tenant page — this is the cookie-authed equivalent.
+   */
+  @Get('profile')
+  @BridgedShopperAuth()
+  async profile(@Req() req: Request) {
+    const session = req.bridgeSession;
+    if (!session) throw new BadRequestException('No bridge session');
+    return this.shopper.getProfile(session.shopperId);
+  }
 }

@@ -103,11 +103,17 @@ export class StorefrontsService {
     });
     if (!restaurant) return null;
 
-    const [menu, operatingHours] = await Promise.all([
+    const [menu, operatingHours, loyaltyProgram] = await Promise.all([
       this.restaurants.getMenuCategories(restaurant.id),
       this.prisma.operatingHour.findMany({
         where: { restaurantId: restaurant.id },
         orderBy: { dayOfWeek: 'asc' },
+      }),
+      // The storefront gates all loyalty UI on isActive. Without this the
+      // field is undefined client-side and loyalty never renders.
+      this.prisma.loyaltyProgram.findUnique({
+        where: { organizationId: storefront.organizationId },
+        select: { isActive: true },
       }),
     ]);
     const filteredStorefront = withResolvedFonts(await this.hideDeadCarouselSlides(storefront));
@@ -123,6 +129,7 @@ export class StorefrontsService {
         operatingHours,
         organization: {
           id: storefront.organizationId,
+          loyaltyProgram: loyaltyProgram ?? { isActive: false },
           storefront: filteredStorefront,
         },
       },
@@ -305,11 +312,15 @@ export class StorefrontsService {
     });
     if (!restaurant) return null;
 
-    const [menu, operatingHours] = await Promise.all([
+    const [menu, operatingHours, loyaltyProgram] = await Promise.all([
       this.restaurants.getMenuCategories(restaurant.id),
       this.prisma.operatingHour.findMany({
         where: { restaurantId: restaurant.id },
         orderBy: { dayOfWeek: 'asc' },
+      }),
+      this.prisma.loyaltyProgram.findUnique({
+        where: { organizationId: orgId },
+        select: { isActive: true },
       }),
     ]);
     const filtered = withResolvedFonts(await this.hideDeadCarouselSlides(merged));
@@ -321,6 +332,7 @@ export class StorefrontsService {
         operatingHours,
         organization: {
           id: orgId,
+          loyaltyProgram: loyaltyProgram ?? { isActive: false },
           storefront: filtered,
         },
       },

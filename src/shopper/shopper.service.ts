@@ -137,6 +137,35 @@ export class ShopperService {
     };
   }
 
+  /**
+   * Loyalty balance for one org, scoped to the bridge session's tenant. Returns
+   * an array (0 or 1 rows) so it mirrors {@link getLoyalty}'s shape — the
+   * storefront filters client-side and treats a missing row as a 0 balance. We
+   * scope to `organizationId` rather than reuse `getLoyalty` so a tenant-scoped
+   * cookie never sees the shopper's balances at other restaurants.
+   */
+  async getLoyaltyForOrg(accountId: string, organizationId: string) {
+    const customer = await this.prisma.customer.findFirst({
+      where: { accountId, organizationId },
+      select: {
+        id: true,
+        loyaltyPoints: true,
+        totalOrders: true,
+        totalSpentInCents: true,
+      },
+    });
+    if (!customer) return [];
+    return [
+      {
+        customerId: customer.id,
+        organizationId,
+        loyaltyPoints: customer.loyaltyPoints,
+        totalOrders: customer.totalOrders,
+        totalSpentInCents: customer.totalSpentInCents,
+      },
+    ];
+  }
+
   /** One row per restaurant the shopper has a Customer record at. */
   async getLoyalty(accountId: string) {
     const customers = await this.prisma.customer.findMany({
