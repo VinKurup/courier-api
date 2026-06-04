@@ -276,6 +276,38 @@ export class DispatchService {
         discountInCents = quote.discountInCents;
       }
 
+      let loyaltyRewardId: string | null = null;
+      let loyaltyPointsSpent = 0;
+      let rewardLine: {
+        menuItemId: string;
+        name: string;
+        quantity: number;
+        unitPriceInCents: number;
+        totalInCents: number;
+        modifiers: { create: [] };
+      } | null = null;
+      if (dto.loyaltyRewardId) {
+        const quote = await this.loyalty.quoteRedemption(
+          {
+            organizationId: restaurant.organizationId,
+            customerId: customer.id,
+            rewardId: dto.loyaltyRewardId,
+            subtotalInCents: dto.subtotalInCents,
+          },
+          tx,
+        );
+        loyaltyRewardId = quote.rewardId;
+        loyaltyPointsSpent = quote.pointCost;
+        rewardLine = {
+          menuItemId: quote.menuItemId,
+          name: quote.menuItemName,
+          quantity: 1,
+          unitPriceInCents: 0,
+          totalInCents: 0,
+          modifiers: { create: [] },
+        };
+      }
+
       const totalInCents = Math.max(
         0,
         dto.subtotalInCents + taxInCents + (dto.deliveryFeeInCents ?? 0) + (dto.tipInCents ?? 0) - discountInCents,
@@ -303,32 +335,37 @@ export class DispatchService {
           tipInCents: dto.tipInCents ?? 0,
           discountInCents,
           totalInCents,
+          loyaltyRewardId,
+          loyaltyPointsSpent,
           notes: dto.notes,
           scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : null,
           paymentMethod: dto.paymentMethod,
           items: {
-            create: dto.items.map((item) => {
-              const modifierTotal = (item.modifiers ?? []).reduce(
-                (sum, m) => sum + m.priceInCents * (m.quantity ?? 1),
-                0,
-              );
-              return {
-                menuItemId: item.menuItemId,
-                name: item.name,
-                quantity: item.quantity,
-                unitPriceInCents: item.unitPriceInCents,
-                totalInCents: item.quantity * item.unitPriceInCents + modifierTotal,
-                notes: item.notes,
-                modifiers: {
-                  create: (item.modifiers ?? []).map((mod) => ({
-                    modifierId: mod.modifierId,
-                    name: mod.name,
-                    priceInCents: mod.priceInCents,
-                    quantity: mod.quantity ?? 1,
-                  })),
-                },
-              };
-            }),
+            create: [
+              ...dto.items.map((item) => {
+                const modifierTotal = (item.modifiers ?? []).reduce(
+                  (sum, m) => sum + m.priceInCents * (m.quantity ?? 1),
+                  0,
+                );
+                return {
+                  menuItemId: item.menuItemId,
+                  name: item.name,
+                  quantity: item.quantity,
+                  unitPriceInCents: item.unitPriceInCents,
+                  totalInCents: item.quantity * item.unitPriceInCents + modifierTotal,
+                  notes: item.notes,
+                  modifiers: {
+                    create: (item.modifiers ?? []).map((mod) => ({
+                      modifierId: mod.modifierId,
+                      name: mod.name,
+                      priceInCents: mod.priceInCents,
+                      quantity: mod.quantity ?? 1,
+                    })),
+                  },
+                };
+              }),
+              ...(rewardLine ? [rewardLine] : []),
+            ],
           },
         },
         include: {
