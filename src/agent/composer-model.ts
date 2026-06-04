@@ -14,6 +14,15 @@ export const COMPOSER_MODEL = 'moonshotai/kimi-k2';
 export const AGENT_MODEL = 'anthropic/claude-sonnet-4';
 
 /**
+ * Newsletter copy is prose / brand-voice work, not schema translation, and has
+ * no "confirm card catches the error" net for mediocre output — so it doesn't
+ * belong in the cheap COMPOSER_MODEL bucket. Haiku 4.5 is strong at controllable
+ * English tone; newsletter sends are infrequent, so the per-call cost is
+ * negligible at pilot volume. (Spec item b — promoted out of the cheap bucket.)
+ */
+export const NEWSLETTER_MODEL = 'anthropic/claude-haiku-4.5';
+
+/**
  * Server-authoritative model selection. The model is a property of the agent
  * type, never the client request — same posture as server-owned tax rates and
  * refund logic. Closes the cost/abuse vector of trusting dto.model.
