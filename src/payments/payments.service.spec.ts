@@ -57,7 +57,7 @@ describe('PaymentsService — capture idempotency', () => {
 
   it('dispatches when the CAS flips PENDING→CAPTURED (count 1)', async () => {
     deps.prisma.order.updateMany.mockResolvedValue({ count: 1 });
-    deps.prisma.order.findUnique.mockResolvedValue({ customerId: 'c1', loyaltyRewardId: null, loyaltyPointsSpent: 0 });
+    deps.prisma.order.findUnique.mockResolvedValue({ customerId: 'c1', loyaltyRewardId: null, loyaltyPointsSpent: 0 }); // handler reads loyalty fields after the CAS; null reward = no redemption
     const service = await build(deps);
 
     await service.handleWebhookEvent(succeededEvent('o1'));
@@ -76,5 +76,42 @@ describe('PaymentsService — capture idempotency', () => {
     await service.handleWebhookEvent(succeededEvent('o1'));
 
     expect(deps.dispatch.dispatchOrder).not.toHaveBeenCalled();
+  });
+
+  it('applies the redemption when the captured order has a stamped reward', async () => {
+    deps.prisma.order.updateMany.mockResolvedValue({ count: 1 });
+    deps.prisma.order.findUnique.mockResolvedValue({ customerId: 'c1', loyaltyRewardId: 'rw_1', loyaltyPointsSpent: 200 });
+    const service = await build(deps);
+
+    await service.handleWebhookEvent(succeededEvent('o1'));
+
+    expect(deps.loyalty.applyRedemption).toHaveBeenCalledExactlyOnceWith({
+      customerId: 'c1',
+      rewardId: 'rw_1',
+      orderId: 'o1',
+      pointCost: 200,
+    });
+    expect(deps.dispatch.dispatchOrder).toHaveBeenCalledExactlyOnceWith('o1');
+  });
+
+  it('skips redemption when the order has no reward', async () => {
+    deps.prisma.order.updateMany.mockResolvedValue({ count: 1 });
+    deps.prisma.order.findUnique.mockResolvedValue({ customerId: 'c1', loyaltyRewardId: null, loyaltyPointsSpent: 0 });
+    const service = await build(deps);
+
+    await service.handleWebhookEvent(succeededEvent('o1'));
+
+    expect(deps.loyalty.applyRedemption).not.toHaveBeenCalled();
+  });
+
+  it('still dispatches when applyRedemption throws (debit is best-effort)', async () => {
+    deps.prisma.order.updateMany.mockResolvedValue({ count: 1 });
+    deps.prisma.order.findUnique.mockResolvedValue({ customerId: 'c1', loyaltyRewardId: 'rw_1', loyaltyPointsSpent: 200 });
+    deps.loyalty.applyRedemption.mockRejectedValue(new Error('loyalty db down'));
+    const service = await build(deps);
+
+    await service.handleWebhookEvent(succeededEvent('o1'));
+
+    expect(deps.dispatch.dispatchOrder).toHaveBeenCalledExactlyOnceWith('o1');
   });
 });

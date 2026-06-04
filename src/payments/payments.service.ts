@@ -401,6 +401,30 @@ export class PaymentsService {
       return;
     }
 
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      select: { customerId: true, loyaltyRewardId: true, loyaltyPointsSpent: true },
+    });
+    if (order?.loyaltyRewardId && order.customerId && order.loyaltyPointsSpent > 0) {
+      try {
+        await this.loyalty.applyRedemption({
+          customerId: order.customerId,
+          rewardId: order.loyaltyRewardId,
+          orderId,
+          pointCost: order.loyaltyPointsSpent,
+        });
+      } catch (err) {
+        // Never let a redemption-debit failure block dispatch — the customer
+        // paid and must get their order. The order keeps its stamped
+        // loyaltyRewardId with no REDEMPTION ledger row, so a missed debit is
+        // detectable and reconcilable later.
+        this.logger.error(
+          `applyRedemption failed for captured order ${orderId}; dispatching anyway`,
+          err instanceof Error ? err.stack : String(err),
+        );
+      }
+    }
+
     await this.dispatchService.dispatchOrder(orderId);
     this.logger.log(`Order ${orderId} paid (PaymentIntent ${pi.id}) and dispatched`);
   }
