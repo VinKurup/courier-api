@@ -9,9 +9,10 @@ export const COMPOSER_MODEL = 'moonshotai/kimi-k2';
  * Multi-turn tool-calling model for the agentic engines (menu, storefront).
  * Sonnet — not for "intensity" but for tool-calling reliability (small models
  * drop tool calls / hallucinate args), and staged change-sets make the menu
- * agent's job harder. Matches the client's former DEFAULT_MODEL.
+ * agent's job harder. Pinned to a concrete version (not a floating "latest"
+ * alias) so tool-calling behavior can't shift without a deliberate bump.
  */
-export const AGENT_MODEL = 'anthropic/claude-sonnet-4';
+export const AGENT_MODEL = 'anthropic/claude-sonnet-4.6';
 
 /**
  * Newsletter copy is prose / brand-voice work, not schema translation, and has
