@@ -5,6 +5,97 @@ import { buildPromoComposerSystemPrompt } from 'src/agent/prompts/promo.prompt';
 import { COMPOSER_MODEL } from 'src/agent/composer-model';
 import type { DiscountType } from 'src/generated/prisma/client';
 
+// ---------------------------------------------------------------------------
+// validateParsedDraft — pure hard validation + clamping after parseLLMResponse.
+// kimi-k2 can't emit json_object, so the parsed object is untrusted: every
+// field is checked, out-of-range numbers are clamped, and references must
+// resolve. Returns a new object (never mutates the input) on success, or a
+// DraftValidationError with clarifying text on failure. Exported for
+// unit-testing without the full NestJS module.
+// ---------------------------------------------------------------------------
+
+export interface MenuRefs {
+  itemIds: Set<string>;
+  categoryIds: Set<string>;
+}
+
+export interface DraftValidationError {
+  error: string;
+  suggestions: string[];
+}
+
+export function validateParsedDraft(
+  obj: Record<string, unknown>,
+  menu: MenuRefs,
+): Record<string, unknown> | DraftValidationError {
+  const reject = (error: string, suggestions: string[] = []): DraftValidationError => ({ error, suggestions });
+
+  const type = obj.discount_type;
+  let value = obj.discount_value;
+
+  if (typeof value !== 'number' || Number.isNaN(value)) {
+    return reject("I need a clearer discount. Try naming the % off or $ off.", [
+      '20% off orders over $30',
+      '$5 off any order',
+    ]);
+  }
+  if (value < 0) {
+    return reject("A discount can't be negative. Try again with a positive amount.", [
+      '20% off',
+      '$5 off any order',
+    ]);
+  }
+  if (type === 'PERCENTAGE' || type === 'BOGO') {
+    if (value > 100) value = 100; // clamp
+  }
+
+  if (type === 'BOGO' && !obj.free_item) {
+    return reject('A buy-one-get-one needs a free item. Which item should be free?', [
+      'Buy any pizza, get garlic bread free',
+    ]);
+  }
+
+  const restrictions = obj.item_restrictions as
+    | { menu_item_ids?: unknown; category_ids?: unknown }
+    | null
+    | undefined;
+  if (restrictions) {
+    const itemIds = Array.isArray(restrictions.menu_item_ids) ? restrictions.menu_item_ids : [];
+    const catIds = Array.isArray(restrictions.category_ids) ? restrictions.category_ids : [];
+    for (const id of itemIds) {
+      if (typeof id !== 'string' || !menu.itemIds.has(id)) {
+        return reject("One of the items I picked isn't on your menu. Can you name it differently?", []);
+      }
+    }
+    for (const id of catIds) {
+      if (typeof id !== 'string' || !menu.categoryIds.has(id)) {
+        return reject("One of the categories I picked isn't on your menu. Can you name it differently?", []);
+      }
+    }
+  }
+
+  const free = obj.free_item as { menu_item_id?: unknown } | null | undefined;
+  if (free && (typeof free.menu_item_id !== 'string' || !menu.itemIds.has(free.menu_item_id))) {
+    return reject("The free item isn't on your menu. Which item should be free?", []);
+  }
+
+  for (const key of ['min_order_in_cents', 'max_usages', 'per_customer_limit'] as const) {
+    const n = obj[key];
+    if (n != null && (typeof n !== 'number' || n < 0)) {
+      return reject('One of the numbers looks off. Try restating the offer.', []);
+    }
+  }
+
+  for (const key of ['starts_at', 'expires_at'] as const) {
+    const d = obj[key];
+    if (d != null && (typeof d !== 'string' || Number.isNaN(Date.parse(d)))) {
+      return reject("I couldn't read one of the dates. Try a plain date like 'end of month'.", []);
+    }
+  }
+
+  return { ...obj, discount_value: value };
+}
+
 const COMPOSER_TIMEOUT_MS = 30_000;
 
 interface ComposerInput {
@@ -122,42 +213,55 @@ export class CouponComposerService {
       };
     }
 
+    // Hard-validate + clamp the parsed draft before consuming it.
+    // Build MenuRefs from the data already loaded above — no new DB queries.
+    const menuRefs: MenuRefs = {
+      itemIds: new Set(menuItems.map((m) => m.id)),
+      categoryIds: new Set(menuCategories.map((c) => c.id)),
+    };
+    const validated = validateParsedDraft(parsed as unknown as Record<string, unknown>, menuRefs);
+    if ('error' in validated && typeof validated.error === 'string') {
+      const err = validated as DraftValidationError;
+      return { ok: false, error: err.error, suggestions: err.suggestions };
+    }
+    const safe = validated as unknown as typeof parsed;
+
     // Default to unlimited per customer (null). The prompt only asks the LLM
     // to set this when the operator explicitly says "one per customer" or
     // "first-time only" — most codes (SUMMER25, free-shipping) are reusable.
-    const perCustomerLimit = parsed.per_customer_limit ?? null;
+    const perCustomerLimit = safe.per_customer_limit ?? null;
 
     const draft = await this.couponsService.createDraft(organizationId, {
       updateOfCouponId: priorDraft?.updateOfCouponId,
-      code: parsed.code,
-      description: parsed.description,
-      discountType: parsed.discount_type as DiscountType,
-      discountValue: parsed.discount_value,
-      minOrderInCents: parsed.min_order_in_cents ?? null,
-      maxUsages: parsed.max_usages ?? null,
+      code: safe.code,
+      description: safe.description,
+      discountType: safe.discount_type as DiscountType,
+      discountValue: safe.discount_value,
+      minOrderInCents: safe.min_order_in_cents ?? null,
+      maxUsages: safe.max_usages ?? null,
       perCustomerLimit,
-      itemRestrictions: parsed.item_restrictions
+      itemRestrictions: safe.item_restrictions
         ? {
-            menuItemIds: parsed.item_restrictions.menu_item_ids,
-            categoryIds: parsed.item_restrictions.category_ids,
+            menuItemIds: safe.item_restrictions.menu_item_ids,
+            categoryIds: safe.item_restrictions.category_ids,
           }
         : null,
-      freeItem: parsed.free_item
+      freeItem: safe.free_item
         ? {
-            menuItemId: parsed.free_item.menu_item_id,
-            quantity: parsed.free_item.quantity ?? 1,
+            menuItemId: safe.free_item.menu_item_id,
+            quantity: safe.free_item.quantity ?? 1,
           }
         : null,
-      customerEligibility: parsed.customer_eligibility
+      customerEligibility: safe.customer_eligibility
         ? {
-            requireMember: parsed.customer_eligibility.require_member || undefined,
-            firstOrderOnly: parsed.customer_eligibility.first_order_only || undefined,
-            minLifetimeOrders: parsed.customer_eligibility.min_lifetime_orders ?? undefined,
-            minLoyaltyPoints: parsed.customer_eligibility.min_loyalty_points ?? undefined,
+            requireMember: safe.customer_eligibility.require_member || undefined,
+            firstOrderOnly: safe.customer_eligibility.first_order_only || undefined,
+            minLifetimeOrders: safe.customer_eligibility.min_lifetime_orders ?? undefined,
+            minLoyaltyPoints: safe.customer_eligibility.min_loyalty_points ?? undefined,
           }
         : null,
-      startsAt: parsed.starts_at ?? null,
-      expiresAt: parsed.expires_at ?? null,
+      startsAt: safe.starts_at ?? null,
+      expiresAt: safe.expires_at ?? null,
     });
 
     return { ok: true, draft };

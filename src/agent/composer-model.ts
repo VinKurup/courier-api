@@ -4,3 +4,26 @@
  * we don't want to bill operators Sonnet rates for "make a 20% off coupon."
  */
 export const COMPOSER_MODEL = 'moonshotai/kimi-k2';
+
+/**
+ * Multi-turn tool-calling model for the agentic engines (menu, storefront).
+ * Sonnet — not for "intensity" but for tool-calling reliability (small models
+ * drop tool calls / hallucinate args), and staged change-sets make the menu
+ * agent's job harder. Matches the client's former DEFAULT_MODEL.
+ */
+export const AGENT_MODEL = 'anthropic/claude-sonnet-4';
+
+/**
+ * Server-authoritative model selection. The model is a property of the agent
+ * type, never the client request — same posture as server-owned tax rates and
+ * refund logic. Closes the cost/abuse vector of trusting dto.model.
+ */
+export function modelForAgentType(agentType: 'storefront' | 'promo' | 'menu'): string {
+  switch (agentType) {
+    case 'menu':
+    case 'storefront':
+      return AGENT_MODEL;
+    case 'promo':
+      return COMPOSER_MODEL;
+  }
+}
