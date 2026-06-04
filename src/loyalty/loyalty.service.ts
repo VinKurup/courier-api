@@ -331,6 +331,50 @@ export class LoyaltyService {
     }
   }
 
+  /**
+   * Credit redeemed points back on a full refund / cancel-after-capture. Mirror
+   * of reverseOrderEarn, but writes its own REDEMPTION_REVERSAL reason so it
+   * never collides with the earn reversal on an order that had both. Idempotent
+   * via the `LoyaltyTransaction_orderId_redemptionReversal_key` partial unique
+   * index — a refund and the charge.refunded webhook can both call this; the
+   * second insert raises P2002, swallowed as a no-op.
+   */
+  async reverseRedemption(orderId: string): Promise<void> {
+    const redemption = await this.prisma.loyaltyTransaction.findFirst({
+      where: { orderId, reason: LoyaltyTransactionReason.REDEMPTION },
+    });
+    if (!redemption) return;
+
+    const points = -redemption.delta; // delta was negative; credit back the positive amount
+    if (points <= 0) return;
+
+    try {
+      await this.prisma.$transaction([
+        this.prisma.customer.update({
+          where: { id: redemption.customerId },
+          data: { loyaltyPoints: { increment: points } },
+        }),
+        this.prisma.loyaltyTransaction.create({
+          data: {
+            customerId: redemption.customerId,
+            delta: points,
+            reason: LoyaltyTransactionReason.REDEMPTION_REVERSAL,
+            orderId,
+            rewardId: redemption.rewardId,
+            note: 'Order refunded',
+          },
+        }),
+      ]);
+      this.logger.log(`Reversed ${points} pt redemption for refunded order ${orderId}`);
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        this.logger.debug(`Redemption reversal already recorded for order ${orderId}; skipping`);
+        return;
+      }
+      throw err;
+    }
+  }
+
   private computeEarn(program: LoyaltyProgram, subtotalInCents: number): number {
     if (program.earnMode === LoyaltyEarnMode.PER_ORDER) {
       return Math.max(0, program.earnPointsPerOrder);

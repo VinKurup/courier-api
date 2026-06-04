@@ -134,3 +134,51 @@ describe('LoyaltyService.applyRedemption', () => {
     await expect(service.applyRedemption(params)).rejects.toThrow('db down');
   });
 });
+
+describe('LoyaltyService.reverseRedemption', () => {
+  function makeReversePrisma() {
+    return {
+      loyaltyTransaction: { findFirst: vi.fn(), create: vi.fn() },
+      customer: { update: vi.fn() },
+      $transaction: vi.fn(),
+    };
+  }
+  async function buildReverse(prisma: ReturnType<typeof makeReversePrisma>) {
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        LoyaltyService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: CACHE_MANAGER, useValue: { get: vi.fn(), set: vi.fn(), del: vi.fn() } },
+      ],
+    }).compile();
+    return moduleRef.get(LoyaltyService);
+  }
+
+  it('does nothing when there was no redemption', async () => {
+    const prisma = makeReversePrisma();
+    prisma.loyaltyTransaction.findFirst.mockResolvedValue(null);
+    const service = await buildReverse(prisma);
+    await service.reverseRedemption('o1');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('credits the redeemed points back in one transaction', async () => {
+    const prisma = makeReversePrisma();
+    prisma.loyaltyTransaction.findFirst.mockResolvedValue({ customerId: 'c1', delta: -200, rewardId: 'rw_1' });
+    prisma.$transaction.mockResolvedValue([]);
+    const service = await buildReverse(prisma);
+    await service.reverseRedemption('o1');
+    expect(prisma.$transaction).toHaveBeenCalledOnce();
+  });
+
+  it('is a no-op when the reversal already exists (P2002)', async () => {
+    const prisma = makeReversePrisma();
+    prisma.loyaltyTransaction.findFirst.mockResolvedValue({ customerId: 'c1', delta: -200, rewardId: 'rw_1' });
+    const { Prisma } = await import('../generated/prisma/client.js');
+    prisma.$transaction.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'x' }),
+    );
+    const service = await buildReverse(prisma);
+    await expect(service.reverseRedemption('o1')).resolves.toBeUndefined();
+  });
+});
