@@ -1,4 +1,4 @@
-import { ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { randomBytes } from 'node:crypto';
@@ -6,6 +6,8 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import {
   LoyaltyEarnMode,
   LoyaltyTransactionReason,
+  MenuItemStatus,
+  Prisma,
   type LoyaltyProgram,
   type LoyaltyReward,
 } from 'src/generated/prisma/client';
@@ -22,6 +24,13 @@ export interface CreditEarnParams {
 export interface CreditEarnResult {
   pointsCredited: number;
   programActive: boolean;
+}
+
+export interface RedemptionQuote {
+  rewardId: string;
+  menuItemId: string;
+  menuItemName: string;
+  pointCost: number;
 }
 
 export interface DraftReward {
@@ -47,6 +56,13 @@ export interface LoyaltyDraft {
   riskFlags: string[];
   summary: string;
 }
+
+/**
+ * Both a Prisma client and a transaction client expose the same model methods
+ * we use. Accept either so this service can be called from a preview endpoint
+ * (regular client) or inside the createOrder transaction.
+ */
+type PrismaLike = PrismaService | Prisma.TransactionClient;
 
 const DRAFT_TTL_MS = 10 * 60 * 1000;
 const DRAFT_KEY_PREFIX = 'loyalty-draft:';
@@ -218,6 +234,61 @@ export class LoyaltyService {
     ]);
 
     this.logger.log(`Reversed ${points} pt for refunded order ${orderId}`);
+  }
+
+  /**
+   * Validate that a customer may redeem a reward on this order. Read-only —
+   * used at order creation to fail fast. `subtotalInCents` is the PAID subtotal:
+   * a reward must ride a real order, never be the whole cart. Pass a tx to run
+   * inside the createOrder transaction.
+   */
+  async quoteRedemption(
+    params: { organizationId: string; customerId: string; rewardId: string; subtotalInCents: number },
+    tx: PrismaLike = this.prisma,
+  ): Promise<RedemptionQuote> {
+    if (params.subtotalInCents <= 0) {
+      throw new BadRequestException('Add the reward to an order with at least one paid item.');
+    }
+
+    const program = await tx.loyaltyProgram.findUnique({ where: { organizationId: params.organizationId } });
+    if (!program || !program.isActive) {
+      throw new BadRequestException('The loyalty program is not active.');
+    }
+
+    const reward = await tx.loyaltyReward.findUnique({
+      where: { id: params.rewardId },
+      include: {
+        program: { select: { organizationId: true } },
+        menuItem: { select: { id: true, name: true, status: true } },
+      },
+    });
+    if (!reward || reward.program.organizationId !== params.organizationId) {
+      throw new BadRequestException('Reward not found.');
+    }
+    if (!reward.isActive) {
+      throw new BadRequestException('This reward is no longer available.');
+    }
+    if (!reward.menuItem || reward.menuItem.status !== MenuItemStatus.ACTIVE) {
+      throw new BadRequestException('This reward is currently unavailable.');
+    }
+
+    const customer = await tx.customer.findUnique({
+      where: { id: params.customerId },
+      select: { accountId: true, loyaltyPoints: true },
+    });
+    if (!customer?.accountId) {
+      throw new BadRequestException('Sign in to redeem rewards.');
+    }
+    if (customer.loyaltyPoints < reward.pointCost) {
+      throw new BadRequestException('Not enough points for this reward.');
+    }
+
+    return {
+      rewardId: reward.id,
+      menuItemId: reward.menuItem.id,
+      menuItemName: reward.menuItem.name,
+      pointCost: reward.pointCost,
+    };
   }
 
   private computeEarn(program: LoyaltyProgram, subtotalInCents: number): number {
