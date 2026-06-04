@@ -417,10 +417,4 @@ export class PaymentsService {
     this.logger.log(`Order ${orderId} payment failed (PaymentIntent ${pi.id})`);
   }
 
-  /**
-   * Construct and verify a Stripe webhook event from the raw body.
-   */
-  constructEvent(rawBody: Buffer, signature: string): Stripe.Event {
-    return this.stripe.webhooks.constructEvent(rawBody, signature, process.env.STRIPE_WEBHOOK_SECRET!);
-  }
 }
