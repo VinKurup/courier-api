@@ -388,27 +388,20 @@ export class PaymentsService {
       return;
     }
 
-    const order = await this.prisma.order.findUnique({ where: { id: orderId } });
-    if (!order) {
-      this.logger.warn(`Order ${orderId} not found for succeeded PaymentIntent ${pi.id}`);
-      return;
-    }
-    if (order.paymentStatus === PaymentStatus.CAPTURED) {
-      this.logger.debug(`Order ${orderId} already captured, skipping`);
-      return;
-    }
-
-    await this.prisma.order.update({
-      where: { id: orderId },
-      data: {
-        paymentStatus: PaymentStatus.CAPTURED,
-        stripePaymentIntentId: pi.id,
-        paidAt: new Date(),
-      },
+    // Atomic compare-and-swap. Only the delivery that flips PENDING→CAPTURED
+    // proceeds; concurrent re-deliveries see count 0 and bail, so dispatch and
+    // the confirmation email fire exactly once. (Replaces a non-atomic
+    // findUnique→check→update that could double-fire under concurrent delivery.)
+    const res = await this.prisma.order.updateMany({
+      where: { id: orderId, paymentStatus: PaymentStatus.PENDING },
+      data: { paymentStatus: PaymentStatus.CAPTURED, stripePaymentIntentId: pi.id, paidAt: new Date() },
     });
+    if (res.count === 0) {
+      this.logger.debug(`Order ${orderId} not PENDING (already captured or missing); skipping`);
+      return;
+    }
 
     await this.dispatchService.dispatchOrder(orderId);
-
     this.logger.log(`Order ${orderId} paid (PaymentIntent ${pi.id}) and dispatched`);
   }
 

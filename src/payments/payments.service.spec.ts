@@ -1,0 +1,80 @@
+import { Test } from '@nestjs/testing';
+import { PaymentsService } from './payments.service.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { DispatchService } from '../dispatch/dispatch.service.js';
+import { LoyaltyService } from '../loyalty/loyalty.service.js';
+import { OrderEventsService } from '../order-events/order-events.service.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
+import { STRIPE_CLIENT } from '../stripe/stripe.module.js';
+
+function makeDeps() {
+  const prisma = {
+    order: {
+      updateMany: vi.fn(),
+      findUnique: vi.fn(),
+      update: vi.fn(),
+      findFirst: vi.fn(),
+    },
+  };
+  const dispatch = { dispatchOrder: vi.fn().mockResolvedValue(undefined) };
+  const loyalty = {
+    reverseOrderEarn: vi.fn().mockResolvedValue(undefined),
+    reverseRedemption: vi.fn().mockResolvedValue(undefined),
+    applyRedemption: vi.fn().mockResolvedValue(undefined),
+  };
+  const events = { record: vi.fn().mockResolvedValue(undefined) };
+  const realtime = { emitOrderStatusById: vi.fn().mockResolvedValue(undefined) };
+  const stripe = {};
+  return { prisma, dispatch, loyalty, events, realtime, stripe };
+}
+
+async function build(deps: ReturnType<typeof makeDeps>) {
+  const moduleRef = await Test.createTestingModule({
+    providers: [
+      PaymentsService,
+      { provide: PrismaService, useValue: deps.prisma },
+      { provide: DispatchService, useValue: deps.dispatch },
+      { provide: LoyaltyService, useValue: deps.loyalty },
+      { provide: OrderEventsService, useValue: deps.events },
+      { provide: RealtimeService, useValue: deps.realtime },
+      { provide: STRIPE_CLIENT, useValue: deps.stripe },
+    ],
+  }).compile();
+  return moduleRef.get(PaymentsService);
+}
+
+// Reach the private handler through the public webhook entrypoint.
+function succeededEvent(orderId: string | undefined) {
+  return { type: 'payment_intent.succeeded', data: { object: { id: 'pi_1', metadata: { orderId } } } } as never;
+}
+
+describe('PaymentsService — capture idempotency', () => {
+  let deps: ReturnType<typeof makeDeps>;
+
+  beforeEach(() => {
+    deps = makeDeps();
+  });
+
+  it('dispatches when the CAS flips PENDING→CAPTURED (count 1)', async () => {
+    deps.prisma.order.updateMany.mockResolvedValue({ count: 1 });
+    deps.prisma.order.findUnique.mockResolvedValue({ customerId: 'c1', loyaltyRewardId: null, loyaltyPointsSpent: 0 });
+    const service = await build(deps);
+
+    await service.handleWebhookEvent(succeededEvent('o1'));
+
+    expect(deps.prisma.order.updateMany).toHaveBeenCalledWith({
+      where: { id: 'o1', paymentStatus: 'PENDING' },
+      data: expect.objectContaining({ paymentStatus: 'CAPTURED', stripePaymentIntentId: 'pi_1' }),
+    });
+    expect(deps.dispatch.dispatchOrder).toHaveBeenCalledExactlyOnceWith('o1');
+  });
+
+  it('does not dispatch when the CAS loses the race (count 0)', async () => {
+    deps.prisma.order.updateMany.mockResolvedValue({ count: 0 });
+    const service = await build(deps);
+
+    await service.handleWebhookEvent(succeededEvent('o1'));
+
+    expect(deps.dispatch.dispatchOrder).not.toHaveBeenCalled();
+  });
+});
