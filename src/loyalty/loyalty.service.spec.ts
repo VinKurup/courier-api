@@ -92,3 +92,45 @@ describe('LoyaltyService.quoteRedemption', () => {
     await expect(service.quoteRedemption(params)).rejects.toBeInstanceOf(BadRequestException);
   });
 });
+
+describe('LoyaltyService.applyRedemption', () => {
+  function makeApplyPrisma() {
+    return { $transaction: vi.fn(), customer: { update: vi.fn() }, loyaltyTransaction: { create: vi.fn() } };
+  }
+  async function buildApply(prisma: ReturnType<typeof makeApplyPrisma>) {
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        LoyaltyService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: CACHE_MANAGER, useValue: { get: vi.fn(), set: vi.fn(), del: vi.fn() } },
+      ],
+    }).compile();
+    return moduleRef.get(LoyaltyService);
+  }
+  const params = { customerId: 'c1', rewardId: 'rw_1', orderId: 'o1', pointCost: 200 };
+
+  it('runs the debit transaction once', async () => {
+    const prisma = makeApplyPrisma();
+    prisma.$transaction.mockResolvedValue([]);
+    const service = await buildApply(prisma);
+    await service.applyRedemption(params);
+    expect(prisma.$transaction).toHaveBeenCalledOnce();
+  });
+
+  it('is a no-op when the REDEMPTION row already exists (P2002)', async () => {
+    const prisma = makeApplyPrisma();
+    const { Prisma } = await import('../generated/prisma/client.js');
+    prisma.$transaction.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'x' }),
+    );
+    const service = await buildApply(prisma);
+    await expect(service.applyRedemption(params)).resolves.toBeUndefined();
+  });
+
+  it('rethrows non-P2002 errors', async () => {
+    const prisma = makeApplyPrisma();
+    prisma.$transaction.mockRejectedValue(new Error('db down'));
+    const service = await buildApply(prisma);
+    await expect(service.applyRedemption(params)).rejects.toThrow('db down');
+  });
+});

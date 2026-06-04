@@ -291,6 +291,46 @@ export class LoyaltyService {
     };
   }
 
+  /**
+   * Debit points for a redeemed reward. Atomic: decrement the balance and write
+   * the REDEMPTION ledger row in one transaction. Idempotent via the
+   * `LoyaltyTransaction_orderId_redemption_key` partial unique index — a replayed
+   * or concurrent webhook delivery raises P2002 on the second insert, which we
+   * swallow, so points are never double-debited. Called from the
+   * payment_intent.succeeded handler.
+   */
+  async applyRedemption(params: {
+    customerId: string;
+    rewardId: string;
+    orderId: string;
+    pointCost: number;
+  }): Promise<void> {
+    try {
+      await this.prisma.$transaction([
+        this.prisma.customer.update({
+          where: { id: params.customerId },
+          data: { loyaltyPoints: { decrement: params.pointCost } },
+        }),
+        this.prisma.loyaltyTransaction.create({
+          data: {
+            customerId: params.customerId,
+            delta: -params.pointCost,
+            reason: LoyaltyTransactionReason.REDEMPTION,
+            orderId: params.orderId,
+            rewardId: params.rewardId,
+          },
+        }),
+      ]);
+      this.logger.log(`Redeemed ${params.pointCost} pt from customer ${params.customerId} for order ${params.orderId}`);
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        this.logger.debug(`Redemption already applied for order ${params.orderId}; skipping`);
+        return;
+      }
+      throw err;
+    }
+  }
+
   private computeEarn(program: LoyaltyProgram, subtotalInCents: number): number {
     if (program.earnMode === LoyaltyEarnMode.PER_ORDER) {
       return Math.max(0, program.earnPointsPerOrder);
