@@ -6,11 +6,12 @@ import { COMPOSER_MODEL } from 'src/agent/composer-model';
 import type { DiscountType } from 'src/generated/prisma/client';
 
 // ---------------------------------------------------------------------------
-// validateParsedDraft — hard validation + clamping after parseLLMResponse.
+// validateParsedDraft — pure hard validation + clamping after parseLLMResponse.
 // kimi-k2 can't emit json_object, so the parsed object is untrusted: every
 // field is checked, out-of-range numbers are clamped, and references must
-// resolve. Unrecoverable problems return the clarifying-error shape instead of
-// a malformed draft. Exported for unit-testing without the full NestJS module.
+// resolve. Returns a new object (never mutates the input) on success, or a
+// DraftValidationError with clarifying text on failure. Exported for
+// unit-testing without the full NestJS module.
 // ---------------------------------------------------------------------------
 
 export interface MenuRefs {
@@ -18,7 +19,7 @@ export interface MenuRefs {
   categoryIds: Set<string>;
 }
 
-interface DraftValidationError {
+export interface DraftValidationError {
   error: string;
   suggestions: string[];
 }
@@ -47,7 +48,6 @@ export function validateParsedDraft(
   if (type === 'PERCENTAGE' || type === 'BOGO') {
     if (value > 100) value = 100; // clamp
   }
-  obj.discount_value = value;
 
   if (type === 'BOGO' && !obj.free_item) {
     return reject('A buy-one-get-one needs a free item. Which item should be free?', [
@@ -93,7 +93,7 @@ export function validateParsedDraft(
     }
   }
 
-  return obj;
+  return { ...obj, discount_value: value };
 }
 
 const COMPOSER_TIMEOUT_MS = 30_000;
@@ -221,11 +221,8 @@ export class CouponComposerService {
     };
     const validated = validateParsedDraft(parsed as unknown as Record<string, unknown>, menuRefs);
     if ('error' in validated && typeof validated.error === 'string') {
-      return {
-        ok: false,
-        error: validated.error,
-        suggestions: (validated as { suggestions: string[] }).suggestions,
-      };
+      const err = validated as DraftValidationError;
+      return { ok: false, error: err.error, suggestions: err.suggestions };
     }
     const safe = validated as unknown as typeof parsed;
 

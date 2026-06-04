@@ -34,4 +34,20 @@ describe('validateParsedDraft', () => {
     expect(res.discount_value).toBe(20);
     expect(res.min_order_in_cents).toBe(3000);
   });
+
+  it('rejects item restrictions that reference an unknown category', () => {
+    const res = validateParsedDraft(
+      { discount_type: 'PERCENTAGE', discount_value: 20, item_restrictions: { category_ids: ['cat_nope'] } },
+      MENU,
+    );
+    expect('error' in res).toBe(true);
+  });
+
+  it('rejects an unparseable expiry date', () => {
+    const res = validateParsedDraft(
+      { discount_type: 'PERCENTAGE', discount_value: 20, expires_at: 'not-a-date' },
+      MENU,
+    );
+    expect('error' in res).toBe(true);
+  });
 });
