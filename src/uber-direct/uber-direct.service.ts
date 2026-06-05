@@ -168,6 +168,8 @@ export class UberDirectService {
     }
 
     if (orderStatus === OrderStatus.CANCELLED) {
+      await this.loyalty.reverseOrderEarn(order.id);
+      await this.loyalty.reverseRedemption(order.id);
       await this.realtime.emitOrderCancelledById(order.id);
     } else {
       await this.realtime.emitOrderStatusById(order.id, orderStatus);
