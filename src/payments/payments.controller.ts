@@ -78,6 +78,7 @@ export class PaymentsController {
       amountInCents: dto.amountInCents,
       reason: dto.reason,
       operatorId: req.user?.id,
+      idempotencyKey: dto.idempotencyKey,
     });
   }
 }

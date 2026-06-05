@@ -578,6 +578,47 @@ export class McpService implements OnModuleInit {
     );
 
     this.register(
+      'GetLoyaltyProgram',
+      "Read this restaurant's loyalty program and its catalog of redeemable rewards. Use this BEFORE composing any loyalty tile, slide, or CTA so you advertise only what's real. Returns { isActive, earnMode, earnRatePointsPerDollar, earnPointsPerOrder, rewards: [{ id, name, pointCost, menuItemName, menuItemStatus }] }. If isActive is false (or there is no program), do NOT promote loyalty — tell the operator it's off and offer to help turn it on. Never invent a reward or point cost the catalog doesn't list.",
+      { type: 'object' as const, properties: {} },
+      async (_args, ctx) => {
+        const program = await this.prisma.loyaltyProgram.findUnique({
+          where: { organizationId: ctx.organization.id },
+          select: {
+            isActive: true,
+            earnMode: true,
+            earnRatePointsPerDollar: true,
+            earnPointsPerOrder: true,
+            rewards: {
+              where: { isActive: true },
+              orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+              select: {
+                id: true,
+                name: true,
+                pointCost: true,
+                menuItem: { select: { name: true, status: true } },
+              },
+            },
+          },
+        });
+        if (!program) return this.json({ isActive: false, rewards: [] });
+        return this.json({
+          isActive: program.isActive,
+          earnMode: program.earnMode,
+          earnRatePointsPerDollar: program.earnRatePointsPerDollar,
+          earnPointsPerOrder: program.earnPointsPerOrder,
+          rewards: program.rewards.map((r) => ({
+            id: r.id,
+            name: r.name,
+            pointCost: r.pointCost,
+            menuItemName: r.menuItem?.name ?? null,
+            menuItemStatus: r.menuItem?.status ?? null,
+          })),
+        });
+      },
+    );
+
+    this.register(
       'CreateMenuItem',
       'Create a new menu item (food/drink). Optionally assign to categories and modifier groups in the same call.',
       {

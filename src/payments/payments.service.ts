@@ -240,7 +240,7 @@ export class PaymentsService {
   async refundOrder(
     orderId: string,
     organizationId: string,
-    opts: { amountInCents?: number; reason?: string; operatorId?: string },
+    opts: { amountInCents?: number; reason?: string; operatorId?: string; idempotencyKey?: string },
   ): Promise<Order> {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
@@ -274,7 +274,14 @@ export class PaymentsService {
         reverse_transfer: true,
         metadata: { orderId: order.id, operatorId: opts.operatorId ?? '' },
       },
-      { idempotencyKey: `refund-${order.id}-${order.refundedInCents}-${amount}` },
+      {
+        // Stable across retries: prefer the caller-supplied key; otherwise key on
+        // the (id, amount) — never on the mutable refundedInCents, which a retry
+        // re-reads post-update and would otherwise turn into a second refund.
+        idempotencyKey: opts.idempotencyKey
+          ? `refund-${order.id}-${opts.idempotencyKey}`
+          : `refund-${order.id}-${amount}`,
+      },
     );
 
     const newRefundedTotal = order.refundedInCents + amount;

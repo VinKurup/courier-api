@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsEnum,
   IsBoolean,
+  IsUUID,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -168,6 +169,15 @@ export class CreateOrderDto {
   @IsString()
   @IsOptional()
   loyaltyRewardId?: string;
+
+  /**
+   * Idempotency key for the checkout attempt. The client generates one UUID per
+   * checkout and keeps it stable across retries; the server returns the original
+   * order instead of creating a duplicate. Operator/in-store orders may omit it.
+   */
+  @IsUUID()
+  @IsOptional()
+  clientRequestId?: string;
 
   /**
    * Explicit marketing consent captured at checkout. True flips the Customer's
