@@ -98,6 +98,95 @@ describe('DispatchService.createOrder — loyalty redemption', () => {
   });
 });
 
+describe('DispatchService.createOrder — checkout idempotency', () => {
+  it('returns the existing order without creating a new one on a clientRequestId hit', async () => {
+    const tx = makeTx();
+    const prisma = {
+      $transaction: vi.fn().mockImplementation((cb) => cb(tx)),
+      order: { findUnique: vi.fn().mockResolvedValue({ id: 'o_existing' }) },
+    };
+    const service = await build({
+      prisma,
+      loyalty: { quoteRedemption: vi.fn() },
+      coupon: { quote: vi.fn(), recordUsage: vi.fn() },
+    });
+
+    const result = await service.createOrder(
+      { ...baseDto, clientRequestId: '11111111-1111-1111-1111-111111111111' },
+      { accountId: 'acct_1' },
+    );
+
+    expect(result).toEqual({ id: 'o_existing' });
+    expect(prisma.order.findUnique).toHaveBeenCalledWith({
+      where: { clientRequestId: '11111111-1111-1111-1111-111111111111' },
+    });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('resolves a concurrent duplicate (P2002) to the existing order', async () => {
+    const tx = makeTx();
+    const { Prisma } = await import('../generated/prisma/client.js');
+    const prisma = {
+      $transaction: vi
+        .fn()
+        .mockRejectedValue(new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'x' })),
+      order: { findUnique: vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'o_winner' }) },
+    };
+    const service = await build({
+      prisma,
+      loyalty: { quoteRedemption: vi.fn() },
+      coupon: { quote: vi.fn(), recordUsage: vi.fn() },
+    });
+
+    const result = await service.createOrder(
+      { ...baseDto, clientRequestId: '22222222-2222-2222-2222-222222222222' },
+      { accountId: 'acct_1' },
+    );
+
+    expect(result).toEqual({ id: 'o_winner' });
+  });
+
+  it('creates normally and stamps clientRequestId when none pre-exists', async () => {
+    const tx = makeTx();
+    const prisma = {
+      $transaction: vi.fn().mockImplementation((cb) => cb(tx)),
+      order: { findUnique: vi.fn().mockResolvedValue(null) },
+    };
+    const service = await build({
+      prisma,
+      loyalty: { quoteRedemption: vi.fn() },
+      coupon: { quote: vi.fn(), recordUsage: vi.fn() },
+    });
+
+    await service.createOrder(
+      { ...baseDto, clientRequestId: '33333333-3333-3333-3333-333333333333' },
+      { accountId: 'acct_1' },
+    );
+
+    expect(tx.order.create.mock.calls[0][0].data.clientRequestId).toBe('33333333-3333-3333-3333-333333333333');
+  });
+
+  it('rethrows a non-P2002 transaction error instead of swallowing it', async () => {
+    const tx = makeTx();
+    const prisma = {
+      $transaction: vi.fn().mockRejectedValue(new Error('db exploded')),
+      order: { findUnique: vi.fn().mockResolvedValue(null) },
+    };
+    const service = await build({
+      prisma,
+      loyalty: { quoteRedemption: vi.fn() },
+      coupon: { quote: vi.fn(), recordUsage: vi.fn() },
+    });
+
+    await expect(
+      service.createOrder(
+        { ...baseDto, clientRequestId: '44444444-4444-4444-4444-444444444444' },
+        { accountId: 'acct_1' },
+      ),
+    ).rejects.toThrow('db exploded');
+  });
+});
+
 describe('DispatchService.getTodayOrders — loyalty reward include', () => {
   it("selects the reward's menuItemId so the dashboard can tag the $0 line", async () => {
     const prisma = {

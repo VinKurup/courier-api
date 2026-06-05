@@ -171,223 +171,240 @@ export class DispatchService {
    * already exists for that email/phone, it's adopted onto the shopper.
    */
   async createOrder(dto: CreateOrderDto, opts?: { accountId?: string }): Promise<Order> {
-    return this.prisma.$transaction(async (tx) => {
-      const restaurant = await tx.restaurant.findUniqueOrThrow({
-        where: { id: dto.restaurantId },
-        select: { organizationId: true, province: true, collectsTax: true },
-      });
+    // Idempotency: a retried/double-submitted checkout carries the same
+    // clientRequestId. Return the original order instead of creating a second.
+    if (dto.clientRequestId) {
+      const existingOrder = await this.prisma.order.findUnique({ where: { clientRequestId: dto.clientRequestId } });
+      if (existingOrder) return existingOrder;
+    }
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const restaurant = await tx.restaurant.findUniqueOrThrow({
+          where: { id: dto.restaurantId },
+          select: { organizationId: true, province: true, collectsTax: true },
+        });
 
-      const [firstName, ...rest] = dto.customerName.trim().split(/\s+/);
-      const lastName = rest.join(' ') || null;
+        const [firstName, ...rest] = dto.customerName.trim().split(/\s+/);
+        const lastName = rest.join(' ') || null;
 
-      let existing = await tx.customer.findUnique({
-        where: {
-          organizationId_email: {
-            organizationId: restaurant.organizationId,
-            email: dto.customerEmail,
-          },
-        },
-      });
-      if (!existing && dto.customerPhone) {
-        existing = await tx.customer.findUnique({
+        let existing = await tx.customer.findUnique({
           where: {
-            organizationId_phone: {
+            organizationId_email: {
               organizationId: restaurant.organizationId,
-              phone: dto.customerPhone,
+              email: dto.customerEmail,
             },
           },
         });
-      }
-
-      // Checkout marketing checkbox only takes effect on True. Unchecked is
-      // not a revocation — that goes through the unsubscribe link / webhook.
-      const consentUpdate =
-        dto.marketingOptIn === true
-          ? { marketingOptIn: true, marketingOptInAt: new Date(), marketingOptInSource: 'checkout' }
-          : null;
-
-      let customer;
-      if (existing) {
-        const updates: {
-          accountId?: string;
-          email?: string;
-          phone?: string;
-          marketingOptIn?: boolean;
-          marketingOptInAt?: Date;
-          marketingOptInSource?: string;
-        } = {};
-        if (opts?.accountId && !existing.accountId) updates.accountId = opts.accountId;
-        // Opportunistic contact backfill, but never adopt an email/phone that
-        // already belongs to a DIFFERENT customer in this org — the
-        // (organizationId, email)/(organizationId, phone) uniques would throw
-        // P2002 and 500 the whole checkout. Keep what's on the row instead.
-        if (!existing.email && dto.customerEmail) {
-          const emailOwner = await tx.customer.findUnique({
-            where: { organizationId_email: { organizationId: restaurant.organizationId, email: dto.customerEmail } },
-            select: { id: true },
+        if (!existing && dto.customerPhone) {
+          existing = await tx.customer.findUnique({
+            where: {
+              organizationId_phone: {
+                organizationId: restaurant.organizationId,
+                phone: dto.customerPhone,
+              },
+            },
           });
-          if (!emailOwner || emailOwner.id === existing.id) updates.email = dto.customerEmail;
         }
-        if (dto.customerPhone && existing.phone !== dto.customerPhone) {
-          const phoneOwner = await tx.customer.findUnique({
-            where: { organizationId_phone: { organizationId: restaurant.organizationId, phone: dto.customerPhone } },
-            select: { id: true },
+
+        // Checkout marketing checkbox only takes effect on True. Unchecked is
+        // not a revocation — that goes through the unsubscribe link / webhook.
+        const consentUpdate =
+          dto.marketingOptIn === true
+            ? { marketingOptIn: true, marketingOptInAt: new Date(), marketingOptInSource: 'checkout' }
+            : null;
+
+        let customer;
+        if (existing) {
+          const updates: {
+            accountId?: string;
+            email?: string;
+            phone?: string;
+            marketingOptIn?: boolean;
+            marketingOptInAt?: Date;
+            marketingOptInSource?: string;
+          } = {};
+          if (opts?.accountId && !existing.accountId) updates.accountId = opts.accountId;
+          // Opportunistic contact backfill, but never adopt an email/phone that
+          // already belongs to a DIFFERENT customer in this org — the
+          // (organizationId, email)/(organizationId, phone) uniques would throw
+          // P2002 and 500 the whole checkout. Keep what's on the row instead.
+          if (!existing.email && dto.customerEmail) {
+            const emailOwner = await tx.customer.findUnique({
+              where: { organizationId_email: { organizationId: restaurant.organizationId, email: dto.customerEmail } },
+              select: { id: true },
+            });
+            if (!emailOwner || emailOwner.id === existing.id) updates.email = dto.customerEmail;
+          }
+          if (dto.customerPhone && existing.phone !== dto.customerPhone) {
+            const phoneOwner = await tx.customer.findUnique({
+              where: { organizationId_phone: { organizationId: restaurant.organizationId, phone: dto.customerPhone } },
+              select: { id: true },
+            });
+            if (!phoneOwner || phoneOwner.id === existing.id) updates.phone = dto.customerPhone;
+          }
+          // Only stamp opt-in if not already opted in — preserves the original
+          // consent timestamp/source for audit.
+          if (consentUpdate && !existing.marketingOptIn) Object.assign(updates, consentUpdate);
+          customer = Object.keys(updates).length
+            ? await tx.customer.update({ where: { id: existing.id }, data: updates })
+            : existing;
+        } else {
+          customer = await tx.customer.create({
+            data: {
+              organizationId: restaurant.organizationId,
+              email: dto.customerEmail,
+              phone: dto.customerPhone ?? null,
+              firstName,
+              lastName,
+              accountId: opts?.accountId ?? null,
+              ...(consentUpdate ?? {}),
+            },
           });
-          if (!phoneOwner || phoneOwner.id === existing.id) updates.phone = dto.customerPhone;
         }
-        // Only stamp opt-in if not already opted in — preserves the original
-        // consent timestamp/source for audit.
-        if (consentUpdate && !existing.marketingOptIn) Object.assign(updates, consentUpdate);
-        customer = Object.keys(updates).length
-          ? await tx.customer.update({ where: { id: existing.id }, data: updates })
-          : existing;
-      } else {
-        customer = await tx.customer.create({
+
+        const lastOrder = await tx.order.findFirst({
+          where: { restaurantId: dto.restaurantId },
+          orderBy: { orderNumber: 'desc' },
+          select: { orderNumber: true },
+        });
+        const orderNumber = (lastOrder?.orderNumber ?? 0) + 1;
+        const taxInCents = computeTaxInCents(dto.subtotalInCents, taxRateForRestaurant(restaurant));
+
+        let couponId: string | null = null;
+        let discountInCents = dto.discountInCents ?? 0;
+        if (dto.couponCode) {
+          const quote = await this.couponRedemption.quote(
+            {
+              organizationId: restaurant.organizationId,
+              code: dto.couponCode,
+              items: dto.items,
+              subtotalInCents: dto.subtotalInCents,
+              customerId: customer.id,
+            },
+            tx,
+          );
+          couponId = quote.coupon.id;
+          discountInCents = quote.discountInCents;
+        }
+
+        let loyaltyRewardId: string | null = null;
+        let loyaltyPointsSpent = 0;
+        let rewardLine: {
+          menuItemId: string;
+          name: string;
+          quantity: number;
+          unitPriceInCents: number;
+          totalInCents: number;
+          modifiers: { create: [] };
+        } | null = null;
+        if (dto.loyaltyRewardId) {
+          const quote = await this.loyalty.quoteRedemption(
+            {
+              organizationId: restaurant.organizationId,
+              customerId: customer.id,
+              rewardId: dto.loyaltyRewardId,
+              subtotalInCents: dto.subtotalInCents,
+            },
+            tx,
+          );
+          loyaltyRewardId = quote.rewardId;
+          loyaltyPointsSpent = quote.pointCost;
+          rewardLine = {
+            menuItemId: quote.menuItemId,
+            name: quote.menuItemName,
+            quantity: 1,
+            unitPriceInCents: 0,
+            totalInCents: 0,
+            modifiers: { create: [] },
+          };
+        }
+
+        const totalInCents = Math.max(
+          0,
+          dto.subtotalInCents + taxInCents + (dto.deliveryFeeInCents ?? 0) + (dto.tipInCents ?? 0) - discountInCents,
+        );
+
+        const order = await tx.order.create({
           data: {
-            organizationId: restaurant.organizationId,
-            email: dto.customerEmail,
-            phone: dto.customerPhone ?? null,
-            firstName,
-            lastName,
-            accountId: opts?.accountId ?? null,
-            ...(consentUpdate ?? {}),
+            orderNumber,
+            restaurantId: dto.restaurantId,
+            type: dto.type ?? OrderType.DELIVERY,
+            customerId: customer.id,
+            customerName: dto.customerName,
+            customerPhone: dto.customerPhone,
+            customerEmail: dto.customerEmail,
+            deliveryAddress: dto.deliveryAddress,
+            deliveryLat: dto.deliveryLat,
+            deliveryLng: dto.deliveryLng,
+            deliveryNotes: dto.deliveryNotes,
+            deliveryFeeCharged: dto.deliveryFeeCharged ?? true,
+            deliveryZoneOverride: dto.deliveryZoneOverride ?? false,
+            subtotalInCents: dto.subtotalInCents,
+            taxInCents,
+            deliveryFeeInCents: dto.deliveryFeeInCents ?? 0,
+            courierCostInCents: dto.courierCostInCents ?? 0,
+            tipInCents: dto.tipInCents ?? 0,
+            discountInCents,
+            totalInCents,
+            loyaltyRewardId,
+            loyaltyPointsSpent,
+            clientRequestId: dto.clientRequestId ?? null,
+            notes: dto.notes,
+            scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : null,
+            paymentMethod: dto.paymentMethod,
+            items: {
+              create: [
+                ...dto.items.map((item) => {
+                  const modifierTotal = (item.modifiers ?? []).reduce(
+                    (sum, m) => sum + m.priceInCents * (m.quantity ?? 1),
+                    0,
+                  );
+                  return {
+                    menuItemId: item.menuItemId,
+                    name: item.name,
+                    quantity: item.quantity,
+                    unitPriceInCents: item.unitPriceInCents,
+                    totalInCents: item.quantity * item.unitPriceInCents + modifierTotal,
+                    notes: item.notes,
+                    modifiers: {
+                      create: (item.modifiers ?? []).map((mod) => ({
+                        modifierId: mod.modifierId,
+                        name: mod.name,
+                        priceInCents: mod.priceInCents,
+                        quantity: mod.quantity ?? 1,
+                      })),
+                    },
+                  };
+                }),
+                ...(rewardLine ? [rewardLine] : []),
+              ],
+            },
+          },
+          include: {
+            items: { include: { modifiers: true } },
           },
         });
-      }
 
-      const lastOrder = await tx.order.findFirst({
-        where: { restaurantId: dto.restaurantId },
-        orderBy: { orderNumber: 'desc' },
-        select: { orderNumber: true },
-      });
-      const orderNumber = (lastOrder?.orderNumber ?? 0) + 1;
-      const taxInCents = computeTaxInCents(dto.subtotalInCents, taxRateForRestaurant(restaurant));
-
-      let couponId: string | null = null;
-      let discountInCents = dto.discountInCents ?? 0;
-      if (dto.couponCode) {
-        const quote = await this.couponRedemption.quote(
-          {
-            organizationId: restaurant.organizationId,
-            code: dto.couponCode,
-            items: dto.items,
-            subtotalInCents: dto.subtotalInCents,
+        if (couponId) {
+          await this.couponRedemption.recordUsage(tx, {
+            couponId,
+            orderId: order.id,
             customerId: customer.id,
-          },
-          tx,
-        );
-        couponId = quote.coupon.id;
-        discountInCents = quote.discountInCents;
-      }
+            amountInCents: discountInCents,
+          });
+        }
 
-      let loyaltyRewardId: string | null = null;
-      let loyaltyPointsSpent = 0;
-      let rewardLine: {
-        menuItemId: string;
-        name: string;
-        quantity: number;
-        unitPriceInCents: number;
-        totalInCents: number;
-        modifiers: { create: [] };
-      } | null = null;
-      if (dto.loyaltyRewardId) {
-        const quote = await this.loyalty.quoteRedemption(
-          {
-            organizationId: restaurant.organizationId,
-            customerId: customer.id,
-            rewardId: dto.loyaltyRewardId,
-            subtotalInCents: dto.subtotalInCents,
-          },
-          tx,
-        );
-        loyaltyRewardId = quote.rewardId;
-        loyaltyPointsSpent = quote.pointCost;
-        rewardLine = {
-          menuItemId: quote.menuItemId,
-          name: quote.menuItemName,
-          quantity: 1,
-          unitPriceInCents: 0,
-          totalInCents: 0,
-          modifiers: { create: [] },
-        };
-      }
-
-      const totalInCents = Math.max(
-        0,
-        dto.subtotalInCents + taxInCents + (dto.deliveryFeeInCents ?? 0) + (dto.tipInCents ?? 0) - discountInCents,
-      );
-
-      const order = await tx.order.create({
-        data: {
-          orderNumber,
-          restaurantId: dto.restaurantId,
-          type: dto.type ?? OrderType.DELIVERY,
-          customerId: customer.id,
-          customerName: dto.customerName,
-          customerPhone: dto.customerPhone,
-          customerEmail: dto.customerEmail,
-          deliveryAddress: dto.deliveryAddress,
-          deliveryLat: dto.deliveryLat,
-          deliveryLng: dto.deliveryLng,
-          deliveryNotes: dto.deliveryNotes,
-          deliveryFeeCharged: dto.deliveryFeeCharged ?? true,
-          deliveryZoneOverride: dto.deliveryZoneOverride ?? false,
-          subtotalInCents: dto.subtotalInCents,
-          taxInCents,
-          deliveryFeeInCents: dto.deliveryFeeInCents ?? 0,
-          courierCostInCents: dto.courierCostInCents ?? 0,
-          tipInCents: dto.tipInCents ?? 0,
-          discountInCents,
-          totalInCents,
-          loyaltyRewardId,
-          loyaltyPointsSpent,
-          notes: dto.notes,
-          scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : null,
-          paymentMethod: dto.paymentMethod,
-          items: {
-            create: [
-              ...dto.items.map((item) => {
-                const modifierTotal = (item.modifiers ?? []).reduce(
-                  (sum, m) => sum + m.priceInCents * (m.quantity ?? 1),
-                  0,
-                );
-                return {
-                  menuItemId: item.menuItemId,
-                  name: item.name,
-                  quantity: item.quantity,
-                  unitPriceInCents: item.unitPriceInCents,
-                  totalInCents: item.quantity * item.unitPriceInCents + modifierTotal,
-                  notes: item.notes,
-                  modifiers: {
-                    create: (item.modifiers ?? []).map((mod) => ({
-                      modifierId: mod.modifierId,
-                      name: mod.name,
-                      priceInCents: mod.priceInCents,
-                      quantity: mod.quantity ?? 1,
-                    })),
-                  },
-                };
-              }),
-              ...(rewardLine ? [rewardLine] : []),
-            ],
-          },
-        },
-        include: {
-          items: { include: { modifiers: true } },
-        },
+        return order;
       });
-
-      if (couponId) {
-        await this.couponRedemption.recordUsage(tx, {
-          couponId,
-          orderId: order.id,
-          customerId: customer.id,
-          amountInCents: discountInCents,
-        });
+    } catch (err) {
+      // Race backstop: a concurrent duplicate lost the unique-index insert.
+      // Re-fetch the winner by clientRequestId and return it.
+      if (dto.clientRequestId && err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        const winner = await this.prisma.order.findUnique({ where: { clientRequestId: dto.clientRequestId } });
+        if (winner) return winner;
       }
-
-      return order;
-    });
+      throw err;
+    }
   }
 
   /**
