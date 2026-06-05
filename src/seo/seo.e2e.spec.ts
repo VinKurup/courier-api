@@ -134,7 +134,11 @@ describe('SEO endpoints (integration)', () => {
 
   beforeAll(async () => {
     process.env.STOREFRONT_BASE_DOMAIN = 'runyourtable.com';
-    process.env.STOREFRONT_DIST_PATH = resolve(__dirname, '../../../storefront-web/dist');
+    // Point at a committed fixture shell, not the real storefront-web/dist —
+    // that sibling repo isn't checked out or built in CI, which 404s the
+    // catch-all. The fixture honours the same SEO contract (marker + root +
+    // hashed asset), so this exercises the same wiring without a cross-repo build.
+    process.env.STOREFRONT_DIST_PATH = resolve(__dirname, '__fixtures__/storefront-dist');
 
     app = await NestFactory.create<NestExpressApplication>(TestSeoModule, { logger: false });
     // Mirror main.ts: trust the first proxy hop so req.hostname / req.protocol

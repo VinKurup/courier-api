@@ -98,6 +98,25 @@ describe('DispatchService.createOrder — loyalty redemption', () => {
   });
 });
 
+describe('DispatchService.getTodayOrders — loyalty reward include', () => {
+  it("selects the reward's menuItemId so the dashboard can tag the $0 line", async () => {
+    const prisma = {
+      restaurant: { findUniqueOrThrow: vi.fn().mockResolvedValue({ timezone: 'America/Toronto' }) },
+      order: { findMany: vi.fn().mockResolvedValue([]) },
+    };
+    const service = await build({
+      prisma,
+      loyalty: { quoteRedemption: vi.fn() },
+      coupon: { quote: vi.fn(), recordUsage: vi.fn() },
+    });
+
+    await service.getTodayOrders('r1');
+
+    const include = prisma.order.findMany.mock.calls[0][0].include;
+    expect(include.loyaltyReward).toEqual({ select: { menuItemId: true } });
+  });
+});
+
 describe('DispatchService.cancelOrder — loyalty reversal', () => {
   async function buildCancel(deps: {
     prisma: any;

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!--
+      Test fixture mirroring the storefront-web/dist SEO contract so the SPA
+      catch-all tests in seo.e2e.spec.ts are hermetic (no dependency on the
+      storefront-web sibling repo being built). The renderer relies on:
+        - the head marker below, replaced with the per-tenant head
+        - a hashed /assets/index-*.js reference, served via static middleware
+        - the root div for hydration
+      NB: the marker must appear exactly once in this file, or the renderer's
+      single-occurrence replace leaves a copy behind.
+    -->
+    <!-- SEO_HEAD -->
+    <script type="module" crossorigin src="/assets/index-test.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-test.css" />
+  </head>
+  <body class="min-h-screen font-sans antialiased">
+    <div id="root"></div>
+  </body>
+</html>

@@ -955,6 +955,7 @@ export class DispatchService {
       include: {
         items: { include: { modifiers: true } },
         couponUsages: { include: { coupon: { select: { code: true, description: true } } } },
+        loyaltyReward: { select: { menuItemId: true } },
       },
     });
 
@@ -991,6 +992,7 @@ export class DispatchService {
       include: {
         items: { include: { modifiers: true } },
         couponUsages: { include: { coupon: { select: { code: true, description: true } } } },
+        loyaltyReward: { select: { menuItemId: true } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
