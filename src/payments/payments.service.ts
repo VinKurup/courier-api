@@ -294,6 +294,7 @@ export class PaymentsService {
 
     if (fullyRefunded) {
       await this.loyalty.reverseOrderEarn(order.id);
+      await this.loyalty.reverseRedemption(order.id);
       await this.realtime.emitOrderStatusById(order.id, OrderStatus.REFUNDED);
     }
 
@@ -372,6 +373,7 @@ export class PaymentsService {
     });
     if (fullyRefunded) {
       await this.loyalty.reverseOrderEarn(order.id);
+      await this.loyalty.reverseRedemption(order.id);
     }
     if (shouldOverwriteStatus) {
       await this.realtime.emitOrderStatusById(order.id, OrderStatus.REFUNDED);

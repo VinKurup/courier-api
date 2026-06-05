@@ -115,3 +115,28 @@ describe('PaymentsService — capture idempotency', () => {
     expect(deps.dispatch.dispatchOrder).toHaveBeenCalledExactlyOnceWith('o1');
   });
 });
+
+describe('PaymentsService — refund reverses redemption', () => {
+  it('reverses redemption on a full refund via refundOrder', async () => {
+    const deps = makeDeps();
+    deps.prisma.order.findUnique.mockResolvedValue({
+      id: 'o1',
+      restaurant: { organizationId: 'org_1' },
+      paymentMethod: 'ONLINE',
+      stripePaymentIntentId: 'pi_1',
+      paymentStatus: 'CAPTURED',
+      totalInCents: 1500,
+      refundedInCents: 0,
+      refundReason: null,
+      refundedBy: null,
+    });
+    deps.prisma.order.update.mockResolvedValue({ id: 'o1' });
+    (deps.stripe as any).refunds = { create: vi.fn().mockResolvedValue({ id: 're_1' }) };
+    const service = await build(deps);
+
+    await service.refundOrder('o1', 'org_1', {});
+
+    expect(deps.loyalty.reverseOrderEarn).toHaveBeenCalledWith('o1');
+    expect(deps.loyalty.reverseRedemption).toHaveBeenCalledWith('o1');
+  });
+});
