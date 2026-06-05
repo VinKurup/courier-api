@@ -166,6 +166,36 @@ export class ShopperService {
     ];
   }
 
+  /**
+   * Active, redeemable rewards for the checkout UI, scoped to the bridge
+   * session's org. Filters to active rewards whose menu item is still ACTIVE,
+   * and flags affordability against the shopper's balance (0 if no row yet).
+   */
+  async getRedeemableRewardsForOrg(accountId: string, organizationId: string) {
+    const program = await this.prisma.loyaltyProgram.findUnique({
+      where: { organizationId },
+      select: { id: true, isActive: true },
+    });
+    if (!program || !program.isActive) return { loyaltyPoints: 0, rewards: [] };
+
+    const customer = await this.prisma.customer.findFirst({
+      where: { accountId, organizationId },
+      select: { loyaltyPoints: true },
+    });
+    const loyaltyPoints = customer?.loyaltyPoints ?? 0;
+
+    const rewards = await this.prisma.loyaltyReward.findMany({
+      where: { programId: program.id, isActive: true, menuItem: { status: 'ACTIVE' } },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+      select: { id: true, name: true, pointCost: true, menuItemId: true },
+    });
+
+    return {
+      loyaltyPoints,
+      rewards: rewards.map((r) => ({ ...r, affordable: loyaltyPoints >= r.pointCost })),
+    };
+  }
+
   /** One row per restaurant the shopper has a Customer record at. */
   async getLoyalty(accountId: string) {
     const customers = await this.prisma.customer.findMany({

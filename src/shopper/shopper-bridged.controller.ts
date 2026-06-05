@@ -62,6 +62,19 @@ export class ShopperBridgedController {
   }
 
   /**
+   * Redeemable rewards for THIS storefront's org, with the shopper's balance and
+   * an affordability flag per reward. Feeds the checkout reward picker. Scoped
+   * to the bridge session's org like loyalty-balance.
+   */
+  @Get('loyalty-rewards')
+  @BridgedShopperAuth()
+  async loyaltyRewards(@Req() req: Request) {
+    const session = req.bridgeSession;
+    if (!session) throw new BadRequestException('No bridge session');
+    return this.shopper.getRedeemableRewardsForOrg(session.shopperId, session.organizationId);
+  }
+
+  /**
    * The signed-in shopper's Clerk profile (email + name), so the storefront can
    * show who they're signed in as and pre-fill checkout. The bridge cookie
    * carries no profile, and the bearer `/v1/shopper/me` is unreachable from a
