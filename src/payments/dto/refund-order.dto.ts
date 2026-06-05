@@ -1,4 +1,4 @@
-import { IsInt, IsOptional, IsPositive, IsString, MaxLength } from 'class-validator';
+import { IsInt, IsOptional, IsPositive, IsString, IsUUID, MaxLength } from 'class-validator';
 
 export class RefundOrderDto {
   /**
@@ -15,4 +15,13 @@ export class RefundOrderDto {
   @IsOptional()
   @MaxLength(500)
   reason?: string;
+
+  /**
+   * Idempotency key for this refund attempt. The dashboard generates one UUID
+   * per refund submit and keeps it stable across retries, so a retried click
+   * reuses the key and Stripe dedups instead of issuing a second refund.
+   */
+  @IsUUID()
+  @IsOptional()
+  idempotencyKey?: string;
 }

@@ -148,3 +148,48 @@ describe('PaymentsService — refund reverses redemption', () => {
     expect(deps.loyalty.reverseRedemption).toHaveBeenCalledWith('o1');
   });
 });
+
+describe('PaymentsService — refund idempotency key', () => {
+  function capturedOrder() {
+    return {
+      id: 'o1',
+      restaurant: { organizationId: 'org_1' },
+      paymentMethod: 'ONLINE',
+      stripePaymentIntentId: 'pi_1',
+      paymentStatus: 'CAPTURED',
+      totalInCents: 1500,
+      refundedInCents: 0,
+      refundReason: null,
+      refundedBy: null,
+    };
+  }
+
+  it('uses the client-supplied key and never embeds refundedInCents', async () => {
+    const deps = makeDeps();
+    deps.prisma.order.findUnique.mockResolvedValue(capturedOrder());
+    deps.prisma.order.update.mockResolvedValue({ id: 'o1' });
+    const create = vi.fn().mockResolvedValue({ id: 're_1' });
+    (deps.stripe as any).refunds = { create };
+    const service = await build(deps);
+
+    await service.refundOrder('o1', 'org_1', { idempotencyKey: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' });
+
+    const optsArg = create.mock.calls[0][1];
+    expect(optsArg.idempotencyKey).toBe('refund-o1-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
+    expect(optsArg.idempotencyKey).not.toContain('-0-'); // refundedInCents is gone
+  });
+
+  it('falls back to a refundedInCents-free key when no key is supplied', async () => {
+    const deps = makeDeps();
+    deps.prisma.order.findUnique.mockResolvedValue(capturedOrder());
+    deps.prisma.order.update.mockResolvedValue({ id: 'o1' });
+    const create = vi.fn().mockResolvedValue({ id: 're_1' });
+    (deps.stripe as any).refunds = { create };
+    const service = await build(deps);
+
+    await service.refundOrder('o1', 'org_1', {});
+
+    const optsArg = create.mock.calls[0][1];
+    expect(optsArg.idempotencyKey).toBe('refund-o1-1500'); // refund-${id}-${amount}, amount defaulted to full
+  });
+});
