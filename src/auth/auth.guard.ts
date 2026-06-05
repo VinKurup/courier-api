@@ -3,6 +3,7 @@ import { Request } from 'express';
 import { Reflector } from '@nestjs/core';
 import { IS_PUBLIC_KEY } from './public.decorator';
 import { IS_SHOPPER_AUTH_KEY } from './shopper-auth.decorator';
+import { IS_BRIDGED_SHOPPER_AUTH_KEY } from './bridged-shopper-auth.decorator';
 import { AuthService } from './auth.service';
 import { Socket } from 'socket.io';
 
@@ -25,6 +26,14 @@ export class AuthGuard implements CanActivate {
       context.getClass(),
     ]);
     if (isShopperAuth) return true;
+
+    // Cookie-bridge shopper routes authenticate via BridgedShopperAuthGuard, not
+    // the operator Bearer token — skip operator auth here (mirrors @ShopperAuth).
+    const isBridgedShopperAuth = this.reflector.getAllAndOverride<boolean>(IS_BRIDGED_SHOPPER_AUTH_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (isBridgedShopperAuth) return true;
 
     if (context.getType() === 'ws') {
       return this.authenticateWs(context);

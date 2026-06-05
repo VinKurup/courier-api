@@ -408,6 +408,9 @@ model Order {
   courierCostInCents Int @default(0)
   tipInCents         Int @default(0)
   discountInCents    Int @default(0)
+  loyaltyRewardId    String?
+  loyaltyReward      LoyaltyReward? @relation(fields: [loyaltyRewardId], references: [id], onDelete: SetNull)
+  loyaltyPointsSpent Int            @default(0)
   totalInCents       Int
 
   deliveryAddress      String?
@@ -832,6 +835,7 @@ model LoyaltyReward {
   createdAt  DateTime       @default(now()) @db.Timestamptz
 
   loyaltyTransactions LoyaltyTransaction[]
+  redeemedOnOrders    Order[]
 
   @@index([programId, sortOrder])
   @@index([menuItemId])
@@ -842,6 +846,7 @@ enum LoyaltyTransactionReason {
   REDEMPTION
   ADJUSTMENT
   REFUND_REVERSAL
+  REDEMPTION_REVERSAL
 }
 
 model LoyaltyTransaction {

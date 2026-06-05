@@ -294,6 +294,7 @@ export class PaymentsService {
 
     if (fullyRefunded) {
       await this.loyalty.reverseOrderEarn(order.id);
+      await this.loyalty.reverseRedemption(order.id);
       await this.realtime.emitOrderStatusById(order.id, OrderStatus.REFUNDED);
     }
 
@@ -372,6 +373,7 @@ export class PaymentsService {
     });
     if (fullyRefunded) {
       await this.loyalty.reverseOrderEarn(order.id);
+      await this.loyalty.reverseRedemption(order.id);
     }
     if (shouldOverwriteStatus) {
       await this.realtime.emitOrderStatusById(order.id, OrderStatus.REFUNDED);
@@ -388,27 +390,44 @@ export class PaymentsService {
       return;
     }
 
-    const order = await this.prisma.order.findUnique({ where: { id: orderId } });
-    if (!order) {
-      this.logger.warn(`Order ${orderId} not found for succeeded PaymentIntent ${pi.id}`);
-      return;
-    }
-    if (order.paymentStatus === PaymentStatus.CAPTURED) {
-      this.logger.debug(`Order ${orderId} already captured, skipping`);
+    // Atomic compare-and-swap. Only the delivery that flips PENDING→CAPTURED
+    // proceeds; concurrent re-deliveries see count 0 and bail, so dispatch and
+    // the confirmation email fire exactly once. (Replaces a non-atomic
+    // findUnique→check→update that could double-fire under concurrent delivery.)
+    const res = await this.prisma.order.updateMany({
+      where: { id: orderId, paymentStatus: PaymentStatus.PENDING },
+      data: { paymentStatus: PaymentStatus.CAPTURED, stripePaymentIntentId: pi.id, paidAt: new Date() },
+    });
+    if (res.count === 0) {
+      this.logger.debug(`Order ${orderId} not PENDING (already captured or missing); skipping`);
       return;
     }
 
-    await this.prisma.order.update({
+    const order = await this.prisma.order.findUnique({
       where: { id: orderId },
-      data: {
-        paymentStatus: PaymentStatus.CAPTURED,
-        stripePaymentIntentId: pi.id,
-        paidAt: new Date(),
-      },
+      select: { customerId: true, loyaltyRewardId: true, loyaltyPointsSpent: true },
     });
+    if (order?.loyaltyRewardId && order.customerId && order.loyaltyPointsSpent > 0) {
+      try {
+        await this.loyalty.applyRedemption({
+          customerId: order.customerId,
+          rewardId: order.loyaltyRewardId,
+          orderId,
+          pointCost: order.loyaltyPointsSpent,
+        });
+      } catch (err) {
+        // Never let a redemption-debit failure block dispatch — the customer
+        // paid and must get their order. The order keeps its stamped
+        // loyaltyRewardId with no REDEMPTION ledger row, so a missed debit is
+        // detectable and reconcilable later.
+        this.logger.error(
+          `applyRedemption failed for captured order ${orderId}; dispatching anyway`,
+          err instanceof Error ? err.stack : String(err),
+        );
+      }
+    }
 
     await this.dispatchService.dispatchOrder(orderId);
-
     this.logger.log(`Order ${orderId} paid (PaymentIntent ${pi.id}) and dispatched`);
   }
 
@@ -424,10 +443,4 @@ export class PaymentsService {
     this.logger.log(`Order ${orderId} payment failed (PaymentIntent ${pi.id})`);
   }
 
-  /**
-   * Construct and verify a Stripe webhook event from the raw body.
-   */
-  constructEvent(rawBody: Buffer, signature: string): Stripe.Event {
-    return this.stripe.webhooks.constructEvent(rawBody, signature, process.env.STRIPE_WEBHOOK_SECRET!);
-  }
 }

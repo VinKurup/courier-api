@@ -144,6 +144,8 @@ export class DoorDashService {
       await this.email.sendOrderDelivered(order.id);
       await this.realtime.emitOrderStatusById(order.id, orderStatus);
     } else if (orderStatus === OrderStatus.CANCELLED) {
+      await this.loyalty.reverseOrderEarn(order.id);
+      await this.loyalty.reverseRedemption(order.id);
       await this.email.sendOrderCancelled(order.id);
       // Use the existing cancel channel for consistency with operator-initiated
       // cancels; the orders page already invalidates Today on order:cancelled.

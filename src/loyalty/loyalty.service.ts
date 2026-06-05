@@ -1,4 +1,4 @@
-import { ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { randomBytes } from 'node:crypto';
@@ -6,6 +6,8 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import {
   LoyaltyEarnMode,
   LoyaltyTransactionReason,
+  MenuItemStatus,
+  Prisma,
   type LoyaltyProgram,
   type LoyaltyReward,
 } from 'src/generated/prisma/client';
@@ -22,6 +24,13 @@ export interface CreditEarnParams {
 export interface CreditEarnResult {
   pointsCredited: number;
   programActive: boolean;
+}
+
+export interface RedemptionQuote {
+  rewardId: string;
+  menuItemId: string;
+  menuItemName: string;
+  pointCost: number;
 }
 
 export interface DraftReward {
@@ -47,6 +56,13 @@ export interface LoyaltyDraft {
   riskFlags: string[];
   summary: string;
 }
+
+/**
+ * Both a Prisma client and a transaction client expose the same model methods
+ * we use. Accept either so this service can be called from a preview endpoint
+ * (regular client) or inside the createOrder transaction.
+ */
+type PrismaLike = PrismaService | Prisma.TransactionClient;
 
 const DRAFT_TTL_MS = 10 * 60 * 1000;
 const DRAFT_KEY_PREFIX = 'loyalty-draft:';
@@ -218,6 +234,145 @@ export class LoyaltyService {
     ]);
 
     this.logger.log(`Reversed ${points} pt for refunded order ${orderId}`);
+  }
+
+  /**
+   * Validate that a customer may redeem a reward on this order. Read-only —
+   * used at order creation to fail fast. `subtotalInCents` is the PAID subtotal:
+   * a reward must ride a real order, never be the whole cart. Pass a tx to run
+   * inside the createOrder transaction.
+   */
+  async quoteRedemption(
+    params: { organizationId: string; customerId: string; rewardId: string; subtotalInCents: number },
+    tx: PrismaLike = this.prisma,
+  ): Promise<RedemptionQuote> {
+    if (params.subtotalInCents <= 0) {
+      throw new BadRequestException('Add the reward to an order with at least one paid item.');
+    }
+
+    const program = await tx.loyaltyProgram.findUnique({ where: { organizationId: params.organizationId } });
+    if (!program || !program.isActive) {
+      throw new BadRequestException('The loyalty program is not active.');
+    }
+
+    const reward = await tx.loyaltyReward.findUnique({
+      where: { id: params.rewardId },
+      include: {
+        program: { select: { organizationId: true } },
+        menuItem: { select: { id: true, name: true, status: true } },
+      },
+    });
+    if (!reward || reward.program.organizationId !== params.organizationId) {
+      throw new BadRequestException('Reward not found.');
+    }
+    if (!reward.isActive) {
+      throw new BadRequestException('This reward is no longer available.');
+    }
+    if (!reward.menuItem || reward.menuItem.status !== MenuItemStatus.ACTIVE) {
+      throw new BadRequestException('This reward is currently unavailable.');
+    }
+
+    const customer = await tx.customer.findUnique({
+      where: { id: params.customerId },
+      select: { accountId: true, loyaltyPoints: true },
+    });
+    if (!customer?.accountId) {
+      throw new BadRequestException('Sign in to redeem rewards.');
+    }
+    if (customer.loyaltyPoints < reward.pointCost) {
+      throw new BadRequestException('Not enough points for this reward.');
+    }
+
+    return {
+      rewardId: reward.id,
+      menuItemId: reward.menuItem.id,
+      menuItemName: reward.menuItem.name,
+      pointCost: reward.pointCost,
+    };
+  }
+
+  /**
+   * Debit points for a redeemed reward. Atomic: decrement the balance and write
+   * the REDEMPTION ledger row in one transaction. Idempotent via the
+   * `LoyaltyTransaction_orderId_redemption_key` partial unique index — a replayed
+   * or concurrent webhook delivery raises P2002 on the second insert, which we
+   * swallow, so points are never double-debited. Called from the
+   * payment_intent.succeeded handler.
+   */
+  async applyRedemption(params: {
+    customerId: string;
+    rewardId: string;
+    orderId: string;
+    pointCost: number;
+  }): Promise<void> {
+    try {
+      await this.prisma.$transaction([
+        this.prisma.customer.update({
+          where: { id: params.customerId },
+          data: { loyaltyPoints: { decrement: params.pointCost } },
+        }),
+        this.prisma.loyaltyTransaction.create({
+          data: {
+            customerId: params.customerId,
+            delta: -params.pointCost,
+            reason: LoyaltyTransactionReason.REDEMPTION,
+            orderId: params.orderId,
+            rewardId: params.rewardId,
+          },
+        }),
+      ]);
+      this.logger.log(`Redeemed ${params.pointCost} pt from customer ${params.customerId} for order ${params.orderId}`);
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        this.logger.debug(`Redemption already applied for order ${params.orderId}; skipping`);
+        return;
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Credit redeemed points back on a full refund / cancel-after-capture. Mirror
+   * of reverseOrderEarn, but writes its own REDEMPTION_REVERSAL reason so it
+   * never collides with the earn reversal on an order that had both. Idempotent
+   * via the `LoyaltyTransaction_orderId_redemptionReversal_key` partial unique
+   * index — a refund and the charge.refunded webhook can both call this; the
+   * second insert raises P2002, swallowed as a no-op.
+   */
+  async reverseRedemption(orderId: string): Promise<void> {
+    const redemption = await this.prisma.loyaltyTransaction.findFirst({
+      where: { orderId, reason: LoyaltyTransactionReason.REDEMPTION },
+    });
+    if (!redemption) return;
+
+    const points = -redemption.delta; // delta was negative; credit back the positive amount
+    if (points <= 0) return;
+
+    try {
+      await this.prisma.$transaction([
+        this.prisma.customer.update({
+          where: { id: redemption.customerId },
+          data: { loyaltyPoints: { increment: points } },
+        }),
+        this.prisma.loyaltyTransaction.create({
+          data: {
+            customerId: redemption.customerId,
+            delta: points,
+            reason: LoyaltyTransactionReason.REDEMPTION_REVERSAL,
+            orderId,
+            rewardId: redemption.rewardId,
+            note: 'Order refunded',
+          },
+        }),
+      ]);
+      this.logger.log(`Reversed ${points} pt redemption for refunded order ${orderId}`);
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        this.logger.debug(`Redemption reversal already recorded for order ${orderId}; skipping`);
+        return;
+      }
+      throw err;
+    }
   }
 
   private computeEarn(program: LoyaltyProgram, subtotalInCents: number): number {

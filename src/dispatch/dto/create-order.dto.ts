@@ -161,6 +161,15 @@ export class CreateOrderDto {
   couponCode?: string;
 
   /**
+   * Optional loyalty reward to redeem. Server re-validates against the signed-in
+   * customer's balance; the reward's menu item is added as a $0 line and the
+   * points are debited on payment capture.
+   */
+  @IsString()
+  @IsOptional()
+  loyaltyRewardId?: string;
+
+  /**
    * Explicit marketing consent captured at checkout. True flips the Customer's
    * marketingOptIn flag (and stamps marketingOptInAt + source). False / omitted
    * leaves existing consent untouched — an unchecked box on a repeat checkout

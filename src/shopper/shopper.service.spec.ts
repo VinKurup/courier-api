@@ -59,3 +59,47 @@ describe('ShopperService.getLoyaltyForOrg', () => {
     expect(rows).toEqual([]);
   });
 });
+
+describe('ShopperService.getRedeemableRewardsForOrg', () => {
+  function makeRewardsPrisma() {
+    return {
+      loyaltyProgram: { findUnique: vi.fn() },
+      customer: { findFirst: vi.fn() },
+      loyaltyReward: { findMany: vi.fn() },
+    };
+  }
+  async function buildRewards(prisma: ReturnType<typeof makeRewardsPrisma>) {
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        ShopperService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: SHOPPER_CLERK_CLIENT, useValue: { users: { getUser: vi.fn() } } },
+      ],
+    }).compile();
+    return moduleRef.get(ShopperService);
+  }
+
+  it('returns empty when the program is inactive', async () => {
+    const prisma = makeRewardsPrisma();
+    prisma.loyaltyProgram.findUnique.mockResolvedValue({ id: 'p1', isActive: false });
+    const service = await buildRewards(prisma);
+    await expect(service.getRedeemableRewardsForOrg('acct_1', 'org_1')).resolves.toEqual({ loyaltyPoints: 0, rewards: [] });
+  });
+
+  it('flags affordability against the balance', async () => {
+    const prisma = makeRewardsPrisma();
+    prisma.loyaltyProgram.findUnique.mockResolvedValue({ id: 'p1', isActive: true });
+    prisma.customer.findFirst.mockResolvedValue({ loyaltyPoints: 250 });
+    prisma.loyaltyReward.findMany.mockResolvedValue([
+      { id: 'rw_1', name: 'Garlic Bread', pointCost: 200, menuItemId: 'mi_1' },
+      { id: 'rw_2', name: 'Free Pho', pointCost: 600, menuItemId: 'mi_2' },
+    ]);
+    const service = await buildRewards(prisma);
+    const result = await service.getRedeemableRewardsForOrg('acct_1', 'org_1');
+    expect(result.loyaltyPoints).toBe(250);
+    expect(result.rewards).toEqual([
+      { id: 'rw_1', name: 'Garlic Bread', pointCost: 200, menuItemId: 'mi_1', affordable: true },
+      { id: 'rw_2', name: 'Free Pho', pointCost: 600, menuItemId: 'mi_2', affordable: false },
+    ]);
+  });
+});
