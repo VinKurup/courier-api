@@ -573,6 +573,13 @@ export class DispatchService {
       },
     });
 
+    // Always return loyalty on a terminal cancel, independent of the refund
+    // decision — points are a separate ledger from the money. Both are
+    // idempotent: when a refund was also issued, these are no-ops (the refund
+    // path already reversed).
+    await this.loyalty.reverseOrderEarn(orderId);
+    await this.loyalty.reverseRedemption(orderId);
+
     await this.events.record({
       orderId,
       type: 'CANCELLED',

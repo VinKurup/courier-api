@@ -93,3 +93,68 @@ describe('DispatchService.createOrder — loyalty redemption', () => {
     expect(tx.order.create.mock.calls[0][0].data.loyaltyRewardId).toBeNull();
   });
 });
+
+describe('DispatchService.cancelOrder — loyalty reversal', () => {
+  async function buildCancel(deps: {
+    prisma: any;
+    loyalty: any;
+    payments: any;
+    email: any;
+    realtime: any;
+    events: any;
+  }) {
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        DispatchService,
+        { provide: PrismaService, useValue: deps.prisma },
+        { provide: LoyaltyService, useValue: deps.loyalty },
+        { provide: CouponRedemptionService, useValue: {} },
+        { provide: EmailService, useValue: deps.email },
+        { provide: RealtimeService, useValue: deps.realtime },
+        { provide: OrderEventsService, useValue: deps.events },
+        { provide: PaymentsService, useValue: deps.payments },
+        { provide: DoorDashService, useValue: {} },
+        { provide: UberDirectService, useValue: {} },
+        { provide: getQueueToken(DISPATCH_QUEUE), useValue: { add: vi.fn() } },
+      ],
+    }).compile();
+    return moduleRef.get(DispatchService);
+  }
+
+  it('reverses loyalty earn and redemption even when refundMode is none', async () => {
+    const cancelledOrder = {
+      id: 'o1',
+      status: 'CONFIRMED',
+      restaurant: { organizationId: 'org_1' },
+      paymentMethod: 'ONLINE',
+      paymentStatus: 'CAPTURED',
+      stripePaymentIntentId: 'pi_1',
+      totalInCents: 1500,
+      refundedInCents: 0,
+      courierExternalId: null,
+    };
+
+    const prisma = {
+      order: {
+        findUnique: vi.fn().mockResolvedValue(cancelledOrder),
+        update: vi.fn().mockResolvedValue({ id: 'o1', status: 'CANCELLED' }),
+      },
+    };
+    const loyalty = {
+      reverseOrderEarn: vi.fn().mockResolvedValue(undefined),
+      reverseRedemption: vi.fn().mockResolvedValue(undefined),
+    };
+    const payments = { refundOrder: vi.fn() };
+    const email = { sendOrderCancelled: vi.fn().mockResolvedValue(undefined) };
+    const realtime = { emitOrderCancelledById: vi.fn().mockResolvedValue(undefined) };
+    const events = { record: vi.fn().mockResolvedValue(undefined) };
+
+    const service = await buildCancel({ prisma, loyalty, payments, email, realtime, events });
+
+    await service.cancelOrder('o1', 'org_1', { reason: 'test', refundMode: 'none' });
+
+    expect(payments.refundOrder).not.toHaveBeenCalled();
+    expect(loyalty.reverseOrderEarn).toHaveBeenCalledWith('o1');
+    expect(loyalty.reverseRedemption).toHaveBeenCalledWith('o1');
+  });
+});
