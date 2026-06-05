@@ -174,7 +174,12 @@ export class DispatchService {
     // Idempotency: a retried/double-submitted checkout carries the same
     // clientRequestId. Return the original order instead of creating a second.
     if (dto.clientRequestId) {
-      const existingOrder = await this.prisma.order.findUnique({ where: { clientRequestId: dto.clientRequestId } });
+      // Include the same relations as the normal create return, so a deduped
+      // retry is shape-identical to a fresh order for every consumer.
+      const existingOrder = await this.prisma.order.findUnique({
+        where: { clientRequestId: dto.clientRequestId },
+        include: { items: { include: { modifiers: true } } },
+      });
       if (existingOrder) return existingOrder;
     }
     try {
@@ -400,7 +405,10 @@ export class DispatchService {
       // Race backstop: a concurrent duplicate lost the unique-index insert.
       // Re-fetch the winner by clientRequestId and return it.
       if (dto.clientRequestId && err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-        const winner = await this.prisma.order.findUnique({ where: { clientRequestId: dto.clientRequestId } });
+        const winner = await this.prisma.order.findUnique({
+          where: { clientRequestId: dto.clientRequestId },
+          include: { items: { include: { modifiers: true } } },
+        });
         if (winner) return winner;
       }
       throw err;

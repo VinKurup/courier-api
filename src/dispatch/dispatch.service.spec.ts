@@ -117,8 +117,10 @@ describe('DispatchService.createOrder — checkout idempotency', () => {
     );
 
     expect(result).toEqual({ id: 'o_existing' });
+    // Deduped return must be shape-identical to a fresh create (same relations).
     expect(prisma.order.findUnique).toHaveBeenCalledWith({
       where: { clientRequestId: '11111111-1111-1111-1111-111111111111' },
+      include: { items: { include: { modifiers: true } } },
     });
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
