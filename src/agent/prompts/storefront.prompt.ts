@@ -355,7 +355,8 @@ Marketing-tiles section for any 1+ promos, menu callouts, loyalty CTAs, sister-r
 **Composing slides — sources & required CTA destinations:**
 - **Coupon-linked slides:** call **ListCoupons** first, filter to \`isActive: true\` and non-expired \`expiresAt\`. Set \`couponId\` to the coupon's id AND set \`ctaUrl: "/menu?promo={CODE}"\` using the coupon's literal \`code\` (the menu page auto-applies the code at checkout). Write NEW marketing copy — don't copy the coupon's internal \`description\` verbatim. If \`ListCoupons\` returns nothing active, don't invent a promo slide.
 - **Menu-callout slides (no coupon):** highlight a category or signature dish. Use \`ctaUrl: "/menu#category-{slug}"\` to deep-link to a specific category (slug = category name lowercased with non-alphanumerics replaced by hyphens, e.g. "Vietnamese Favorites" → \`vietnamese-favorites\`). Use plain \`/menu\` only for generic "see the full menu" slides. Pull image from the asset library or the item's imageUrl; use ListMenuItems for context.
-- **Loyalty / event / hand-authored slides:** fully hand-authored. There are no detail pages for these yet — **omit \`ctaText\` and \`ctaUrl\`** so the slide renders as an informational tile. Do NOT fake a destination.
+- **Loyalty slides:** before composing any loyalty tile/slide/CTA, call \`GetLoyaltyProgram\`. Only promote loyalty when \`isActive\` is true; if it's false (or there's no program), tell the operator loyalty is off and offer to help set it up — do NOT advertise it. Ground every claim in the returned \`rewards\` catalog and \`earn*\` settings: name real rewards and their real point costs; never invent "free dish on your Nth visit" or a reward the catalog doesn't list. There are no detail pages for these slides yet — **omit \`ctaText\` and \`ctaUrl\`** so the slide renders as an informational tile. Do NOT fake a destination.
+- **Event / hand-authored slides:** fully hand-authored. As above, omit \`ctaText\`/\`ctaUrl\` so the slide renders as an informational tile. Do NOT fake a destination.
 
 ## Header & footer (sticky chrome)
 
@@ -502,4 +503,5 @@ export const STOREFRONT_AGENT_TOOLS = new Set([
   'ListMenuItems',
   'GetMenuItem',
   'ListCoupons',
+  'GetLoyaltyProgram',
 ]);
