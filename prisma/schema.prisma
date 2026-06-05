@@ -411,6 +411,7 @@ model Order {
   loyaltyRewardId    String?
   loyaltyReward      LoyaltyReward? @relation(fields: [loyaltyRewardId], references: [id], onDelete: SetNull)
   loyaltyPointsSpent Int            @default(0)
+  clientRequestId    String?  @unique
   totalInCents       Int
 
   deliveryAddress      String?
