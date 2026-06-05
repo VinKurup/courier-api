@@ -2,6 +2,8 @@ import { Injectable, CanActivate, ExecutionContext, ForbiddenException } from '@
 import { Reflector } from '@nestjs/core';
 import { PLANS_KEY, SKIP_PLAN_CHECK_KEY } from './plans.decorator';
 import { IS_PUBLIC_KEY } from './public.decorator';
+import { IS_SHOPPER_AUTH_KEY } from './shopper-auth.decorator';
+import { IS_BRIDGED_SHOPPER_AUTH_KEY } from './bridged-shopper-auth.decorator';
 import type { Request } from 'express';
 import { Socket } from 'socket.io';
 
@@ -21,6 +23,20 @@ export class PlansGuard implements CanActivate {
       context.getClass(),
     ]);
     if (skipPlanCheck) return true;
+
+    // Shopper-authed routes carry a shopper identity, not an operator plan —
+    // plan-gating them is nonsensical (and would 403 every signed-in shopper
+    // call). Their own guards (ShopperAuthGuard / BridgedShopperAuthGuard)
+    // enforce shopper auth.
+    const isShopperAuth = this.reflector.getAllAndOverride<boolean>(IS_SHOPPER_AUTH_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    const isBridgedShopperAuth = this.reflector.getAllAndOverride<boolean>(IS_BRIDGED_SHOPPER_AUTH_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (isShopperAuth || isBridgedShopperAuth) return true;
 
     let plan: string | undefined;
 
