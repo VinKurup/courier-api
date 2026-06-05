@@ -12,9 +12,7 @@ const DRAFT_KEY_PREFIX = 'newsletter-draft:';
 const MAX_SUBJECT_CHARS = 120;
 const MAX_BODY_BYTES = 50_000;
 
-const ALLOWED_HTML_TAGS = new Set([
-  'p', 'h2', 'h3', 'a', 'strong', 'em', 'ul', 'ol', 'li', 'br',
-]);
+const ALLOWED_HTML_TAGS = new Set(['p', 'h2', 'h3', 'a', 'strong', 'em', 'ul', 'ol', 'li', 'br']);
 
 export interface NewsletterDraft {
   draftId: string;
@@ -250,8 +248,8 @@ function fallbackError(): LLMError {
 function defaultSuggestions(restaurantName: string): string[] {
   return [
     `New fall menu is live at ${restaurantName} — invite people to come try it`,
-    'Tell our regulars about this weekend\'s special',
-    'Thank our customers for a great month and tease what\'s coming next',
+    "Tell our regulars about this weekend's special",
+    "Thank our customers for a great month and tease what's coming next",
   ];
 }
 
@@ -267,7 +265,8 @@ function extractBrandVoice(brandProfile: unknown): string | null {
 function describeCoupon(discountType: string, discountValue: number): string {
   if (discountType === 'PERCENTAGE') return `${discountValue}% off`;
   if (discountType === 'FIXED_AMOUNT') return `$${(discountValue / 100).toFixed(2)} off`;
-  if (discountType === 'BOGO') return discountValue === 100 ? 'free item with order' : `${discountValue}% off the second item`;
+  if (discountType === 'BOGO')
+    return discountValue === 100 ? 'free item with order' : `${discountValue}% off the second item`;
   return 'discount';
 }
 

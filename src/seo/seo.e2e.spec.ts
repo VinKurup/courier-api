@@ -146,7 +146,7 @@ describe('SEO endpoints (integration)', () => {
 
     const seo = app.get(SeoService);
     if (seo.hasDistPath()) {
-      app.useStaticAssets(process.env.STOREFRONT_DIST_PATH!, { index: false });
+      app.useStaticAssets(process.env.STOREFRONT_DIST_PATH, { index: false });
       app.useGlobalFilters(new SpaFallbackFilter(seo));
     }
     await app.init();
@@ -202,7 +202,7 @@ describe('SEO endpoints (integration)', () => {
     it('serves the SPA shell with injected SEO for a tenant home page', async () => {
       const res = await request(app.getHttpServer()).get('/').set('Host', TENANT_HOST).set('Accept', 'text/html');
       expect(res.status).toBe(200);
-      expect(res.text).toContain("<title>Joe&#39;s Burgers</title>");
+      expect(res.text).toContain('<title>Joe&#39;s Burgers</title>');
       expect(res.text).toContain('<meta name="description" content="Hand-pressed burgers in Edmonton."');
       expect(res.text).toContain('<meta property="og:image" content="https://cdn.example.com/hero.jpg"');
       expect(res.text).toContain('"@type":"Restaurant"');
@@ -219,7 +219,7 @@ describe('SEO endpoints (integration)', () => {
       expect(home.text).not.toContain('"@type":"Menu"');
       expect(menu.text).toContain('"@type":"Menu"');
       expect(menu.text).toContain('"price":"12.99"');
-      expect(menu.text).toContain("<title>Order Online — Joe&#39;s Burgers</title>");
+      expect(menu.text).toContain('<title>Order Online — Joe&#39;s Burgers</title>');
     });
 
     it('falls through to 404 for unknown tenant hosts', async () => {
@@ -269,7 +269,7 @@ describe('SEO endpoints (integration)', () => {
     it('injects SEO into the SPA shell with a canonical pointing at the custom domain', async () => {
       const res = await proxied('/').set('Accept', 'text/html');
       expect(res.status).toBe(200);
-      expect(res.text).toContain("<title>Jane&#39;s Diner</title>");
+      expect(res.text).toContain('<title>Jane&#39;s Diner</title>');
       expect(res.text).toContain('"@type":"Restaurant"');
       // Canonical must be the custom domain, never api.runyourtable.com.
       expect(res.text).toContain(`<link rel="canonical" href="http://${CUSTOM_DOMAIN_HOST}/"`);
@@ -278,9 +278,7 @@ describe('SEO endpoints (integration)', () => {
     });
 
     it('does not treat the bare api host (no forwarded host) as a tenant', async () => {
-      const res = await request(app.getHttpServer())
-        .get('/robots.txt')
-        .set('Host', 'api.runyourtable.com');
+      const res = await request(app.getHttpServer()).get('/robots.txt').set('Host', 'api.runyourtable.com');
       expect(res.status).toBe(200);
       expect(res.text).toContain('Disallow: /');
       expect(res.text).not.toContain('Allow: /');
@@ -290,12 +288,10 @@ describe('SEO endpoints (integration)', () => {
   // The edge worker (static-host deployment) calls this to enrich the SPA shell.
   describe('GET /v1/seo/head (edge fragment)', () => {
     it('returns the per-tenant <head> fragment for a live tenant', async () => {
-      const res = await request(app.getHttpServer())
-        .get('/v1/seo/head')
-        .query({ host: TENANT_HOST, path: '/menu' });
+      const res = await request(app.getHttpServer()).get('/v1/seo/head').query({ host: TENANT_HOST, path: '/menu' });
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toContain('html');
-      expect(res.text).toContain("<title>Order Online — Joe&#39;s Burgers</title>");
+      expect(res.text).toContain('<title>Order Online — Joe&#39;s Burgers</title>');
       expect(res.text).toContain(`<link rel="canonical" href="http://${TENANT_HOST}/menu"`);
       expect(res.text).toContain('"@type":"Menu"');
       // Fragment only — not a full document.

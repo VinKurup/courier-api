@@ -10,7 +10,15 @@ import {
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { Order, OrderStatus, OrderType, PaymentMethod, PaymentStatus, DeliveryOffsetMode, Restaurant } from 'src/generated/prisma/client';
+import {
+  Order,
+  OrderStatus,
+  OrderType,
+  PaymentMethod,
+  PaymentStatus,
+  DeliveryOffsetMode,
+  Restaurant,
+} from 'src/generated/prisma/client';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { DISPATCH_QUEUE } from 'src/queues/queues.module';
 import { DoorDashService } from 'src/doordash/doordash.service';
@@ -21,11 +29,7 @@ import { CouponRedemptionService } from 'src/coupons/coupon-redemption.service';
 import { RealtimeService } from 'src/realtime/realtime.service';
 import { OrderEventsService } from 'src/order-events/order-events.service';
 import { PaymentsService } from 'src/payments/payments.service';
-import {
-  computeTaxInCents,
-  taxRateForRestaurant,
-  todayStartInTimezone,
-} from 'src/tax/canadian-tax';
+import { computeTaxInCents, taxRateForRestaurant, todayStartInTimezone } from 'src/tax/canadian-tax';
 import { Prisma } from 'src/generated/prisma/client';
 
 /**
@@ -523,9 +527,7 @@ export class DispatchService {
       OrderStatus.REFUNDED,
     ];
     if (nonCancellable.includes(order.status)) {
-      throw new BadRequestException(
-        `Order is past the point of cancel (${order.status}). Use refund instead.`,
-      );
+      throw new BadRequestException(`Order is past the point of cancel (${order.status}). Use refund instead.`);
     }
     if (opts.refundMode === 'partial' && (!opts.refundAmountInCents || opts.refundAmountInCents <= 0)) {
       throw new BadRequestException('refundAmountInCents is required when refundMode is partial');
@@ -547,8 +549,7 @@ export class DispatchService {
       const refundable =
         order.paymentMethod === PaymentMethod.ONLINE &&
         order.stripePaymentIntentId &&
-        (order.paymentStatus === PaymentStatus.CAPTURED ||
-          order.paymentStatus === PaymentStatus.PARTIALLY_REFUNDED) &&
+        (order.paymentStatus === PaymentStatus.CAPTURED || order.paymentStatus === PaymentStatus.PARTIALLY_REFUNDED) &&
         order.refundedInCents < order.totalInCents;
       if (refundable) {
         await this.payments.refundOrder(orderId, organizationId, {
@@ -681,9 +682,7 @@ export class DispatchService {
         throw new BadRequestException('Quantity must be a positive integer (use remove to set to zero)');
       }
       if (opts.quantity > item.quantity) {
-        throw new BadRequestException(
-          'Quantity can only be reduced. Ring up additions as a separate order.',
-        );
+        throw new BadRequestException('Quantity can only be reduced. Ring up additions as a separate order.');
       }
       if (opts.quantity < item.quantity) {
         const reducedBy = item.quantity - opts.quantity;
@@ -706,13 +705,7 @@ export class DispatchService {
 
     const refundedInCents =
       subtotalRefundInCents > 0
-        ? await this.issueItemEditRefund(
-            orderId,
-            organizationId,
-            subtotalRefundInCents,
-            opts.reason,
-            opts.operatorId,
-          )
+        ? await this.issueItemEditRefund(orderId, organizationId, subtotalRefundInCents, opts.reason, opts.operatorId)
         : 0;
 
     await this.events.record({
@@ -746,11 +739,7 @@ export class DispatchService {
     if (!order || order.restaurant.organizationId !== organizationId) {
       throw new NotFoundException('Order not found');
     }
-    const editable: OrderStatus[] = [
-      OrderStatus.PENDING,
-      OrderStatus.CONFIRMED,
-      OrderStatus.PREPARING,
-    ];
+    const editable: OrderStatus[] = [OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.PREPARING];
     if (!editable.includes(order.status)) {
       throw new BadRequestException(
         `Order can't be edited at status ${order.status}. Items can only change before the kitchen marks ready.`,
@@ -781,8 +770,7 @@ export class DispatchService {
     const refundable =
       order.paymentMethod === PaymentMethod.ONLINE &&
       order.stripePaymentIntentId &&
-      (order.paymentStatus === PaymentStatus.CAPTURED ||
-        order.paymentStatus === PaymentStatus.PARTIALLY_REFUNDED) &&
+      (order.paymentStatus === PaymentStatus.CAPTURED || order.paymentStatus === PaymentStatus.PARTIALLY_REFUNDED) &&
       order.refundedInCents < order.totalInCents;
     if (!refundable) {
       this.logger.log(
@@ -791,9 +779,7 @@ export class DispatchService {
       return 0;
     }
     const taxRefund =
-      order.subtotalInCents > 0
-        ? Math.round(subtotalRefundInCents * (order.taxInCents / order.subtotalInCents))
-        : 0;
+      order.subtotalInCents > 0 ? Math.round(subtotalRefundInCents * (order.taxInCents / order.subtotalInCents)) : 0;
     const target = subtotalRefundInCents + taxRefund;
     const maxRefundable = order.totalInCents - order.refundedInCents;
     const amount = Math.min(target, maxRefundable);

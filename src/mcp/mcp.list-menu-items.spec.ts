@@ -75,24 +75,38 @@ describe('ListMenuItems — no silent truncation', () => {
 
   it('ListMenuItems returns slim rows (select, flattened category/group names, no nested modifiers)', async () => {
     h.prisma.menuItem.findMany.mockResolvedValue([
-      { id: 'i1', name: 'Pho', priceInCents: 1500, status: 'ACTIVE', tags: [],
+      {
+        id: 'i1',
+        name: 'Pho',
+        priceInCents: 1500,
+        status: 'ACTIVE',
+        tags: [],
         categories: [{ category: { id: 'c1', name: 'Soups' } }],
-        modifierGroups: [{ group: { id: 'g1', name: 'Size' } }] },
+        modifierGroups: [{ group: { id: 'g1', name: 'Size' } }],
+      },
     ]);
     const res = await h.handlers.get('ListMenuItems')!({}, ctx);
     const findArg = h.prisma.menuItem.findMany.mock.calls[0][0] as { select?: unknown; include?: unknown };
     expect(findArg.select).toBeDefined();
     expect(findArg.include).toBeUndefined();
     const p = JSON.parse((res.content[0] as { text: string }).text) as { items: Array<Record<string, unknown>> };
-    expect(p.items[0]).toMatchObject({ id: 'i1', name: 'Pho', priceInCents: 1500, categories: [{ id: 'c1', name: 'Soups' }], modifierGroups: [{ id: 'g1', name: 'Size' }] });
+    expect(p.items[0]).toMatchObject({
+      id: 'i1',
+      name: 'Pho',
+      priceInCents: 1500,
+      categories: [{ id: 'c1', name: 'Soups' }],
+      modifierGroups: [{ id: 'g1', name: 'Size' }],
+    });
   });
 
   it('GetMenuItem returns one item with full modifier detail, org-scoped', async () => {
     h.prisma.menuItem.findFirst.mockResolvedValue({ id: 'i1', name: 'Pho', modifierGroups: [] });
     const res = await h.handlers.get('GetMenuItem')!({ item_id: 'i1' }, ctx);
-    expect(h.prisma.menuItem.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'i1', organizationId: 'org_1' },
-    }));
+    expect(h.prisma.menuItem.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'i1', organizationId: 'org_1' },
+      }),
+    );
     expect(JSON.parse((res.content[0] as { text: string }).text)).toMatchObject({ id: 'i1' });
   });
 

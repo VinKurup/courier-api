@@ -37,16 +37,7 @@ async function bootstrap() {
   app.useWebSocketAdapter(redisIoAdapter);
 
   app.setGlobalPrefix('v1', {
-    exclude: [
-      'health',
-      'status',
-      'queues',
-      'webhooks/*path',
-      'mcp',
-      'robots.txt',
-      'sitemap.xml',
-      'sitemap-index.xml',
-    ],
+    exclude: ['health', 'status', 'queues', 'webhooks/*path', 'mcp', 'robots.txt', 'sitemap.xml', 'sitemap-index.xml'],
   });
 
   const config = new DocumentBuilder()

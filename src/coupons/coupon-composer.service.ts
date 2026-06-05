@@ -34,16 +34,13 @@ export function validateParsedDraft(
   let value = obj.discount_value;
 
   if (typeof value !== 'number' || Number.isNaN(value)) {
-    return reject("I need a clearer discount. Try naming the % off or $ off.", [
+    return reject('I need a clearer discount. Try naming the % off or $ off.', [
       '20% off orders over $30',
       '$5 off any order',
     ]);
   }
   if (value < 0) {
-    return reject("A discount can't be negative. Try again with a positive amount.", [
-      '20% off',
-      '$5 off any order',
-    ]);
+    return reject("A discount can't be negative. Try again with a positive amount.", ['20% off', '$5 off any order']);
   }
   if (type === 'PERCENTAGE' || type === 'BOGO') {
     if (value > 100) value = 100; // clamp
@@ -55,10 +52,7 @@ export function validateParsedDraft(
     ]);
   }
 
-  const restrictions = obj.item_restrictions as
-    | { menu_item_ids?: unknown; category_ids?: unknown }
-    | null
-    | undefined;
+  const restrictions = obj.item_restrictions as { menu_item_ids?: unknown; category_ids?: unknown } | null | undefined;
   if (restrictions) {
     const itemIds = Array.isArray(restrictions.menu_item_ids) ? restrictions.menu_item_ids : [];
     const catIds = Array.isArray(restrictions.category_ids) ? restrictions.category_ids : [];

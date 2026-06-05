@@ -39,10 +39,7 @@ export class NewslettersController {
   @Post('send')
   @HttpCode(202)
   @ApiOperation({ summary: 'Confirm a newsletter draft and send to all eligible subscribers' })
-  send(
-    @Req() req: Request,
-    @Body() dto: SendNewsletterDto,
-  ): Promise<{ newsletterId: string; recipientCount: number }> {
+  send(@Req() req: Request, @Body() dto: SendNewsletterDto): Promise<{ newsletterId: string; recipientCount: number }> {
     return this.newsletters.confirmAndSend(req.organization!.id, dto.draftId);
   }
 

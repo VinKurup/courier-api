@@ -36,9 +36,7 @@ export function buildNewsletterComposerSystemPrompt(args: {
     ? args.activeCoupons.map((c) => `- \`${c.code}\` — ${c.description}`).join('\n')
     : '(none active right now)';
 
-  const brandVoiceSection = args.brandVoice
-    ? `\n## Brand voice\n\n${args.brandVoice}\n`
-    : '';
+  const brandVoiceSection = args.brandVoice ? `\n## Brand voice\n\n${args.brandVoice}\n` : '';
 
   const priorDraftSection = args.priorDraft
     ? `\n## Prior draft (operator is tweaking this — preserve what they didn't ask to change)\n\nSubject: ${args.priorDraft.subject}\n\nBody (plain text):\n${args.priorDraft.bodyText}\n`

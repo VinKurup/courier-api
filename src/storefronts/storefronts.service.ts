@@ -233,9 +233,7 @@ export class StorefrontsService {
    */
   async applyDraftPatch(orgId: string, patch: StorefrontContentPatch): Promise<Storefront> {
     const existing = await this.prisma.storefront.findUnique({ where: { organizationId: orgId } });
-    const base: Record<string, unknown> = existing
-      ? draftOrPublishedContent(existing)
-      : {};
+    const base: Record<string, unknown> = existing ? draftOrPublishedContent(existing) : {};
     const nextDraft: Record<string, unknown> = { ...base };
     for (const key of STOREFRONT_CONTENT_FIELDS) {
       if (patch[key] !== undefined) nextDraft[key] = patch[key];

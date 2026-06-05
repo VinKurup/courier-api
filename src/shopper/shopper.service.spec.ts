@@ -83,7 +83,10 @@ describe('ShopperService.getRedeemableRewardsForOrg', () => {
     const prisma = makeRewardsPrisma();
     prisma.loyaltyProgram.findUnique.mockResolvedValue({ id: 'p1', isActive: false });
     const service = await buildRewards(prisma);
-    await expect(service.getRedeemableRewardsForOrg('acct_1', 'org_1')).resolves.toEqual({ loyaltyPoints: 0, rewards: [] });
+    await expect(service.getRedeemableRewardsForOrg('acct_1', 'org_1')).resolves.toEqual({
+      loyaltyPoints: 0,
+      rewards: [],
+    });
   });
 
   it('flags affordability against the balance', async () => {

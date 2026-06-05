@@ -64,35 +64,40 @@ export function buildCorsOriginChecker(prisma: PrismaService) {
   // Warm the cache at startup
   void refreshCustomDomains();
 
-  return async (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
-    // Non-browser requests (curl, mobile apps, server-to-server)
-    if (!origin) return callback(null, true);
+  // The cors library expects a void-returning callback, so the outer function
+  // must not be async. The async work (DB refresh) runs in a fire-and-forget
+  // IIFE that still awaits before invoking the node-style callback.
+  return (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
+    void (async () => {
+      // Non-browser requests (curl, mobile apps, server-to-server)
+      if (!origin) return callback(null, true);
 
-    // Localhost in development
-    if (
-      process.env.ALLOW_LOCALHOST_CORS === 'true' &&
-      (/^https?:\/\/localhost(:\d+)?$/.test(origin) || localhostSubdomainPattern.test(origin))
-    ) {
-      return callback(null, true);
-    }
+      // Localhost in development
+      if (
+        process.env.ALLOW_LOCALHOST_CORS === 'true' &&
+        (/^https?:\/\/localhost(:\d+)?$/.test(origin) || localhostSubdomainPattern.test(origin))
+      ) {
+        return callback(null, true);
+      }
 
-    // Subdomain of our base domain
-    if (subdomainPattern.test(origin)) {
-      return callback(null, true);
-    }
+      // Subdomain of our base domain
+      if (subdomainPattern.test(origin)) {
+        return callback(null, true);
+      }
 
-    // Explicit extra origins (e.g. relay-web dashboard URL)
-    if (extraOrigins.has(origin)) {
-      return callback(null, true);
-    }
+      // Explicit extra origins (e.g. relay-web dashboard URL)
+      if (extraOrigins.has(origin)) {
+        return callback(null, true);
+      }
 
-    // Custom restaurant domains from the DB
-    await refreshCustomDomains();
-    if (customDomains.has(origin)) {
-      return callback(null, true);
-    }
+      // Custom restaurant domains from the DB
+      await refreshCustomDomains();
+      if (customDomains.has(origin)) {
+        return callback(null, true);
+      }
 
-    logger.warn(`Blocked CORS request from origin: ${origin}`);
-    callback(new Error('Not allowed by CORS'));
+      logger.warn(`Blocked CORS request from origin: ${origin}`);
+      callback(new Error('Not allowed by CORS'));
+    })();
   };
 }

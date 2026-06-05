@@ -255,7 +255,14 @@ export class MenuChangeSetService {
           description: (a.description as string) ?? null,
           minSelections: Number(a.min_selections) || 0,
           maxSelections: Number(a.max_selections) || 1,
-          modifiers: { create: modifiers.map((m, i) => ({ name: m.name, priceInCents: Number(m.price_in_cents) || 0, isDefault: m.is_default ?? false, sortOrder: i })) },
+          modifiers: {
+            create: modifiers.map((m, i) => ({
+              name: m.name,
+              priceInCents: Number(m.price_in_cents) || 0,
+              isDefault: m.is_default ?? false,
+              sortOrder: i,
+            })),
+          },
           items: { create: itemIds.map((id, i) => ({ itemId: id, sortOrder: i })) },
         },
       });
@@ -322,7 +329,9 @@ export class MenuChangeSetService {
       if (!group) throw new NotFoundException(`Modifier group ${groupId} no longer exists`);
       const itemIds = ((a.item_ids as string[]) ?? []).map((id) => this.resolveId(idMap, id));
       for (const itemId of itemIds) {
-        const exists = await tx.menuItemModifierGroup.findUnique({ where: { itemId_groupId: { itemId, groupId: group.id } } });
+        const exists = await tx.menuItemModifierGroup.findUnique({
+          where: { itemId_groupId: { itemId, groupId: group.id } },
+        });
         if (!exists) await tx.menuItemModifierGroup.create({ data: { itemId, groupId: group.id, sortOrder: 0 } });
       }
       return;
@@ -335,6 +344,6 @@ export class MenuChangeSetService {
       await tx.menuItemModifierGroup.deleteMany({ where: { groupId: group.id, itemId: { in: itemIds } } });
       return;
     }
-    throw new Error(`Unhandled menu change op type: ${(op as MenuChangeOp).type}`);
+    throw new Error(`Unhandled menu change op type: ${op.type}`);
   }
 }

@@ -163,11 +163,7 @@ export class DispatchController {
    */
   @Post('orders/:orderId/cancel')
   @Roles('org:admin')
-  async cancelOrder(
-    @Req() req: Request,
-    @Param('orderId') orderId: string,
-    @Body() dto: CancelOrderDto,
-  ) {
+  async cancelOrder(@Req() req: Request, @Param('orderId') orderId: string, @Body() dto: CancelOrderDto) {
     return this.dispatchService.cancelOrder(orderId, req.organization!.id, {
       reason: dto.reason,
       refundMode: dto.refundMode,

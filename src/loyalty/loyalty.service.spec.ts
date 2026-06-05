@@ -54,7 +54,9 @@ describe('LoyaltyService.quoteRedemption', () => {
   });
 
   it('rejects when the cart has no paid items', async () => {
-    await expect(service.quoteRedemption({ ...params, subtotalInCents: 0 })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.quoteRedemption({ ...params, subtotalInCents: 0 })).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
   });
 
   it('rejects when the program is inactive', async () => {
@@ -78,7 +80,9 @@ describe('LoyaltyService.quoteRedemption', () => {
   });
 
   it('rejects when the reward menu item is not ACTIVE', async () => {
-    prisma.loyaltyReward.findUnique.mockResolvedValue(buildReward({ menuItem: { id: 'mi_1', name: 'X', status: 'ARCHIVED' } }));
+    prisma.loyaltyReward.findUnique.mockResolvedValue(
+      buildReward({ menuItem: { id: 'mi_1', name: 'X', status: 'ARCHIVED' } }),
+    );
     await expect(service.quoteRedemption(params)).rejects.toBeInstanceOf(BadRequestException);
   });
 

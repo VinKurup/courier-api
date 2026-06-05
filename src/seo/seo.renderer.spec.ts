@@ -59,7 +59,7 @@ describe('renderSeoHead', () => {
       route: 'home',
       canonicalUrl: 'https://joes.runyourtable.com/',
     });
-    expect(html).toContain("<title>Joe&#39;s Burgers</title>");
+    expect(html).toContain('<title>Joe&#39;s Burgers</title>');
     expect(html).toContain('<meta name="description" content="Hand-pressed burgers in Edmonton."');
     expect(html).toContain('<link rel="canonical" href="https://joes.runyourtable.com/"');
     expect(html).toContain('<meta property="og:image" content="https://cdn.example.com/hero.jpg"');
@@ -74,7 +74,7 @@ describe('renderSeoHead', () => {
       route: 'menu',
       canonicalUrl: 'https://joes.runyourtable.com/menu',
     });
-    expect(html).toContain("<title>Order Online — Joe&#39;s Burgers</title>");
+    expect(html).toContain('<title>Order Online — Joe&#39;s Burgers</title>');
     expect(html).toContain('"@type":"Menu"');
     expect(html).toContain('"price":"12.99"');
     expect(html).toContain('"priceCurrency":"CAD"');
@@ -89,7 +89,7 @@ describe('renderSeoHead', () => {
       route: 'home',
       canonicalUrl: 'https://joes.runyourtable.com/',
     });
-    expect(html).toContain("<title>Joe&#39;s Burgers</title>");
+    expect(html).toContain('<title>Joe&#39;s Burgers</title>');
     expect(html).toContain('content="Order from Joe&#39;s Burgers in Edmonton, AB."');
   });
 

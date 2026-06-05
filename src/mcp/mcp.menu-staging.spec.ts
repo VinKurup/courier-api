@@ -76,7 +76,10 @@ describe('menu staging tools', () => {
   it('StageCreateMenuItem now mints a tempId', async () => {
     const handler = h.handlers.get('StageCreateMenuItem')!;
     await handler({ name: 'X', price_in_cents: 100 }, ctx);
-    expect(h.changeSet.appendOp).toHaveBeenCalledWith('org_1', expect.objectContaining({ type: 'createItem', tempId: 'tmp_new' }));
+    expect(h.changeSet.appendOp).toHaveBeenCalledWith(
+      'org_1',
+      expect.objectContaining({ type: 'createItem', tempId: 'tmp_new' }),
+    );
   });
 
   it('StageUpdateMenuItem verifies the item exists (org-scoped) before staging', async () => {
@@ -104,7 +107,10 @@ describe('menu staging tools', () => {
     h.prisma.restaurant.findFirst.mockResolvedValue({ id: 'rest_1' });
     const handler = h.handlers.get('StageCreateMenuCategory')!;
     const res = await handler({ restaurant_id: 'rest_1', name: 'Specials' }, ctx);
-    expect(h.changeSet.appendOp).toHaveBeenCalledWith('org_1', expect.objectContaining({ type: 'createCategory', tempId: 'tmp_new' }));
+    expect(h.changeSet.appendOp).toHaveBeenCalledWith(
+      'org_1',
+      expect.objectContaining({ type: 'createCategory', tempId: 'tmp_new' }),
+    );
     expect(JSON.parse((res.content[0] as { text: string }).text)).toMatchObject({ tempId: 'tmp_new' });
   });
 
@@ -118,10 +124,28 @@ describe('menu staging tools', () => {
   });
 
   it('MENU_AGENT_TOOLS exposes staged modifier tools, not direct writers', () => {
-    for (const t of ['StageCreateModifierGroup','StageUpdateModifierGroup','StageDeleteModifierGroup','StageAddModifier','StageUpdateModifier','StageRemoveModifier','StageAttachModifierGroupToItems','StageDetachModifierGroupFromItems']) {
+    for (const t of [
+      'StageCreateModifierGroup',
+      'StageUpdateModifierGroup',
+      'StageDeleteModifierGroup',
+      'StageAddModifier',
+      'StageUpdateModifier',
+      'StageRemoveModifier',
+      'StageAttachModifierGroupToItems',
+      'StageDetachModifierGroupFromItems',
+    ]) {
       expect(MENU_AGENT_TOOLS.has(t)).toBe(true);
     }
-    for (const t of ['CreateModifierGroup','UpdateModifierGroup','DeleteModifierGroup','AddModifier','UpdateModifier','RemoveModifier','AttachModifierGroupToItems','DetachModifierGroupFromItems']) {
+    for (const t of [
+      'CreateModifierGroup',
+      'UpdateModifierGroup',
+      'DeleteModifierGroup',
+      'AddModifier',
+      'UpdateModifier',
+      'RemoveModifier',
+      'AttachModifierGroupToItems',
+      'DetachModifierGroupFromItems',
+    ]) {
       expect(MENU_AGENT_TOOLS.has(t)).toBe(false);
     }
   });
@@ -129,7 +153,10 @@ describe('menu staging tools', () => {
   it('StageCreateModifierGroup mints a tempId and stages createModifierGroup', async () => {
     const handler = h.handlers.get('StageCreateModifierGroup')!;
     const res = await handler({ name: 'Size' }, ctx);
-    expect(h.changeSet.appendOp).toHaveBeenCalledWith('org_1', expect.objectContaining({ type: 'createModifierGroup', tempId: 'tmp_new' }));
+    expect(h.changeSet.appendOp).toHaveBeenCalledWith(
+      'org_1',
+      expect.objectContaining({ type: 'createModifierGroup', tempId: 'tmp_new' }),
+    );
     expect(JSON.parse((res.content[0] as { text: string }).text)).toMatchObject({ tempId: 'tmp_new' });
   });
 

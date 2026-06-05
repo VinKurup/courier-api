@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CrawlerService } from 'src/storefronts/ingestion/crawler.service';
-import { MenuExtractorService, type ExtractedMenu, type MenuExtractionInput } from './menu-extractor.service';
+import { MenuExtractorService, type ExtractedMenu } from './menu-extractor.service';
 
 // Fetched-and-base64ed sources are passed inline to the LLM. Cap so we don't
 // blow up an OpenRouter request body. 20 MB matches typical PDF menus.

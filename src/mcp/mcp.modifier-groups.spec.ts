@@ -41,17 +41,29 @@ describe('ListModifierGroups + GetModifierGroup', () => {
     const findArg = h.prisma.modifierGroup.findMany.mock.calls[0][0] as { select?: unknown; include?: unknown };
     expect(findArg.select).toBeDefined();
     expect(findArg.include).toBeUndefined();
-    const p = JSON.parse((res.content[0] as { text: string }).text) as { groups: Array<Record<string, unknown>>; truncated: boolean };
+    const p = JSON.parse((res.content[0] as { text: string }).text) as {
+      groups: Array<Record<string, unknown>>;
+      truncated: boolean;
+    };
     expect(p.groups[0]).toMatchObject({ id: 'g1', name: 'Size', minSelections: 1, maxSelections: 1, modifierCount: 3 });
     expect(p.groups[0]).not.toHaveProperty('modifiers');
   });
 
   it('GetModifierGroup returns one group with all modifiers, org-scoped', async () => {
-    h.prisma.modifierGroup.findFirst.mockResolvedValue({ id: 'g1', name: 'Size', modifiers: [{ id: 'm1', name: 'L' }] });
+    h.prisma.modifierGroup.findFirst.mockResolvedValue({
+      id: 'g1',
+      name: 'Size',
+      modifiers: [{ id: 'm1', name: 'L' }],
+    });
     const res = await h.handlers.get('GetModifierGroup')!({ modifier_group_id: 'g1' }, ctx);
-    expect(h.prisma.modifierGroup.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'g1', organizationId: 'org_1' },
-    }));
-    expect(JSON.parse((res.content[0] as { text: string }).text)).toMatchObject({ id: 'g1', modifiers: [{ id: 'm1', name: 'L' }] });
+    expect(h.prisma.modifierGroup.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'g1', organizationId: 'org_1' },
+      }),
+    );
+    expect(JSON.parse((res.content[0] as { text: string }).text)).toMatchObject({
+      id: 'g1',
+      modifiers: [{ id: 'm1', name: 'L' }],
+    });
   });
 });

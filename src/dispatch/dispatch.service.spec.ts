@@ -14,7 +14,9 @@ import { getQueueToken } from '@nestjs/bullmq';
 
 function makeTx() {
   return {
-    restaurant: { findUniqueOrThrow: vi.fn().mockResolvedValue({ organizationId: 'org_1', province: 'ON', collectsTax: false }) },
+    restaurant: {
+      findUniqueOrThrow: vi.fn().mockResolvedValue({ organizationId: 'org_1', province: 'ON', collectsTax: false }),
+    },
     customer: {
       findUnique: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: 'c1', accountId: 'acct_1' }),
@@ -63,7 +65,9 @@ describe('DispatchService.createOrder — loyalty redemption', () => {
     const tx = makeTx();
     const prisma = { $transaction: vi.fn().mockImplementation((cb) => cb(tx)) };
     const loyalty = {
-      quoteRedemption: vi.fn().mockResolvedValue({ rewardId: 'rw_1', menuItemId: 'mi_free', menuItemName: 'Garlic Bread', pointCost: 200 }),
+      quoteRedemption: vi
+        .fn()
+        .mockResolvedValue({ rewardId: 'rw_1', menuItemId: 'mi_free', menuItemName: 'Garlic Bread', pointCost: 200 }),
     };
     const service = await build({ prisma, loyalty, coupon: { quote: vi.fn(), recordUsage: vi.fn() } });
 
@@ -186,9 +190,7 @@ describe('DispatchService.createCourierDelivery — 4xx auto-cancel loyalty reve
 
   it('calls reverseOrderEarn and reverseRedemption when courier rejects with 4xx', async () => {
     const doorDash = {
-      createDelivery: vi.fn().mockRejectedValue(
-        Object.assign(new Error('out of range'), { status: 422 }),
-      ),
+      createDelivery: vi.fn().mockRejectedValue(Object.assign(new Error('out of range'), { status: 422 })),
     };
     const prisma = {
       order: {

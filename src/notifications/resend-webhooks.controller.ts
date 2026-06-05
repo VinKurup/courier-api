@@ -104,11 +104,7 @@ export class ResendWebhooksController {
     return { received: true };
   }
 
-  private async optOutByEmail(
-    email: string | null,
-    reason: string,
-    opts: { revokeMarketing: boolean },
-  ): Promise<void> {
+  private async optOutByEmail(email: string | null, reason: string, opts: { revokeMarketing: boolean }): Promise<void> {
     if (!email) return;
     const result = await this.prisma.customer.updateMany({
       where: { email, emailOptOut: false },

@@ -80,7 +80,11 @@ describe('PaymentsService — capture idempotency', () => {
 
   it('applies the redemption when the captured order has a stamped reward', async () => {
     deps.prisma.order.updateMany.mockResolvedValue({ count: 1 });
-    deps.prisma.order.findUnique.mockResolvedValue({ customerId: 'c1', loyaltyRewardId: 'rw_1', loyaltyPointsSpent: 200 });
+    deps.prisma.order.findUnique.mockResolvedValue({
+      customerId: 'c1',
+      loyaltyRewardId: 'rw_1',
+      loyaltyPointsSpent: 200,
+    });
     const service = await build(deps);
 
     await service.handleWebhookEvent(succeededEvent('o1'));
@@ -106,7 +110,11 @@ describe('PaymentsService — capture idempotency', () => {
 
   it('still dispatches when applyRedemption throws (debit is best-effort)', async () => {
     deps.prisma.order.updateMany.mockResolvedValue({ count: 1 });
-    deps.prisma.order.findUnique.mockResolvedValue({ customerId: 'c1', loyaltyRewardId: 'rw_1', loyaltyPointsSpent: 200 });
+    deps.prisma.order.findUnique.mockResolvedValue({
+      customerId: 'c1',
+      loyaltyRewardId: 'rw_1',
+      loyaltyPointsSpent: 200,
+    });
     deps.loyalty.applyRedemption.mockRejectedValue(new Error('loyalty db down'));
     const service = await build(deps);
 

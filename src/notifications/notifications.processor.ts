@@ -20,9 +20,7 @@ export class NotificationsProcessor extends WorkerHost {
     super();
   }
 
-  async process(
-    job: Job<SendEmailJobData | ReservationReminderJobData | SendNewsletterJobData>,
-  ): Promise<void> {
+  async process(job: Job<SendEmailJobData | ReservationReminderJobData | SendNewsletterJobData>): Promise<void> {
     switch (job.name) {
       case SEND_EMAIL_JOB:
         await this.email.deliverQueuedEmail(job.data as SendEmailJobData);

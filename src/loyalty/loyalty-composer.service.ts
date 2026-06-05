@@ -35,7 +35,10 @@ export function validateParsedLoyaltyDraft(
   const reject = (error: string, suggestions: string[] = []): LoyaltyDraftValidationError => ({ error, suggestions });
 
   if (obj.earn_mode !== 'PER_DOLLAR' && obj.earn_mode !== 'PER_ORDER') {
-    return reject('I can set points per dollar or per order. Which would you like?', ['1 point per dollar', '10 points per order']);
+    return reject('I can set points per dollar or per order. Which would you like?', [
+      '1 point per dollar',
+      '10 points per order',
+    ]);
   }
 
   const rate = obj.earn_mode === 'PER_DOLLAR' ? obj.earn_rate_points_per_dollar : obj.earn_points_per_order;

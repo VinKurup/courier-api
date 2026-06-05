@@ -32,7 +32,10 @@ export class NewslettersService {
     });
   }
 
-  async list(organizationId: string, limit = 50): Promise<
+  async list(
+    organizationId: string,
+    limit = 50,
+  ): Promise<
     Array<{
       id: string;
       subject: string;
@@ -143,9 +146,7 @@ export class NewslettersService {
 
     await this.composer.deleteDraft(draftId);
 
-    this.logger.log(
-      `Enqueued newsletter ${newsletter.id} for org ${organizationId} (${recipients.length} recipients)`,
-    );
+    this.logger.log(`Enqueued newsletter ${newsletter.id} for org ${organizationId} (${recipients.length} recipients)`);
 
     return { newsletterId: newsletter.id, recipientCount: recipients.length };
   }

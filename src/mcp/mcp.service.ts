@@ -500,7 +500,7 @@ export class McpService implements OnModuleInit {
 
     this.register(
       'ListMenuItems',
-      'List menu items for the organization. Filter by category_id, status, or name_contains. To find a specific item, pass name_contains. The result includes a `truncated` flag — if it is true the list is incomplete, so narrow it (name_contains / category_id) or raise the limit before telling the operator an item does not exist. Rows are a summary (no descriptions/images/modifier details) — call GetMenuItem(item_id) for an item\'s full detail.',
+      "List menu items for the organization. Filter by category_id, status, or name_contains. To find a specific item, pass name_contains. The result includes a `truncated` flag — if it is true the list is incomplete, so narrow it (name_contains / category_id) or raise the limit before telling the operator an item does not exist. Rows are a summary (no descriptions/images/modifier details) — call GetMenuItem(item_id) for an item's full detail.",
       {
         type: 'object' as const,
         properties: {
@@ -558,7 +558,7 @@ export class McpService implements OnModuleInit {
 
     this.register(
       'GetMenuItem',
-      'Get one menu item with full detail: description, image, tags, the categories it belongs to, and all its modifier groups + modifiers. Use after ListMenuItems when you need an item\'s modifiers or full fields.',
+      "Get one menu item with full detail: description, image, tags, the categories it belongs to, and all its modifier groups + modifiers. Use after ListMenuItems when you need an item's modifiers or full fields.",
       {
         type: 'object' as const,
         properties: { item_id: { type: 'string', description: 'Menu item ID' } },
@@ -688,7 +688,11 @@ export class McpService implements OnModuleInit {
           prep_time_min: { type: 'number', description: 'Estimated prep time in minutes' },
           tax_rate_percent: { type: 'number', description: 'Tax rate (5.0 = 5% GST). Default 0.' },
           category_ids: { type: 'array', items: { type: 'string' }, description: 'Existing category IDs to assign' },
-          modifier_group_ids: { type: 'array', items: { type: 'string' }, description: 'Existing modifier group IDs to attach' },
+          modifier_group_ids: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Existing modifier group IDs to attach',
+          },
         },
         required: ['name', 'price_in_cents'],
       },
@@ -774,7 +778,10 @@ export class McpService implements OnModuleInit {
         });
         if (!restaurant) return this.err('Restaurant not found');
         try {
-          validateAvailabilityWindow(args.available_from as string | null | undefined, args.available_to as string | null | undefined);
+          validateAvailabilityWindow(
+            args.available_from as string | null | undefined,
+            args.available_to as string | null | undefined,
+          );
         } catch (err) {
           return this.err((err as Error).message);
         }
@@ -886,10 +893,13 @@ export class McpService implements OnModuleInit {
         const categoryIds = (args.category_ids as string[]) ?? [];
         const active = await this.menuChangeSetService.getActive(ctx.organization.id);
         const badCats = this.menuChangeSetService.unresolvedTempRefs(active, categoryIds, 'createCategory');
-        if (badCats.length) return this.err(`Unknown staged category ref(s): ${badCats.join(', ')}. Stage the category first.`);
+        if (badCats.length)
+          return this.err(`Unknown staged category ref(s): ${badCats.join(', ')}. Stage the category first.`);
         let name = itemId;
         if (!itemId.startsWith('tmp_')) {
-          const item = await this.prisma.menuItem.findFirst({ where: { id: itemId, organizationId: ctx.organization.id } });
+          const item = await this.prisma.menuItem.findFirst({
+            where: { id: itemId, organizationId: ctx.organization.id },
+          });
           if (!item) return this.err('Item not found');
           name = item.name;
         } else if (this.menuChangeSetService.unresolvedTempRefs(active, [itemId], 'createItem').length) {
@@ -935,7 +945,8 @@ export class McpService implements OnModuleInit {
         const active = await this.menuChangeSetService.getActive(ctx.organization.id);
         const itemIds = (args.item_ids as string[]) ?? [];
         const badItems = this.menuChangeSetService.unresolvedTempRefs(active, itemIds, 'createItem');
-        if (badItems.length) return this.err(`Unknown staged item ref(s): ${badItems.join(', ')}. Stage the item first.`);
+        if (badItems.length)
+          return this.err(`Unknown staged item ref(s): ${badItems.join(', ')}. Stage the item first.`);
         const tempId = this.menuChangeSetService.newTempId();
         const set = await this.menuChangeSetService.appendOp(ctx.organization.id, {
           type: 'createModifierGroup',
@@ -1027,7 +1038,8 @@ export class McpService implements OnModuleInit {
         if (groupId.startsWith('tmp_')) {
           const active = await this.menuChangeSetService.getActive(ctx.organization.id);
           const bad = this.menuChangeSetService.unresolvedTempRefs(active, [groupId], 'createModifierGroup');
-          if (bad.length) return this.err(`Unknown staged modifier group ref: ${bad.join(', ')}. Stage the group first.`);
+          if (bad.length)
+            return this.err(`Unknown staged modifier group ref: ${bad.join(', ')}. Stage the group first.`);
         } else {
           const group = await this.prisma.modifierGroup.findFirst({
             where: { id: groupId, organizationId: ctx.organization.id },
@@ -1112,10 +1124,16 @@ export class McpService implements OnModuleInit {
         const active = await this.menuChangeSetService.getActive(ctx.organization.id);
         if (groupId.startsWith('tmp_')) {
           const bad = this.menuChangeSetService.unresolvedTempRefs(active, [groupId], 'createModifierGroup');
-          if (bad.length) return this.err(`Unknown staged modifier group ref: ${bad.join(', ')}. Stage the group first.`);
+          if (bad.length)
+            return this.err(`Unknown staged modifier group ref: ${bad.join(', ')}. Stage the group first.`);
         }
-        const badItems = this.menuChangeSetService.unresolvedTempRefs(active, itemIds.filter((id) => id.startsWith('tmp_')), 'createItem');
-        if (badItems.length) return this.err(`Unknown staged item ref(s): ${badItems.join(', ')}. Stage the item first.`);
+        const badItems = this.menuChangeSetService.unresolvedTempRefs(
+          active,
+          itemIds.filter((id) => id.startsWith('tmp_')),
+          'createItem',
+        );
+        if (badItems.length)
+          return this.err(`Unknown staged item ref(s): ${badItems.join(', ')}. Stage the item first.`);
         let groupName = groupId;
         if (!groupId.startsWith('tmp_')) {
           const group = await this.prisma.modifierGroup.findFirst({
@@ -1150,10 +1168,16 @@ export class McpService implements OnModuleInit {
         const active = await this.menuChangeSetService.getActive(ctx.organization.id);
         if (groupId.startsWith('tmp_')) {
           const bad = this.menuChangeSetService.unresolvedTempRefs(active, [groupId], 'createModifierGroup');
-          if (bad.length) return this.err(`Unknown staged modifier group ref: ${bad.join(', ')}. Stage the group first.`);
+          if (bad.length)
+            return this.err(`Unknown staged modifier group ref: ${bad.join(', ')}. Stage the group first.`);
         }
-        const badItems = this.menuChangeSetService.unresolvedTempRefs(active, itemIds.filter((id) => id.startsWith('tmp_')), 'createItem');
-        if (badItems.length) return this.err(`Unknown staged item ref(s): ${badItems.join(', ')}. Stage the item first.`);
+        const badItems = this.menuChangeSetService.unresolvedTempRefs(
+          active,
+          itemIds.filter((id) => id.startsWith('tmp_')),
+          'createItem',
+        );
+        if (badItems.length)
+          return this.err(`Unknown staged item ref(s): ${badItems.join(', ')}. Stage the item first.`);
         let groupName = groupId;
         if (!groupId.startsWith('tmp_')) {
           const group = await this.prisma.modifierGroup.findFirst({

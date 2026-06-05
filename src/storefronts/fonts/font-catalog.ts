@@ -49,42 +49,160 @@ const CATEGORY_FALLBACK: Record<FontCategory, string> = {
 };
 
 const GOOGLE_SANS = [
-  'Roboto', 'Open Sans', 'Lato', 'Montserrat', 'Source Sans 3', 'Source Sans Pro',
-  'Oswald', 'Raleway', 'PT Sans', 'Roboto Condensed', 'Ubuntu', 'Noto Sans', 'Inter',
-  'Poppins', 'Mukta', 'Nunito', 'Nunito Sans', 'Work Sans', 'Hind', 'Mulish', 'Karla',
-  'Quicksand', 'Rubik', 'Dosis', 'Barlow', 'Manrope', 'DM Sans', 'IBM Plex Sans',
-  'Public Sans', 'Heebo', 'Asap', 'Catamaran', 'Cabin', 'Fira Sans', 'Titillium Web',
-  'Exo', 'Exo 2', 'Saira', 'Saira Condensed', 'Maven Pro', 'Encode Sans', 'Be Vietnam Pro',
-  'Lexend', 'Outfit', 'Plus Jakarta Sans', 'Onest', 'Geist', 'Sora',
+  'Roboto',
+  'Open Sans',
+  'Lato',
+  'Montserrat',
+  'Source Sans 3',
+  'Source Sans Pro',
+  'Oswald',
+  'Raleway',
+  'PT Sans',
+  'Roboto Condensed',
+  'Ubuntu',
+  'Noto Sans',
+  'Inter',
+  'Poppins',
+  'Mukta',
+  'Nunito',
+  'Nunito Sans',
+  'Work Sans',
+  'Hind',
+  'Mulish',
+  'Karla',
+  'Quicksand',
+  'Rubik',
+  'Dosis',
+  'Barlow',
+  'Manrope',
+  'DM Sans',
+  'IBM Plex Sans',
+  'Public Sans',
+  'Heebo',
+  'Asap',
+  'Catamaran',
+  'Cabin',
+  'Fira Sans',
+  'Titillium Web',
+  'Exo',
+  'Exo 2',
+  'Saira',
+  'Saira Condensed',
+  'Maven Pro',
+  'Encode Sans',
+  'Be Vietnam Pro',
+  'Lexend',
+  'Outfit',
+  'Plus Jakarta Sans',
+  'Onest',
+  'Geist',
+  'Sora',
 ];
 
 const GOOGLE_SERIF = [
-  'Playfair Display', 'Merriweather', 'Lora', 'PT Serif', 'Source Serif 4', 'Source Serif Pro',
-  'Noto Serif', 'Crimson Text', 'Crimson Pro', 'Libre Baskerville', 'EB Garamond', 'Domine',
-  'Bitter', 'Cormorant Garamond', 'Cormorant', 'Cardo', 'Bree Serif', 'DM Serif Display',
-  'DM Serif Text', 'Vollkorn', 'Libre Caslon Text', 'Libre Caslon Display', 'Spectral',
-  'Old Standard TT', 'Cinzel', 'Fraunces',
+  'Playfair Display',
+  'Merriweather',
+  'Lora',
+  'PT Serif',
+  'Source Serif 4',
+  'Source Serif Pro',
+  'Noto Serif',
+  'Crimson Text',
+  'Crimson Pro',
+  'Libre Baskerville',
+  'EB Garamond',
+  'Domine',
+  'Bitter',
+  'Cormorant Garamond',
+  'Cormorant',
+  'Cardo',
+  'Bree Serif',
+  'DM Serif Display',
+  'DM Serif Text',
+  'Vollkorn',
+  'Libre Caslon Text',
+  'Libre Caslon Display',
+  'Spectral',
+  'Old Standard TT',
+  'Cinzel',
+  'Fraunces',
 ];
 
 const GOOGLE_DISPLAY = [
-  'Bebas Neue', 'Anton', 'Russo One', 'Sigmar One', 'Bowlby One', 'Bowlby One SC', 'Comfortaa',
-  'Permanent Marker', 'Pacifico', 'Lobster', 'Lobster Two', 'Special Elite', 'Press Start 2P',
-  'Fjalla One', 'Archivo Black', 'Archivo Narrow', 'Archivo', 'Yanone Kaffeesatz', 'Patua One',
-  'Righteous', 'Black Ops One', 'Concert One', 'Modak', 'Chivo', 'Abril Fatface', 'Alfa Slab One',
-  'Bangers', 'Fredoka', 'Fredoka One', 'Lilita One', 'Luckiest Guy', 'Staatliches', 'Squada One',
-  'Krona One', 'Limelight', 'Mate SC', 'Sansita', 'Sancreek', 'Unica One',
+  'Bebas Neue',
+  'Anton',
+  'Russo One',
+  'Sigmar One',
+  'Bowlby One',
+  'Bowlby One SC',
+  'Comfortaa',
+  'Permanent Marker',
+  'Pacifico',
+  'Lobster',
+  'Lobster Two',
+  'Special Elite',
+  'Press Start 2P',
+  'Fjalla One',
+  'Archivo Black',
+  'Archivo Narrow',
+  'Archivo',
+  'Yanone Kaffeesatz',
+  'Patua One',
+  'Righteous',
+  'Black Ops One',
+  'Concert One',
+  'Modak',
+  'Chivo',
+  'Abril Fatface',
+  'Alfa Slab One',
+  'Bangers',
+  'Fredoka',
+  'Fredoka One',
+  'Lilita One',
+  'Luckiest Guy',
+  'Staatliches',
+  'Squada One',
+  'Krona One',
+  'Limelight',
+  'Mate SC',
+  'Sansita',
+  'Sancreek',
+  'Unica One',
 ];
 
 const GOOGLE_SCRIPT = [
-  'Dancing Script', 'Great Vibes', 'Sacramento', 'Satisfy', 'Kalam', 'Indie Flower',
-  'Shadows Into Light', 'Patrick Hand', 'Caveat', 'Cookie', 'Allura', 'Amatic SC',
-  'Homemade Apple', 'Marck Script', 'Tangerine', 'Yellowtail', 'Berkshire Swash', 'Bilbo',
-  'Italianno', 'Parisienne',
+  'Dancing Script',
+  'Great Vibes',
+  'Sacramento',
+  'Satisfy',
+  'Kalam',
+  'Indie Flower',
+  'Shadows Into Light',
+  'Patrick Hand',
+  'Caveat',
+  'Cookie',
+  'Allura',
+  'Amatic SC',
+  'Homemade Apple',
+  'Marck Script',
+  'Tangerine',
+  'Yellowtail',
+  'Berkshire Swash',
+  'Bilbo',
+  'Italianno',
+  'Parisienne',
 ];
 
 const GOOGLE_MONO = [
-  'Fira Code', 'JetBrains Mono', 'Inconsolata', 'Roboto Mono', 'Source Code Pro', 'Space Mono',
-  'IBM Plex Mono', 'Cousine', 'Geist Mono',
+  'Fira Code',
+  'JetBrains Mono',
+  'Inconsolata',
+  'Roboto Mono',
+  'Source Code Pro',
+  'Space Mono',
+  'IBM Plex Mono',
+  'Cousine',
+  'Geist Mono',
 ];
 
 /**
@@ -131,7 +249,10 @@ const LOOKUP: Map<string, FontEntry> = (() => {
 
 /** Strip quotes/whitespace from a stored font name. */
 function clean(name: string): string {
-  return name.trim().replace(/^['"]|['"]$/g, '').trim();
+  return name
+    .trim()
+    .replace(/^['"]|['"]$/g, '')
+    .trim();
 }
 
 /**
@@ -169,16 +290,12 @@ export interface ResolvedThemeFonts {
 const WEIGHTS = [400, 500, 600, 700];
 
 function googleStylesheet(entries: FontEntry[]): string {
-  const families = entries
-    .map((e) => `family=${encodeURIComponent(e.family)}:wght@${WEIGHTS.join(';')}`)
-    .join('&');
+  const families = entries.map((e) => `family=${encodeURIComponent(e.family)}:wght@${WEIGHTS.join(';')}`).join('&');
   return `https://fonts.googleapis.com/css2?${families}&display=swap`;
 }
 
 function fontshareStylesheet(entries: FontEntry[]): string {
-  const families = entries
-    .map((e) => `f[]=${e.slug}@${WEIGHTS.join(',')}`)
-    .join('&');
+  const families = entries.map((e) => `f[]=${e.slug}@${WEIGHTS.join(',')}`).join('&');
   return `https://api.fontshare.com/v2/css?${families}&display=swap`;
 }
 
@@ -205,19 +322,15 @@ function resolveOne(requested: string | undefined): ResolvedFont | null {
  */
 export function resolveThemeFonts(theme: unknown): ResolvedThemeFonts {
   const t = (theme ?? {}) as { headingFont?: unknown; bodyFont?: unknown; fontFamily?: unknown };
-  const headingName = typeof t.headingFont === 'string' ? t.headingFont
-    : typeof t.fontFamily === 'string' ? t.fontFamily : undefined;
+  const headingName =
+    typeof t.headingFont === 'string' ? t.headingFont : typeof t.fontFamily === 'string' ? t.fontFamily : undefined;
   const bodyName = typeof t.bodyFont === 'string' ? t.bodyFont : undefined;
 
   const heading = resolveOne(headingName);
   const body = resolveOne(bodyName);
 
-  const renderable = [heading, body].filter(
-    (f): f is ResolvedFont => Boolean(f?.renderable && f.family),
-  );
-  const entries = renderable
-    .map((f) => resolveFont(f.family))
-    .filter((e): e is FontEntry => Boolean(e));
+  const renderable = [heading, body].filter((f): f is ResolvedFont => Boolean(f?.renderable && f.family));
+  const entries = renderable.map((f) => resolveFont(f.family)).filter((e): e is FontEntry => Boolean(e));
 
   // De-dupe (heading + body may be the same family) and group by source.
   const byFamily = new Map(entries.map((e) => [e.family, e]));

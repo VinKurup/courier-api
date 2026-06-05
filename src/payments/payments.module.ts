@@ -9,7 +9,14 @@ import { OrderEventsModule } from 'src/order-events/order-events.module';
 import { RealtimeModule } from 'src/realtime/realtime.module';
 
 @Module({
-  imports: [PrismaModule, forwardRef(() => DispatchModule), AuthModule, LoyaltyModule, OrderEventsModule, RealtimeModule],
+  imports: [
+    PrismaModule,
+    forwardRef(() => DispatchModule),
+    AuthModule,
+    LoyaltyModule,
+    OrderEventsModule,
+    RealtimeModule,
+  ],
   controllers: [PaymentsController],
   providers: [PaymentsService],
   exports: [PaymentsService],

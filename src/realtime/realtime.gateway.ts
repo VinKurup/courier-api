@@ -38,8 +38,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   ) {}
 
   async handleConnection(client: Socket): Promise<void> {
-    const token =
-      typeof client.handshake.auth?.token === 'string' ? (client.handshake.auth.token as string) : undefined;
+    const token = typeof client.handshake.auth?.token === 'string' ? client.handshake.auth.token : undefined;
 
     if (!token) {
       this.logger.warn(`Socket ${client.id} connected without token; disconnecting`);

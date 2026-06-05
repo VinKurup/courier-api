@@ -118,7 +118,11 @@ export class CouponRedemptionService {
    * `perCustomerLimit` pattern: skipped when customerId is not provided
    * (preview / pre-checkout), enforced at checkout.
    */
-  private async checkCustomerEligibility(db: PrismaLike, coupon: Coupon, customerId: string | null | undefined): Promise<void> {
+  private async checkCustomerEligibility(
+    db: PrismaLike,
+    coupon: Coupon,
+    customerId: string | null | undefined,
+  ): Promise<void> {
     const eligibility = coupon.customerEligibility as CouponCustomerEligibility | null;
     if (!eligibility) return;
     if (!customerId) return;

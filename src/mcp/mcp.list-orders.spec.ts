@@ -39,15 +39,33 @@ describe('ListOrders', () => {
   it('ListOrders returns slim rows (no nested items/modifiers) with a truncated flag', async () => {
     h.prisma.restaurant.findFirst.mockResolvedValue({ id: 'r1' });
     h.prisma.order.findMany.mockResolvedValue([
-      { id: 'o1', orderNumber: 5, status: 'PENDING', type: 'DELIVERY', totalInCents: 2000, customerName: 'A', createdAt: 't', _count: { items: 3 } },
+      {
+        id: 'o1',
+        orderNumber: 5,
+        status: 'PENDING',
+        type: 'DELIVERY',
+        totalInCents: 2000,
+        customerName: 'A',
+        createdAt: 't',
+        _count: { items: 3 },
+      },
     ]);
     const res = await h.handlers.get('ListOrders')!({ restaurant_id: 'r1' }, ctx);
     const findArg = h.prisma.order.findMany.mock.calls[0][0] as { select?: unknown; include?: unknown; take: number };
     expect(findArg.select).toBeDefined();
     expect(findArg.include).toBeUndefined();
     expect(findArg.take).toBeGreaterThanOrEqual(51); // 50 default + 1
-    const p = JSON.parse((res.content[0] as { text: string }).text) as { orders: Array<Record<string, unknown>>; truncated: boolean };
-    expect(p.orders[0]).toMatchObject({ id: 'o1', orderNumber: 5, status: 'PENDING', totalInCents: 2000, itemCount: 3 });
+    const p = JSON.parse((res.content[0] as { text: string }).text) as {
+      orders: Array<Record<string, unknown>>;
+      truncated: boolean;
+    };
+    expect(p.orders[0]).toMatchObject({
+      id: 'o1',
+      orderNumber: 5,
+      status: 'PENDING',
+      totalInCents: 2000,
+      itemCount: 3,
+    });
     expect(p.orders[0]).not.toHaveProperty('items');
     expect(p.truncated).toBe(false);
   });

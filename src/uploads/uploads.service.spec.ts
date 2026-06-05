@@ -4,15 +4,16 @@ import { UploadsService } from './uploads.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
 
-const OWN_URL =
-  'https://proj.supabase.co/storage/v1/object/public/assets/menu-source/org_1/abc.jpg?v=1780436714755';
+const OWN_URL = 'https://proj.supabase.co/storage/v1/object/public/assets/menu-source/org_1/abc.jpg?v=1780436714755';
 const THIRD_PARTY_URL = 'https://cdn.example.com/photo.jpg';
 
 function makeStorageMock() {
   return {
     // Mirrors StorageService.isOwnObjectUrl: same origin + the public-object path.
     isOwnObjectUrl: vi.fn((u: string) => u.startsWith('https://proj.supabase.co/storage/v1/object/public/')),
-    upload: vi.fn().mockResolvedValue('https://proj.supabase.co/storage/v1/object/public/assets/storefront/org_1/new.jpg?v=2'),
+    upload: vi
+      .fn()
+      .mockResolvedValue('https://proj.supabase.co/storage/v1/object/public/assets/storefront/org_1/new.jpg?v=2'),
   };
 }
 

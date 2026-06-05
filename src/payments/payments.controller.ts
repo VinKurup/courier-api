@@ -80,7 +80,6 @@ export class PaymentsController {
       operatorId: req.user?.id,
     });
   }
-
 }
 
 function readCookie(cookieHeader: string, name: string): string | null {

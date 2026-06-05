@@ -442,5 +442,4 @@ export class PaymentsService {
 
     this.logger.log(`Order ${orderId} payment failed (PaymentIntent ${pi.id})`);
   }
-
 }

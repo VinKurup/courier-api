@@ -195,7 +195,7 @@ describe('AgentService', () => {
       prisma.chatMessage.findFirst.mockResolvedValue({ id: 'msg1' });
       prisma.chatMessage.update.mockResolvedValue({ id: 'msg1', feedback: 1 });
 
-      const result = await service.setFeedback('msg1', 'org_1', 1);
+      await service.setFeedback('msg1', 'org_1', 1);
 
       expect(prisma.chatMessage.update).toHaveBeenCalledWith({
         where: { id: 'msg1' },
