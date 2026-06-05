@@ -912,6 +912,8 @@ export class DispatchService {
             cancellationReason: `Courier unavailable: ${(err as Error).message}`,
           },
         });
+        await this.loyalty.reverseOrderEarn(order.id);
+        await this.loyalty.reverseRedemption(order.id);
         this.logger.error(
           `Order ${order.id} cancelled — ${this.courierProvider} rejected delivery: ${(err as Error).message}`,
         );

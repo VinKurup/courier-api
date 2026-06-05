@@ -158,3 +158,75 @@ describe('DispatchService.cancelOrder — loyalty reversal', () => {
     expect(loyalty.reverseRedemption).toHaveBeenCalledWith('o1');
   });
 });
+
+describe('DispatchService.createCourierDelivery — 4xx auto-cancel loyalty reversal', () => {
+  const courierOrder = {
+    id: 'o1',
+    type: 'DELIVERY',
+    courierExternalId: null,
+    deliveryAddress: '123 Main St, Toronto ON',
+    customerPhone: '5551234567',
+    customerName: 'Jo Shopper',
+    deliveryNotes: null,
+    subtotalInCents: 1500,
+    tipInCents: 0,
+    restaurant: {
+      id: 'r1',
+      name: "Jo's Diner",
+      phone: '5559876543',
+      addressLine1: '1 King St',
+      addressLine2: null,
+      city: 'Toronto',
+      province: 'ON',
+      postalCode: 'M5H 1A1',
+      country: 'CA',
+    },
+    items: [],
+  };
+
+  it('calls reverseOrderEarn and reverseRedemption when courier rejects with 4xx', async () => {
+    const doorDash = {
+      createDelivery: vi.fn().mockRejectedValue(
+        Object.assign(new Error('out of range'), { status: 422 }),
+      ),
+    };
+    const prisma = {
+      order: {
+        findUnique: vi.fn().mockResolvedValue(courierOrder),
+        update: vi.fn().mockResolvedValue({ id: 'o1' }),
+      },
+    };
+    const loyalty = {
+      reverseOrderEarn: vi.fn().mockResolvedValue(undefined),
+      reverseRedemption: vi.fn().mockResolvedValue(undefined),
+    };
+    const email = { sendOrderCancelled: vi.fn().mockResolvedValue(undefined) };
+    const realtime = { emitOrderCancelledById: vi.fn().mockResolvedValue(undefined) };
+
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        DispatchService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: LoyaltyService, useValue: loyalty },
+        { provide: CouponRedemptionService, useValue: {} },
+        { provide: EmailService, useValue: email },
+        { provide: RealtimeService, useValue: realtime },
+        { provide: OrderEventsService, useValue: { record: vi.fn() } },
+        { provide: PaymentsService, useValue: {} },
+        { provide: DoorDashService, useValue: doorDash },
+        { provide: UberDirectService, useValue: {} },
+        { provide: getQueueToken(DISPATCH_QUEUE), useValue: { add: vi.fn() } },
+      ],
+    }).compile();
+    const service = moduleRef.get(DispatchService);
+
+    await service.createCourierDelivery('o1');
+
+    expect(prisma.order.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: 'CANCELLED' }) }),
+    );
+    expect(loyalty.reverseOrderEarn).toHaveBeenCalledWith('o1');
+    expect(loyalty.reverseRedemption).toHaveBeenCalledWith('o1');
+    expect(email.sendOrderCancelled).toHaveBeenCalledWith('o1');
+  });
+});
