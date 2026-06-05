@@ -169,10 +169,11 @@ function originatingHost(req: Request): string | undefined {
   return req.hostname;
 }
 
-function cookieOptions(originHost: string | undefined) {
+export function cookieOptions(originHost: string | undefined) {
   const baseDomain = process.env.STOREFRONT_BASE_DOMAIN ?? 'runyourtable.com';
   const isProd = process.env.NODE_ENV === 'production';
   const isPlatformHost = !!originHost && (originHost === baseDomain || originHost.endsWith(`.${baseDomain}`));
+  const isLocalhost = !!originHost && (originHost === 'localhost' || originHost.endsWith('.localhost'));
   // In prod on a platform subdomain (saigon-taste.runyourtable.com): scope the
   // cookie to .runyourtable.com so the SPA and api.runyourtable.com share it.
   // In prod on a custom domain (theirrestaurant.com): host-only. The SPA's
@@ -182,13 +183,17 @@ function cookieOptions(originHost: string | undefined) {
   // domain.
   // In dev with *.localhost subdomains: each subdomain is its own site under
   // the Public Suffix List, so SameSite=Lax would block the cookie on cross-
-  // subdomain XHRs. We use SameSite=None (localhost is exempt from Secure).
+  // subdomain XHRs — we use SameSite=None. Browsers REJECT a SameSite=None
+  // cookie that isn't Secure, so it must be Secure even in dev; localhost is a
+  // secure context, so Secure cookies are accepted (and sent) over http there.
   // CSRF protection still comes from the X-CSRF-Token double-submit, not
   // SameSite (see BridgedShopperAuthGuard).
+  const sameSite: 'lax' | 'none' = isProd ? 'lax' : 'none';
   return {
     httpOnly: true,
-    secure: isProd,
-    sameSite: (isProd ? 'lax' : 'none') as 'lax' | 'none',
+    // SameSite=None requires Secure; Secure works over http on localhost.
+    secure: isProd || (sameSite === 'none' && isLocalhost),
+    sameSite,
     domain: isProd && isPlatformHost ? `.${baseDomain}` : undefined,
     path: '/',
     maxAge: SESSION_MAX_AGE_SECONDS * 1000,
