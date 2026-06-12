@@ -121,6 +121,7 @@ describe('ContentAdminController', () => {
     const res = await controller.approveCycle('cyc_1');
     expect(res.status).toBe('ASKED');
     expect(res.uploadToken).toBeTruthy();
+    expect(res.uploadUrl).toContain('/upload/');
     expect(queue.add).not.toHaveBeenCalled();
   });
 

@@ -31,6 +31,26 @@ export class StorageService implements OnModuleInit {
     }
   }
 
+  /**
+   * Mint a single-use signed upload URL for direct browser→Supabase upload.
+   * Returns the full URL the client can PUT the file body to.
+   */
+  async createSignedUploadUrl(bucket: string, fileName: string): Promise<{ signedUrl: string; path: string }> {
+    const { data, error } = await this.supabase.storage.from(bucket).createSignedUploadUrl(fileName);
+    if (error || !data) {
+      throw new Error(`Signed upload URL failed: ${error?.message ?? 'no data'}`);
+    }
+    return { signedUrl: data.signedUrl, path: data.path };
+  }
+
+  /** Public URL for an object (no cache-busting param — caller appends if needed). */
+  publicUrl(bucket: string, fileName: string): string {
+    const {
+      data: { publicUrl },
+    } = this.supabase.storage.from(bucket).getPublicUrl(fileName);
+    return publicUrl;
+  }
+
   async upload(bucket: string, fileName: string, file: Buffer, contentType: string): Promise<string> {
     const { error } = await this.supabase.storage.from(bucket).upload(fileName, file, { contentType, upsert: true });
 

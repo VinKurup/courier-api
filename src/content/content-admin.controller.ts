@@ -134,7 +134,8 @@ export class ContentAdminController {
     if (result.count === 0) {
       throw new BadRequestException('Cycle was already approved or changed state');
     }
-    return { status: 'ASKED' as const, uploadToken, askMessage: cycle.askMessage };
+    const base = process.env.CONTENT_UPLOAD_BASE_URL ?? 'http://localhost:5174';
+    return { status: 'ASKED' as const, uploadToken, uploadUrl: `${base}/upload/${uploadToken}`, askMessage: cycle.askMessage };
   }
 
   @Post('cycles/:id/skip')
