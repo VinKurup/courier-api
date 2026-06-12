@@ -50,6 +50,10 @@ model Organization {
   reservations     Reservation[]
   subscription     Subscription?
   newsletters      Newsletter[]
+  contentCycles      ContentCycle[]
+  contentClips       ContentClip[]
+  contentPreferences ContentPreferences?
+  contentDecisions   ContentDecision[]
 }
 
 // ─── Billing / Subscriptions ────────────────────────────────────────────────
@@ -977,4 +981,142 @@ enum StorefrontAssetKind {
   COLOR
   FONT
   TEXT
+}
+
+// ─── Content engine ──────────────────────────────────────────────────────────
+
+enum ContentCycleStatus {
+  PROPOSED
+  ASKED
+  SLOTS_FILLED
+  RENDERING
+  DELIVERED
+  POSTED
+  SKIPPED
+  RENDER_FAILED
+}
+
+model ContentCycle {
+  id             String             @id @default(cuid())
+  organizationId String
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  status         ContentCycleStatus @default(PROPOSED)
+  templateId     String
+  // {"clipSlots": {"<slotId>": "<contentClipId>"}}
+  slotAssignments Json?
+  // {"<textSlotId>": "<string>"}
+  textParams     Json?
+  angle          String?  @db.Text
+  caption        String?  @db.Text
+  hashtags       String?
+  askMessage     String?  @db.Text
+  musicTrackId   String?
+  musicTrack     MusicTrack? @relation(fields: [musicTrackId], references: [id], onDelete: SetNull)
+  // Compiled Shotstack edit, persisted for re-renders after caption/text edits
+  editSpec       Json?
+  renderJobId    String?
+  renderSubmittedAt DateTime? @db.Timestamptz
+  finalVideoUrl  String?
+  postedPlatform String?
+  postedUrl      String?
+  viewsDay7      Int?
+  uploadTokenExpiresAt DateTime? @db.Timestamptz
+  updatedAt      DateTime @updatedAt @db.Timestamptz
+  createdAt      DateTime @default(now()) @db.Timestamptz
+
+  clipRequests CycleClipRequest[]
+  decisions    ContentDecision[]
+
+  @@index([organizationId])
+  @@index([status])
+}
+
+model ContentClip {
+  id              String   @id @default(cuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  storagePath     String
+  url             String
+  mimeType        String
+  durationSeconds Float?
+  width           Int?
+  height          Int?
+  // Provenance-first tags: fulfilled shot description words + admin free-text
+  tags            String[] @default([])
+  requestedByCycleId String?
+  timesUsed       Int      @default(0)
+  updatedAt       DateTime @updatedAt @db.Timestamptz
+  createdAt       DateTime @default(now()) @db.Timestamptz
+
+  @@index([organizationId])
+}
+
+model CycleClipRequest {
+  id               String       @id @default(cuid())
+  cycleId          String
+  cycle            ContentCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  slotId           String
+  description      String
+  targetSeconds    Int
+  fulfilledByClipId String?
+  updatedAt        DateTime @updatedAt @db.Timestamptz
+  createdAt        DateTime @default(now()) @db.Timestamptz
+
+  @@index([cycleId])
+}
+
+model ContentPreferences {
+  id             String       @id @default(cuid())
+  organizationId String       @unique
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  enabled        Boolean      @default(false)
+  cadencePerWeek Int          @default(2)
+  noStaffFaces   Boolean      @default(false)
+  noAlcohol      Boolean      @default(false)
+  noPrices       Boolean      @default(false)
+  neverPost      String?      @db.Text
+  toneNotes      String?      @db.Text
+  updatedAt      DateTime     @updatedAt @db.Timestamptz
+  createdAt      DateTime     @default(now()) @db.Timestamptz
+}
+
+model ContentDecision {
+  id             String        @id @default(cuid())
+  organizationId String
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  cycleId        String?
+  cycle          ContentCycle? @relation(fields: [cycleId], references: [id], onDelete: SetNull)
+  // [{"angle": "...", "score": 0-10, "reason": "..."}]
+  candidates     Json?
+  chosenAngle    String?       @db.Text
+  templateId     String?
+  rejectionReason String?      @db.Text
+  createdAt      DateTime      @default(now()) @db.Timestamptz
+
+  @@index([organizationId])
+}
+
+model MusicTrack {
+  id         String   @id @default(cuid())
+  url        String
+  title      String
+  moodTags   String[] @default([])
+  licenseRef String?
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now()) @db.Timestamptz
+
+  cycles ContentCycle[]
+}
+
+model LocalEvent {
+  id        String   @id @default(cuid())
+  region    String
+  name      String
+  kind      String
+  startsAt  DateTime @db.Timestamptz
+  endsAt    DateTime? @db.Timestamptz
+  notes     String?
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  @@index([region, startsAt])
 }
