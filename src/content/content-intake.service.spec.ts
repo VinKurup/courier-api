@@ -88,17 +88,35 @@ describe('ContentIntakeService', () => {
     prisma.cycleClipRequest.findUnique.mockResolvedValue({ ...REQUEST });
     // game_night 'energy' slot minSeconds is 4
     await expect(
-      svc.completeUpload(token, { requestId: 'req_1', path: 'clips/x.mp4', durationSeconds: 2, mimeType: 'video/mp4' }),
+      svc.completeUpload(token, { requestId: 'req_1', path: 'clips/org_1/cyc_1/x.mp4', durationSeconds: 2, mimeType: 'video/mp4' }),
     ).rejects.toThrow(/at least 4/);
+  });
+
+  it('completeUpload rejects a path that does not start with the expected prefix', async () => {
+    prisma.contentCycle.findUnique.mockResolvedValue({ ...CYCLE });
+    prisma.cycleClipRequest.findUnique.mockResolvedValue({ ...REQUEST });
+
+    await expect(
+      svc.completeUpload(token, { requestId: 'req_1', path: 'clips/other-org/whatever.mp4', durationSeconds: 8, mimeType: 'video/mp4' }),
+    ).rejects.toThrow(/Invalid upload path/);
+  });
+
+  it('completeUpload rejects a request that is already fulfilled', async () => {
+    prisma.contentCycle.findUnique.mockResolvedValue({ ...CYCLE });
+    prisma.cycleClipRequest.findUnique.mockResolvedValue({ ...REQUEST, fulfilledByClipId: 'clip_old' });
+
+    await expect(
+      svc.completeUpload(token, { requestId: 'req_1', path: 'clips/org_1/cyc_1/energy-abc.mp4', durationSeconds: 8, mimeType: 'video/mp4' }),
+    ).rejects.toThrow(/already has a clip/);
   });
 
   it('completeUpload creates the clip, fulfills the request, patches slotAssignments', async () => {
     prisma.contentCycle.findUnique.mockResolvedValue({ ...CYCLE });
     prisma.cycleClipRequest.findUnique.mockResolvedValue({ ...REQUEST });
-    storage.publicUrl.mockReturnValue('https://supa/public/clips/x.mp4');
+    storage.publicUrl.mockReturnValue('https://supa/public/clips/org_1/cyc_1/energy-abc.mp4');
     prisma.contentClip.create.mockResolvedValue({ id: 'clip_new' });
 
-    await svc.completeUpload(token, { requestId: 'req_1', path: 'clips/x.mp4', durationSeconds: 8, width: 1080, height: 1920, mimeType: 'video/mp4' });
+    await svc.completeUpload(token, { requestId: 'req_1', path: 'clips/org_1/cyc_1/energy-abc.mp4', durationSeconds: 8, width: 1080, height: 1920, mimeType: 'video/mp4' });
 
     expect(prisma.contentClip.create).toHaveBeenCalledWith(
       expect.objectContaining({

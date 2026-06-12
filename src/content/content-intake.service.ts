@@ -83,6 +83,15 @@ export class ContentIntakeService {
     const cycle = await this.resolveCycle(token);
     const request = await this.requireRequest(cycle.id, body.requestId);
 
+    if (request.fulfilledByClipId) {
+      throw new BadRequestException('This shot already has a clip — refresh the page');
+    }
+
+    const expectedPrefix = `clips/${cycle.organizationId}/${cycle.id}/`;
+    if (!body.path.startsWith(expectedPrefix)) {
+      throw new BadRequestException('Invalid upload path');
+    }
+
     const template = getTemplate(cycle.templateId);
     const slot = template?.clipSlots.find((s) => s.id === request.slotId);
     if (slot && (!Number.isFinite(body.durationSeconds) || body.durationSeconds < slot.minSeconds)) {
