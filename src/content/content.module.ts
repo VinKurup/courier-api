@@ -7,10 +7,11 @@ import { ShotstackClient } from './shotstack.client';
 import { ContentRenderService } from './content-render.service';
 import { ContentRenderProcessor } from './content-render.processor';
 import { ContentWebhookController } from './content-webhook.controller';
+import { ContentAdminController } from './content-admin.controller';
 
 @Module({
   imports: [PrismaModule, StorageModule, QueuesModule],
-  controllers: [ContentWebhookController],
+  controllers: [ContentWebhookController, ContentAdminController],
   providers: [ContentTokenService, ShotstackClient, ContentRenderService, ContentRenderProcessor],
   exports: [ContentTokenService, ContentRenderService],
 })
