@@ -175,22 +175,39 @@ export class ContentEditorialService {
       capExceeded: opts.capExceeded,
     });
 
-    const raw = await this.callLLM(apiKey, systemPrompt, 'Decide the next post now.');
-    const parsed = this.parseLLMResponse(raw);
+    let parsed: EditorialOutput | null = null;
+    let lastError: string | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const userPrompt =
+        attempt === 0
+          ? 'Decide the next post now.'
+          : `Decide the next post now. Your previous attempt was rejected: ${lastError}. Fix exactly that problem and output the corrected JSON.`;
+      const raw = await this.callLLM(apiKey, systemPrompt, userPrompt);
+      parsed = this.parseLLMResponse(raw);
+      if (!parsed) {
+        lastError = 'Unparseable LLM output';
+        continue;
+      }
+      if (parsed.skip) break;
+      const valid = validateEditorialOutput(parsed, { library, capExceeded: opts.capExceeded });
+      if (valid.ok) {
+        lastError = null;
+        break;
+      }
+      lastError = valid.error;
+      this.logger.warn(`Editorial attempt ${attempt + 1} rejected for ${organizationId}: ${valid.error}`);
+    }
     if (!parsed) {
-      await this.recordDecision(organizationId, null, null, 'Unparseable LLM output');
-      return { ok: false, reason: 'Unparseable LLM output' };
+      await this.recordDecision(organizationId, null, null, lastError ?? 'Unparseable LLM output');
+      return { ok: false, reason: lastError ?? 'Unparseable LLM output' };
     }
     if (parsed.skip) {
       await this.recordDecision(organizationId, parsed, null, `Skipped: ${parsed.skip}`);
       return { ok: false, reason: `skip: ${parsed.skip}` };
     }
-
-    const valid = validateEditorialOutput(parsed, { library, capExceeded: opts.capExceeded });
-    if (!valid.ok) {
-      await this.recordDecision(organizationId, parsed, null, `Rejected: ${valid.error}`);
-      this.logger.warn(`Editorial output rejected for ${organizationId}: ${valid.error}`);
-      return { ok: false, reason: valid.error };
+    if (lastError) {
+      await this.recordDecision(organizationId, parsed, null, `Rejected after retry: ${lastError}`);
+      return { ok: false, reason: lastError };
     }
 
     const mood = parsed.music_mood && parsed.music_mood !== 'none' ? parsed.music_mood : null;

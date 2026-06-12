@@ -146,4 +146,41 @@ describe('ContentEditorialService.propose', () => {
     expect(prisma.contentCycle.create).not.toHaveBeenCalled();
     expect(prisma.contentDecision.create).toHaveBeenCalled();
   });
+
+  it('retries once with the validation error and succeeds', async () => {
+    // First call: GOOD but hook is 43 chars (maxChars is 42 for dish_feature) — fails validation
+    const INVALID = { ...GOOD, text_params: { hook: 'x'.repeat(43), dish_name: 'Bún Bò Huế' } };
+    const callLLMSpy = vi.spyOn(svc as never as { callLLM: () => Promise<string> }, 'callLLM')
+      .mockResolvedValueOnce(JSON.stringify(INVALID))
+      .mockResolvedValueOnce(JSON.stringify(GOOD));
+    prisma.contentCycle.create.mockResolvedValue({ id: 'cyc_retry' });
+
+    const result = await svc.propose('org_1', { capExceeded: false });
+
+    expect(result).toEqual({ ok: true, cycleId: 'cyc_retry' });
+    expect(callLLMSpy).toHaveBeenCalledTimes(2);
+    // The second call's userPrompt (third positional arg) should mention the rejection
+    const secondCallUserPrompt = callLLMSpy.mock.calls[1][2] as string;
+    expect(secondCallUserPrompt).toContain('was rejected');
+  });
+
+  it('gives up after the retry also fails', async () => {
+    // Both calls return invalid output (hook 43 chars > max 42)
+    const INVALID = { ...GOOD, text_params: { hook: 'x'.repeat(43), dish_name: 'Bún Bò Huế' } };
+    const callLLMSpy = vi.spyOn(svc as never as { callLLM: () => Promise<string> }, 'callLLM')
+      .mockResolvedValue(JSON.stringify(INVALID));
+
+    const result = await svc.propose('org_1', { capExceeded: false });
+
+    expect(result.ok).toBe(false);
+    expect(callLLMSpy).toHaveBeenCalledTimes(2);
+    expect(prisma.contentCycle.create).not.toHaveBeenCalled();
+    expect(prisma.contentDecision.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          rejectionReason: expect.stringContaining('after retry'),
+        }),
+      }),
+    );
+  });
 });
