@@ -5,14 +5,16 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CONTENT_QUEUE } from '../queues/queues.module';
 import { getQueueToken } from '@nestjs/bullmq';
 import { ContentTokenService } from './content-token.service';
+import { ContentEditorialService } from './content-editorial.service';
 
 function makePrismaMock() {
   return {
-    contentCycle: { create: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findMany: vi.fn() },
-    contentClip: { createManyAndReturn: vi.fn() },
+    contentCycle: { create: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findMany: vi.fn(), count: vi.fn() },
+    contentClip: { createManyAndReturn: vi.fn(), findMany: vi.fn(), update: vi.fn() },
     localEvent: { create: vi.fn(), findMany: vi.fn(), delete: vi.fn() },
-    cycleClipRequest: { count: vi.fn() },
-    contentDecision: { updateMany: vi.fn() },
+    cycleClipRequest: { count: vi.fn(), findMany: vi.fn() },
+    contentDecision: { updateMany: vi.fn(), findFirst: vi.fn() },
+    restaurant: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn() },
   };
 }
 
@@ -20,6 +22,7 @@ describe('ContentAdminController', () => {
   let controller: ContentAdminController;
   let prisma: ReturnType<typeof makePrismaMock>;
   const queue = { add: vi.fn() };
+  const editorial = { propose: vi.fn() };
 
   beforeEach(async () => {
     process.env.APP_CONTENT_SECRET = 'test-secret';
@@ -30,6 +33,7 @@ describe('ContentAdminController', () => {
         { provide: PrismaService, useValue: prisma },
         { provide: getQueueToken(CONTENT_QUEUE), useValue: queue },
         ContentTokenService,
+        { provide: ContentEditorialService, useValue: editorial },
       ],
     }).compile();
     controller = moduleRef.get(ContentAdminController);
@@ -99,6 +103,7 @@ describe('ContentAdminController', () => {
 
   it('lists cycles filtered by status', async () => {
     prisma.contentCycle.findMany = vi.fn().mockResolvedValue([]);
+    prisma.restaurant.findMany = vi.fn().mockResolvedValue([]);
     await controller.listCycles('PROPOSED');
     expect(prisma.contentCycle.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { status: 'PROPOSED' } }),
@@ -143,5 +148,70 @@ describe('ContentAdminController', () => {
     expect(prisma.contentDecision.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: { rejectionReason: 'wrong vibe' } }),
     );
+  });
+
+  it('detail returns cycle with clips, requests, and decision', async () => {
+    prisma.contentCycle.findUnique.mockResolvedValue({
+      id: 'cyc_1', organizationId: 'org_1', templateId: 'dish_feature',
+      slotAssignments: { clipSlots: { hero: 'clip_a' } },
+    });
+    prisma.contentClip.findMany = vi.fn().mockResolvedValue([{ id: 'clip_a', url: 'https://x/a.mp4', tags: [] }]);
+    prisma.cycleClipRequest.findMany = vi.fn().mockResolvedValue([]);
+    prisma.contentDecision.findFirst = vi.fn().mockResolvedValue({ candidates: [] });
+    prisma.restaurant = { findFirst: vi.fn().mockResolvedValue({ name: 'Joe' }) };
+    const res = await controller.getCycleDetail('cyc_1');
+    expect(res.restaurantName).toBe('Joe');
+    expect(res.clips[0].id).toBe('clip_a');
+  });
+
+  it('updateText patches caption/textParams only on editable statuses', async () => {
+    prisma.contentCycle.findUnique.mockResolvedValue({ id: 'cyc_1', status: 'DELIVERED' });
+    await controller.updateCycleText('cyc_1', { caption: 'new caption' });
+    expect(prisma.contentCycle.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ caption: 'new caption' }) }),
+    );
+    prisma.contentCycle.findUnique.mockResolvedValue({ id: 'cyc_1', status: 'POSTED' });
+    await expect(controller.updateCycleText('cyc_1', { caption: 'x' })).rejects.toThrow();
+  });
+
+  it('rerender flips DELIVERED back through the render pipe', async () => {
+    prisma.contentCycle.updateMany.mockResolvedValue({ count: 1 });
+    await controller.rerenderCycle('cyc_1');
+    expect(queue.add).toHaveBeenCalledWith('render-submit', { cycleId: 'cyc_1' });
+  });
+
+  it('markPosted requires DELIVERED and records platform/url', async () => {
+    prisma.contentCycle.updateMany.mockResolvedValue({ count: 1 });
+    await controller.markPosted('cyc_1', { platform: 'instagram', url: 'https://ig/p/1' });
+    expect(prisma.contentCycle.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'cyc_1', status: 'DELIVERED' },
+        data: { status: 'POSTED', postedPlatform: 'instagram', postedUrl: 'https://ig/p/1' },
+      }),
+    );
+  });
+
+  it('setViews and clip tag updates work', async () => {
+    prisma.contentCycle.update.mockResolvedValue({});
+    await controller.setViews('cyc_1', { viewsDay7: 1234 });
+    expect(prisma.contentCycle.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { viewsDay7: 1234 } }),
+    );
+    prisma.contentClip.update = vi.fn();
+    await controller.updateClipTags('clip_1', { tags: ['wok flame', 'dinner rush'] });
+    expect(prisma.contentClip.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'clip_1' }, data: { tags: ['wok flame', 'dinner rush'] } }),
+    );
+  });
+
+  it('regenerate skips the cycle and proposes a fresh one', async () => {
+    prisma.contentCycle.findUnique.mockResolvedValue({ id: 'cyc_1', status: 'PROPOSED', organizationId: 'org_1' });
+    prisma.contentCycle.update.mockResolvedValue({});
+    prisma.contentDecision.updateMany = vi.fn();
+    prisma.contentCycle.count = vi.fn().mockResolvedValue(0);
+    editorial.propose.mockResolvedValue({ ok: true, cycleId: 'cyc_2' });
+    const res = await controller.regenerateCycle('cyc_1');
+    expect(res).toEqual({ ok: true, cycleId: 'cyc_2' });
+    expect(editorial.propose).toHaveBeenCalledWith('org_1', { capExceeded: false });
   });
 });
