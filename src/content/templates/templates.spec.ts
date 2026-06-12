@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { TEMPLATES, getTemplate } from './index';
 
 describe('content templates', () => {
-  it('registers dish_feature and weekly_special', () => {
-    expect(getTemplate('dish_feature')).toBeDefined();
-    expect(getTemplate('weekly_special')).toBeDefined();
+  it('registers all six templates', () => {
+    for (const id of ['dish_feature', 'weekly_special', 'owner_intro', 'behind_the_scenes', 'game_night', 'holiday_hours']) {
+      expect(getTemplate(id), id).toBeDefined();
+    }
     expect(getTemplate('nope')).toBeUndefined();
   });
 

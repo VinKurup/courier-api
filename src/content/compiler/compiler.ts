@@ -60,7 +60,7 @@ export function compileEdit(input: CompileInput): ShotstackEdit {
     }
     const length = Math.min(clip.durationSeconds, slot.maxSeconds);
     videoClips.push({
-      asset: { type: 'video', src: clip.src, volume: input.music ? 0 : 1 },
+      asset: { type: 'video', src: clip.src, volume: slot.preserveAudio ? 1 : input.music ? 0 : 1 },
       start: cursor,
       length,
       fit: 'cover',

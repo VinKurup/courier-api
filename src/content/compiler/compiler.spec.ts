@@ -181,6 +181,19 @@ describe('compileEdit', () => {
     ).toThrow(CompileError);
   });
 
+  it('keeps original audio for preserveAudio slots even when music is present', () => {
+    const t = getTemplate('owner_intro')!;
+    const edit = compileEdit({
+      template: t,
+      clips: [{ slotId: 'talking', src: 'https://cdn/talk.mp4', durationSeconds: 12 }],
+      textParams: { intro_card: 'Meet the owner' },
+      brand: { primaryColor: '#C5A059', logoUrl: null },
+      music: { src: 'https://cdn/track.mp3' },
+    });
+    const video = edit.timeline.tracks[edit.timeline.tracks.length - 1].clips[0];
+    expect(video.asset.type === 'video' && video.asset.volume).toBe(1);
+  });
+
   // I1 — empty timeline
   it('rejects an empty clips array when all slots are optional', () => {
     const optionalTemplate: ContentTemplate = {

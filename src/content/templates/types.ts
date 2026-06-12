@@ -6,6 +6,8 @@ export interface ClipSlotDef {
   minSeconds: number;
   maxSeconds: number;
   required: boolean;
+  /** Keep the clip's own audio at full volume even when a music bed is present (talking heads). */
+  preserveAudio?: boolean;
 }
 
 /** A text overlay whose placement/timing the template owns; the agent only supplies the string. */
