@@ -144,5 +144,6 @@ describe('ContentEditorialService.propose', () => {
     const result = await svc.propose('org_1', { capExceeded: false });
     expect(result.ok).toBe(false);
     expect(prisma.contentCycle.create).not.toHaveBeenCalled();
+    expect(prisma.contentDecision.create).toHaveBeenCalled();
   });
 });

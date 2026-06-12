@@ -15,7 +15,6 @@ const TICK_SCHEDULER_ID = 'content-cycle-tick-daily';
 const STUCK_AFTER_MS = 30 * 60 * 1000;
 const ABANDON_AFTER_MS = 2 * 60 * 60 * 1000;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-const STALE_ASK_MS = 5 * 24 * 60 * 60 * 1000;
 
 export interface RenderSubmitJobData {
   cycleId: string;
@@ -92,7 +91,7 @@ export class ContentRenderProcessor extends WorkerHost implements OnModuleInit {
       const orgId = prefs.organizationId;
       try {
         const open = await this.prisma.contentCycle.findFirst({
-          where: { organizationId: orgId, status: { in: ['PROPOSED', 'ASKED', 'SLOTS_FILLED', 'RENDERING'] } },
+          where: { organizationId: orgId, status: { in: ['PROPOSED', 'ASKED', 'SLOTS_FILLED', 'RENDERING', 'RENDER_FAILED'] } },
           select: { id: true },
         });
         if (open) continue;
@@ -114,9 +113,9 @@ export class ContentRenderProcessor extends WorkerHost implements OnModuleInit {
       }
     }
 
-    // Stale-ask sweep: the ghost case skips cleanly; the next tick still fires.
+    // Stale-ask sweep: skip only after the upload token has expired (7-day window).
     const stale = await this.prisma.contentCycle.findMany({
-      where: { status: 'ASKED', updatedAt: { lt: new Date(Date.now() - STALE_ASK_MS) } },
+      where: { status: 'ASKED', uploadTokenExpiresAt: { lt: new Date() } },
       select: { id: true },
     });
     if (stale.length) {
@@ -124,7 +123,7 @@ export class ContentRenderProcessor extends WorkerHost implements OnModuleInit {
       await this.prisma.contentCycle.updateMany({ where: { id: { in: ids } }, data: { status: 'SKIPPED' } });
       await this.prisma.contentDecision.updateMany({
         where: { cycleId: { in: ids } },
-        data: { rejectionReason: 'stale ask — no clips after 5 days' },
+        data: { rejectionReason: 'stale ask — upload token expired with no clips' },
       });
       this.logger.log(`Tick: skipped ${ids.length} stale ASKED cycle(s)`);
     }

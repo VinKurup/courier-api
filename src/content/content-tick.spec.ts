@@ -83,12 +83,27 @@ describe('content cycle tick', () => {
     expect(editorial.propose).toHaveBeenCalledWith('org_capped', { capExceeded: true });
   });
 
-  it('sweeps stale ASKED cycles to SKIPPED', async () => {
+  it('sweeps stale ASKED cycles to SKIPPED (keyed off uploadTokenExpiresAt)', async () => {
     prisma.contentPreferences.findMany.mockResolvedValue([]);
     prisma.contentCycle.findMany.mockResolvedValue([{ id: 'stale_1' }]);
     await processor.process({ name: CYCLE_TICK_JOB, data: {} } as Job);
+    expect(prisma.contentCycle.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: 'ASKED',
+          uploadTokenExpiresAt: { lt: expect.any(Date) },
+        }),
+      }),
+    );
     expect(prisma.contentCycle.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ id: { in: ['stale_1'] } }), data: { status: 'SKIPPED' } }),
     );
+  });
+
+  it('does not propose when a RENDER_FAILED cycle is open', async () => {
+    prisma.contentPreferences.findMany.mockResolvedValue([{ organizationId: 'org_failed', cadencePerWeek: 2 }]);
+    prisma.contentCycle.findFirst.mockResolvedValue({ id: 'cyc_failed', status: 'RENDER_FAILED' });
+    await processor.process({ name: CYCLE_TICK_JOB, data: {} } as Job);
+    expect(editorial.propose).not.toHaveBeenCalled();
   });
 });

@@ -111,23 +111,29 @@ export class ContentAdminController {
   async approveCycle(@Param('id') id: string) {
     const cycle = await this.prisma.contentCycle.findUnique({ where: { id } });
     if (!cycle) throw new NotFoundException();
-    if (cycle.status !== 'PROPOSED') {
-      throw new BadRequestException(`Cycle is ${cycle.status}; only PROPOSED cycles can be approved`);
-    }
     const unfulfilled = await this.prisma.cycleClipRequest.count({
       where: { cycleId: id, fulfilledByClipId: null },
     });
     if (unfulfilled === 0) {
-      await this.prisma.contentCycle.update({ where: { id }, data: { status: 'SLOTS_FILLED' } });
+      const result = await this.prisma.contentCycle.updateMany({
+        where: { id, status: 'PROPOSED' },
+        data: { status: 'SLOTS_FILLED' },
+      });
+      if (result.count === 0) {
+        throw new BadRequestException('Cycle was already approved or changed state');
+      }
       await this.queue.add(RENDER_SUBMIT_JOB, { cycleId: id });
       return { status: 'SLOTS_FILLED' as const };
     }
     const expiresInSeconds = 7 * 24 * 60 * 60;
     const uploadToken = this.tokens.sign('upload', id, { expiresInSeconds });
-    await this.prisma.contentCycle.update({
-      where: { id },
+    const result = await this.prisma.contentCycle.updateMany({
+      where: { id, status: 'PROPOSED' },
       data: { status: 'ASKED', uploadTokenExpiresAt: new Date(Date.now() + expiresInSeconds * 1000) },
     });
+    if (result.count === 0) {
+      throw new BadRequestException('Cycle was already approved or changed state');
+    }
     return { status: 'ASKED' as const, uploadToken, askMessage: cycle.askMessage };
   }
 

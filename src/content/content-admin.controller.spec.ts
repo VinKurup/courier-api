@@ -8,7 +8,7 @@ import { ContentTokenService } from './content-token.service';
 
 function makePrismaMock() {
   return {
-    contentCycle: { create: vi.fn(), findUnique: vi.fn(), update: vi.fn(), findMany: vi.fn() },
+    contentCycle: { create: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findMany: vi.fn() },
     contentClip: { createManyAndReturn: vi.fn() },
     localEvent: { create: vi.fn(), findMany: vi.fn(), delete: vi.fn() },
     cycleClipRequest: { count: vi.fn() },
@@ -108,7 +108,7 @@ describe('ContentAdminController', () => {
   it('approve: library-covered cycle goes straight to SLOTS_FILLED and enqueues render', async () => {
     prisma.contentCycle.findUnique.mockResolvedValue({ id: 'cyc_1', status: 'PROPOSED', organizationId: 'org_1' });
     prisma.cycleClipRequest.count = vi.fn().mockResolvedValue(0);
-    prisma.contentCycle.update.mockResolvedValue({});
+    prisma.contentCycle.updateMany.mockResolvedValue({ count: 1 });
     const res = await controller.approveCycle('cyc_1');
     expect(res.status).toBe('SLOTS_FILLED');
     expect(queue.add).toHaveBeenCalledWith('render-submit', { cycleId: 'cyc_1' });
@@ -117,10 +117,18 @@ describe('ContentAdminController', () => {
   it('approve: cycle with unfulfilled shot requests goes to ASKED with an upload token', async () => {
     prisma.contentCycle.findUnique.mockResolvedValue({ id: 'cyc_1', status: 'PROPOSED', organizationId: 'org_1', askMessage: 'film pls' });
     prisma.cycleClipRequest.count = vi.fn().mockResolvedValue(2);
-    prisma.contentCycle.update.mockResolvedValue({});
+    prisma.contentCycle.updateMany.mockResolvedValue({ count: 1 });
     const res = await controller.approveCycle('cyc_1');
     expect(res.status).toBe('ASKED');
     expect(res.uploadToken).toBeTruthy();
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it('approve: throws BadRequestException and does not enqueue when cycle already changed state', async () => {
+    prisma.contentCycle.findUnique.mockResolvedValue({ id: 'cyc_1', status: 'ASKED', organizationId: 'org_1' });
+    prisma.cycleClipRequest.count = vi.fn().mockResolvedValue(0);
+    prisma.contentCycle.updateMany.mockResolvedValue({ count: 0 });
+    await expect(controller.approveCycle('cyc_1')).rejects.toThrow('Cycle was already approved or changed state');
     expect(queue.add).not.toHaveBeenCalled();
   });
 
