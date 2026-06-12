@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { PrismaModule } from 'src/prisma/prisma.module';
 import { StorageModule } from 'src/storage/storage.module';
 import { QueuesModule } from 'src/queues/queues.module';
+import { NotificationsModule } from 'src/notifications/notifications.module';
 import { ContentTokenService } from './content-token.service';
 import { ShotstackClient } from './shotstack.client';
 import { ContentRenderService } from './content-render.service';
@@ -11,7 +12,7 @@ import { ContentAdminController } from './content-admin.controller';
 import { ContentEditorialService } from './content-editorial.service';
 
 @Module({
-  imports: [PrismaModule, StorageModule, QueuesModule],
+  imports: [PrismaModule, StorageModule, QueuesModule, NotificationsModule],
   controllers: [ContentWebhookController, ContentAdminController],
   providers: [ContentTokenService, ShotstackClient, ContentRenderService, ContentRenderProcessor, ContentEditorialService],
   exports: [ContentTokenService, ContentRenderService, ContentEditorialService],

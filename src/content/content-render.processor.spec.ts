@@ -3,6 +3,8 @@ import { Test } from '@nestjs/testing';
 import { getQueueToken } from '@nestjs/bullmq';
 import { ContentRenderProcessor } from './content-render.processor';
 import { ContentRenderService } from './content-render.service';
+import { ContentEditorialService } from './content-editorial.service';
+import { ResendClient } from '../notifications/resend.client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CONTENT_QUEUE } from '../queues/queues.module';
 
@@ -44,6 +46,8 @@ describe('ContentRenderProcessor', () => {
         ContentRenderProcessor,
         { provide: PrismaService, useValue: prisma },
         { provide: ContentRenderService, useValue: renderService },
+        { provide: ContentEditorialService, useValue: { propose: vi.fn() } },
+        { provide: ResendClient, useValue: { send: vi.fn() } },
         { provide: getQueueToken(CONTENT_QUEUE), useValue: queue },
       ],
     }).compile();
