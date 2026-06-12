@@ -5,6 +5,7 @@ import { compileEdit } from './compiler/compiler';
 import { getTemplate } from './templates/index';
 import { ContentTokenService } from './content-token.service';
 import { ShotstackClient } from './shotstack.client';
+import { resolveBrandForRender, BrandColor, OrgAssets } from './brand-resolver';
 
 const CONTENT_BUCKET = 'content-media';
 
@@ -49,7 +50,9 @@ export class ContentRenderService {
       where: { id: cycle.organizationId },
       select: { brandProfile: true, assets: true },
     });
-    const brandProfile = org?.brandProfile as { colors?: { primary?: string }; logoUrl?: string } | null;
+    const brandProfile = org?.brandProfile as { colors?: BrandColor[] } | null;
+    const assets = org?.assets as OrgAssets | null;
+    const brand = resolveBrandForRender(brandProfile?.colors, assets);
 
     const webhookToken = this.tokens.sign('webhook', cycle.id);
     const publicUrl = process.env.APP_API_PUBLIC_URL ?? '';
@@ -61,10 +64,7 @@ export class ContentRenderService {
         return { slotId, src: clip.url, durationSeconds: clip.durationSeconds ?? 0 };
       }),
       textParams: (cycle.textParams ?? {}) as Record<string, string>,
-      brand: {
-        primaryColor: brandProfile?.colors?.primary ?? '#1A1A1A',
-        logoUrl: brandProfile?.logoUrl ?? null,
-      },
+      brand,
       music: cycle.musicTrack ? { src: (cycle.musicTrack as { url: string }).url } : null,
       webhookUrl: publicUrl ? `${publicUrl}/v1/content/webhooks/shotstack?token=${webhookToken}` : null,
     });
