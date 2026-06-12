@@ -6,8 +6,8 @@ import { BillingService } from './billing.service';
 
 class CreateCheckoutDto {
   @IsString()
-  @IsIn(['base_monthly', 'base_yearly'])
-  lookupKey!: 'base_monthly' | 'base_yearly';
+  @IsIn(['pilot_monthly'])
+  lookupKey!: 'pilot_monthly';
 
   @IsUrl({ require_tld: false })
   successUrl!: string;

@@ -4,9 +4,11 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { STRIPE_CLIENT } from 'src/stripe/stripe.module';
 import { BillingInterval, PlanTier, Subscription, SubscriptionStatus } from 'src/generated/prisma/client';
 
-type LookupKey = 'base_monthly' | 'base_yearly' | 'pro_monthly' | 'pro_yearly';
+type LookupKey = 'pilot_monthly' | 'base_monthly' | 'base_yearly' | 'pro_monthly' | 'pro_yearly';
 
 const LOOKUP_TO_PLAN: Record<LookupKey, { planTier: PlanTier; interval: BillingInterval }> = {
+  // Pilot is the Base product at a promo price ($99) — same feature tier, identified by its Stripe price.
+  pilot_monthly: { planTier: PlanTier.BASE, interval: BillingInterval.MONTH },
   base_monthly: { planTier: PlanTier.BASE, interval: BillingInterval.MONTH },
   base_yearly: { planTier: PlanTier.BASE, interval: BillingInterval.YEAR },
   pro_monthly: { planTier: PlanTier.PRO, interval: BillingInterval.MONTH },
@@ -23,8 +25,6 @@ const STRIPE_STATUS_TO_DB: Record<Stripe.Subscription.Status, SubscriptionStatus
   incomplete_expired: SubscriptionStatus.INCOMPLETE_EXPIRED,
   paused: SubscriptionStatus.PAUSED,
 };
-
-const TRIAL_DAYS = 14;
 
 @Injectable()
 export class BillingService {
@@ -90,7 +90,8 @@ export class BillingService {
       customer: customerId,
       line_items: [{ price: priceId, quantity: 1 }],
       subscription_data: {
-        trial_period_days: TRIAL_DAYS,
+        // No Stripe trial — operators are onboarded sub-free first, then subscribed
+        // at $99/mo which bills immediately. The pre-subscription period is the trial.
         metadata: { organizationId: args.orgId },
       },
       metadata: { organizationId: args.orgId, lookupKey: args.lookupKey },
