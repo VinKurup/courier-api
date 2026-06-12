@@ -8,11 +8,12 @@ import { ContentRenderService } from './content-render.service';
 import { ContentRenderProcessor } from './content-render.processor';
 import { ContentWebhookController } from './content-webhook.controller';
 import { ContentAdminController } from './content-admin.controller';
+import { ContentEditorialService } from './content-editorial.service';
 
 @Module({
   imports: [PrismaModule, StorageModule, QueuesModule],
   controllers: [ContentWebhookController, ContentAdminController],
-  providers: [ContentTokenService, ShotstackClient, ContentRenderService, ContentRenderProcessor],
-  exports: [ContentTokenService, ContentRenderService],
+  providers: [ContentTokenService, ShotstackClient, ContentRenderService, ContentRenderProcessor, ContentEditorialService],
+  exports: [ContentTokenService, ContentRenderService, ContentEditorialService],
 })
 export class ContentModule {}

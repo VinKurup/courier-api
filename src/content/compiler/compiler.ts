@@ -3,6 +3,23 @@ import { ShotstackClip, ShotstackEdit } from './shotstack-types';
 
 export class CompileError extends Error {}
 
+/** Returns an error string, or null if textParams exactly satisfy the template's text slots. */
+export function validateTextParams(
+  template: ContentTemplate,
+  textParams: Record<string, string>,
+): string | null {
+  const known = new Set(template.textSlots.map((t) => t.id));
+  for (const key of Object.keys(textParams)) {
+    if (!known.has(key)) return `Unknown text param "${key}" for template "${template.id}"`;
+  }
+  for (const slot of template.textSlots) {
+    const text = textParams[slot.id];
+    if (text === undefined || text.trim() === '') return `Missing text param "${slot.id}" for template "${template.id}"`;
+    if (text.length > slot.maxChars) return `Text param "${slot.id}" is ${text.length} chars; max is ${slot.maxChars}`;
+  }
+  return null;
+}
+
 export interface CompileInput {
   template: ContentTemplate;
   clips: Array<{ slotId: string; src: string; durationSeconds: number }>;
@@ -75,23 +92,11 @@ export function compileEdit(input: CompileInput): ShotstackEdit {
   }
 
   // 2. Text overlays: agent supplies strings only; template owns placement.
-  const knownTextIds = new Set(template.textSlots.map((t) => t.id));
-  for (const key of Object.keys(input.textParams)) {
-    if (!knownTextIds.has(key)) {
-      throw new CompileError(`Unknown text param "${key}" for template "${template.id}"`);
-    }
-  }
+  const textIssue = validateTextParams(template, input.textParams);
+  if (textIssue) throw new CompileError(textIssue);
   const textClips: ShotstackClip[] = [];
   for (const slot of template.textSlots) {
     const text = input.textParams[slot.id];
-    if (text === undefined || text.trim() === '') {
-      throw new CompileError(`Missing text param "${slot.id}" for template "${template.id}"`);
-    }
-    if (text.length > slot.maxChars) {
-      throw new CompileError(
-        `Text param "${slot.id}" is ${text.length} chars; max is ${slot.maxChars}`,
-      );
-    }
     if (slot.startSeconds + slot.lengthSeconds > totalSeconds) {
       throw new CompileError(
         `Text slot "${slot.id}" runs from ${slot.startSeconds}s to ${slot.startSeconds + slot.lengthSeconds}s but timeline is only ${totalSeconds}s`,
