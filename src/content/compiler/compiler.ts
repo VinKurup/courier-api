@@ -23,7 +23,21 @@ const FONT_FAMILY = 'Montserrat ExtraBold';
  */
 export function compileEdit(input: CompileInput): ShotstackEdit {
   const { template, brand } = input;
-  const bySlot = new Map(input.clips.map((c) => [c.slotId, c]));
+
+  // Build slot map — throw on duplicates so no footage is silently dropped.
+  const bySlot = new Map<string, CompileInput['clips'][number]>();
+  for (const c of input.clips) {
+    if (bySlot.has(c.slotId)) throw new CompileError(`Duplicate clip for slot "${c.slotId}"`);
+    bySlot.set(c.slotId, c);
+  }
+
+  // Reject clips whose slotId doesn't exist in this template.
+  const knownClipSlotIds = new Set(template.clipSlots.map((s) => s.id));
+  for (const c of input.clips) {
+    if (!knownClipSlotIds.has(c.slotId)) {
+      throw new CompileError(`Unknown clip slot "${c.slotId}" for template "${template.id}"`);
+    }
+  }
 
   // 1. Clip track: sequential, clamped to slot bounds, cover-cropped to 9:16.
   const videoClips: ShotstackClip[] = [];
@@ -35,6 +49,9 @@ export function compileEdit(input: CompileInput): ShotstackEdit {
         throw new CompileError(`Missing required clip slot "${slot.id}" in template "${template.id}"`);
       }
       continue;
+    }
+    if (!Number.isFinite(clip.durationSeconds) || clip.durationSeconds <= 0) {
+      throw new CompileError(`Clip for slot "${slot.id}" has invalid duration ${clip.durationSeconds}`);
     }
     if (clip.durationSeconds < slot.minSeconds) {
       throw new CompileError(
@@ -52,6 +69,10 @@ export function compileEdit(input: CompileInput): ShotstackEdit {
     cursor += length;
   }
   const totalSeconds = cursor;
+
+  if (videoClips.length === 0) {
+    throw new CompileError(`Template "${template.id}" produced an empty timeline — at least one clip is required`);
+  }
 
   // 2. Text overlays: agent supplies strings only; template owns placement.
   const knownTextIds = new Set(template.textSlots.map((t) => t.id));
@@ -71,9 +92,11 @@ export function compileEdit(input: CompileInput): ShotstackEdit {
         `Text param "${slot.id}" is ${text.length} chars; max is ${slot.maxChars}`,
       );
     }
-    // Template invariants guarantee start+length fits the min timeline; clamp
-    // defensively against the actual one anyway.
-    const length = Math.min(slot.lengthSeconds, Math.max(0.5, totalSeconds - slot.startSeconds));
+    if (slot.startSeconds + slot.lengthSeconds > totalSeconds) {
+      throw new CompileError(
+        `Text slot "${slot.id}" runs from ${slot.startSeconds}s to ${slot.startSeconds + slot.lengthSeconds}s but timeline is only ${totalSeconds}s`,
+      );
+    }
     textClips.push({
       asset: {
         type: 'text',
@@ -85,7 +108,7 @@ export function compileEdit(input: CompileInput): ShotstackEdit {
         height: 120,
       },
       start: slot.startSeconds,
-      length,
+      length: slot.lengthSeconds,
       offset: { x: 0, y: yPercentToOffset(slot.yPercent) },
     });
   }
