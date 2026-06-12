@@ -13,9 +13,11 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CONTENT_QUEUE } from 'src/queues/queues.module';
-import { RENDER_SUBMIT_JOB } from './content-render.processor';
+import { RENDER_SUBMIT_JOB, CYCLE_TICK_JOB } from './content-render.processor';
 import { getTemplate } from './templates/index';
 import { Tags } from 'src/auth/tags.decorator';
+import { ContentCycleStatus } from 'src/generated/prisma/client';
+import { ContentTokenService } from './content-token.service';
 
 interface DevCycleBody {
   templateId: string;
@@ -34,6 +36,7 @@ export class ContentAdminController {
   constructor(
     private readonly prisma: PrismaService,
     @InjectQueue(CONTENT_QUEUE) private readonly queue: Queue,
+    private readonly tokens: ContentTokenService,
   ) {}
 
   @Post('dev-cycles')
@@ -83,11 +86,70 @@ export class ContentAdminController {
     return { enqueued: true };
   }
 
+  @Get('cycles')
+  async listCycles(@Query('status') status?: string) {
+    return this.prisma.contentCycle.findMany({
+      ...(status ? { where: { status: status as ContentCycleStatus } } : {}),
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
+  }
+
   @Get('cycles/:id')
   async getCycle(@Param('id') id: string) {
     const cycle = await this.prisma.contentCycle.findUnique({ where: { id } });
     if (!cycle) throw new NotFoundException();
     return cycle;
+  }
+
+  /**
+   * The approval gate — the safety layer between agent output and any owner
+   * contact or render spend. Library-covered cycles render immediately;
+   * cycles needing footage move to ASKED with a 7-day upload token.
+   */
+  @Post('cycles/:id/approve')
+  async approveCycle(@Param('id') id: string) {
+    const cycle = await this.prisma.contentCycle.findUnique({ where: { id } });
+    if (!cycle) throw new NotFoundException();
+    if (cycle.status !== 'PROPOSED') {
+      throw new BadRequestException(`Cycle is ${cycle.status}; only PROPOSED cycles can be approved`);
+    }
+    const unfulfilled = await this.prisma.cycleClipRequest.count({
+      where: { cycleId: id, fulfilledByClipId: null },
+    });
+    if (unfulfilled === 0) {
+      await this.prisma.contentCycle.update({ where: { id }, data: { status: 'SLOTS_FILLED' } });
+      await this.queue.add(RENDER_SUBMIT_JOB, { cycleId: id });
+      return { status: 'SLOTS_FILLED' as const };
+    }
+    const expiresInSeconds = 7 * 24 * 60 * 60;
+    const uploadToken = this.tokens.sign('upload', id, { expiresInSeconds });
+    await this.prisma.contentCycle.update({
+      where: { id },
+      data: { status: 'ASKED', uploadTokenExpiresAt: new Date(Date.now() + expiresInSeconds * 1000) },
+    });
+    return { status: 'ASKED' as const, uploadToken, askMessage: cycle.askMessage };
+  }
+
+  @Post('cycles/:id/skip')
+  async skipCycle(@Param('id') id: string, @Body() body: { reason?: string }) {
+    const cycle = await this.prisma.contentCycle.findUnique({ where: { id } });
+    if (!cycle) throw new NotFoundException();
+    await this.prisma.contentCycle.update({ where: { id }, data: { status: 'SKIPPED' } });
+    if (body.reason?.trim()) {
+      await this.prisma.contentDecision.updateMany({
+        where: { cycleId: id },
+        data: { rejectionReason: body.reason.trim() },
+      });
+    }
+    return { status: 'SKIPPED' as const };
+  }
+
+  /** Manual tick trigger so the daily cron never blocks testing or demos. */
+  @Post('tick')
+  async runTickNow() {
+    await this.queue.add(CYCLE_TICK_JOB, {});
+    return { enqueued: true };
   }
 
   @Post('local-events')
