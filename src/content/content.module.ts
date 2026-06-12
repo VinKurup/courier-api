@@ -1,12 +1,16 @@
 import { Module } from '@nestjs/common';
+import { PrismaModule } from 'src/prisma/prisma.module';
+import { StorageModule } from 'src/storage/storage.module';
 import { QueuesModule } from 'src/queues/queues.module';
 import { ContentTokenService } from './content-token.service';
 import { ShotstackClient } from './shotstack.client';
+import { ContentRenderService } from './content-render.service';
+import { ContentRenderProcessor } from './content-render.processor';
 
 @Module({
-  imports: [QueuesModule],
+  imports: [PrismaModule, StorageModule, QueuesModule],
   controllers: [],
-  providers: [ContentTokenService, ShotstackClient],
-  exports: [ContentTokenService, ShotstackClient],
+  providers: [ContentTokenService, ShotstackClient, ContentRenderService, ContentRenderProcessor],
+  exports: [ContentTokenService, ContentRenderService],
 })
 export class ContentModule {}
