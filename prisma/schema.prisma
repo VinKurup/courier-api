@@ -36,20 +36,20 @@ model Organization {
   updatedAt                DateTime  @updatedAt @db.Timestamptz
   createdAt                DateTime  @default(now()) @db.Timestamptz
 
-  apiKeys          ApiKey[]
-  chatSessions     ChatSession[]
-  platformFeedback PlatformFeedback[]
-  restaurants      Restaurant[]
-  menuItems        MenuItem[]
-  modifierGroups   ModifierGroup[]
-  customers        Customer[]
-  coupons          Coupon[]
-  loyaltyProgram   LoyaltyProgram?
-  storefront       Storefront?
-  storefrontAssets StorefrontAsset[]
-  reservations     Reservation[]
-  subscription     Subscription?
-  newsletters      Newsletter[]
+  apiKeys            ApiKey[]
+  chatSessions       ChatSession[]
+  platformFeedback   PlatformFeedback[]
+  restaurants        Restaurant[]
+  menuItems          MenuItem[]
+  modifierGroups     ModifierGroup[]
+  customers          Customer[]
+  coupons            Coupon[]
+  loyaltyProgram     LoyaltyProgram?
+  storefront         Storefront?
+  storefrontAssets   StorefrontAsset[]
+  reservations       Reservation[]
+  subscription       Subscription?
+  newsletters        Newsletter[]
   contentCycles      ContentCycle[]
   contentClips       ContentClip[]
   contentPreferences ContentPreferences?
@@ -408,14 +408,14 @@ model Order {
 
   subtotalInCents    Int
   taxInCents         Int
-  deliveryFeeInCents Int @default(0)
-  courierCostInCents Int @default(0)
-  tipInCents         Int @default(0)
-  discountInCents    Int @default(0)
+  deliveryFeeInCents Int            @default(0)
+  courierCostInCents Int            @default(0)
+  tipInCents         Int            @default(0)
+  discountInCents    Int            @default(0)
   loyaltyRewardId    String?
   loyaltyReward      LoyaltyReward? @relation(fields: [loyaltyRewardId], references: [id], onDelete: SetNull)
   loyaltyPointsSpent Int            @default(0)
-  clientRequestId    String?  @unique
+  clientRequestId    String?        @unique
   totalInCents       Int
 
   deliveryAddress      String?
@@ -534,17 +534,17 @@ model Customer {
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   accountId      String?
 
-  email             String?
-  phone             String?
-  firstName         String
-  lastName          String?
-  loyaltyPoints     Int      @default(0)
-  totalOrders       Int      @default(0)
-  totalSpentInCents Int      @default(0)
-  notes             String?  @db.Text
+  email                String?
+  phone                String?
+  firstName            String
+  lastName             String?
+  loyaltyPoints        Int       @default(0)
+  totalOrders          Int       @default(0)
+  totalSpentInCents    Int       @default(0)
+  notes                String?   @db.Text
   // Transactional kill-switch. Set by unsubscribe link, hard bounce, or
   // spam complaint. Suppresses ALL email (transactional + marketing).
-  emailOptOut       Boolean  @default(false)
+  emailOptOut          Boolean   @default(false)
   // Explicit marketing consent — required to receive newsletter/promo blasts
   // (CASL/CAN-SPAM). Independent of emailOptOut: an opted-in customer who
   // bounces gets emailOptOut=true (no email at all) but marketingOptIn stays
@@ -552,8 +552,8 @@ model Customer {
   marketingOptIn       Boolean   @default(false)
   marketingOptInAt     DateTime? @db.Timestamptz
   marketingOptInSource String?
-  updatedAt         DateTime @updatedAt @db.Timestamptz
-  createdAt         DateTime @default(now()) @db.Timestamptz
+  updatedAt            DateTime  @updatedAt @db.Timestamptz
+  createdAt            DateTime  @default(now()) @db.Timestamptz
 
   orders               Order[]
   addresses            CustomerAddress[]
@@ -607,11 +607,11 @@ model Newsletter {
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
-  subject     String
-  bodyHtml    String @db.Text
-  bodyText    String @db.Text
+  subject    String
+  bodyHtml   String @db.Text
+  bodyText   String @db.Text
   // Raw operator prompt — kept for debugging and future prompt-tuning. Never shown to recipients.
-  promptUsed  String @db.Text
+  promptUsed String @db.Text
 
   status         NewsletterStatus @default(SENDING)
   recipientCount Int              @default(0)
@@ -781,8 +781,8 @@ model Coupon {
   customerEligibility Json?
   startsAt            DateTime? @db.Timestamptz
   expiresAt           DateTime? @db.Timestamptz
-  isActive         Boolean   @default(true)
-  createdAt        DateTime  @default(now()) @db.Timestamptz
+  isActive            Boolean   @default(true)
+  createdAt           DateTime  @default(now()) @db.Timestamptz
 
   usages CouponUsage[]
 
@@ -997,72 +997,79 @@ enum ContentCycleStatus {
 }
 
 model ContentCycle {
-  id             String             @id @default(cuid())
-  organizationId String
-  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  status         ContentCycleStatus @default(PROPOSED)
-  templateId     String
+  id                   String             @id @default(cuid())
+  organizationId       String
+  organization         Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  status               ContentCycleStatus @default(PROPOSED)
+  templateId           String
   // {"clipSlots": {"<slotId>": "<contentClipId>"}}
-  slotAssignments Json?
+  slotAssignments      Json?
   // {"<textSlotId>": "<string>"}
-  textParams     Json?
-  angle          String?  @db.Text
-  caption        String?  @db.Text
-  hashtags       String?
-  askMessage     String?  @db.Text
-  musicTrackId   String?
-  musicTrack     MusicTrack? @relation(fields: [musicTrackId], references: [id], onDelete: SetNull)
+  textParams           Json?
+  angle                String?            @db.Text
+  caption              String?            @db.Text
+  hashtags             String[]           @default([])
+  askMessage           String?            @db.Text
+  musicTrackId         String?
+  musicTrack           MusicTrack?        @relation(fields: [musicTrackId], references: [id], onDelete: SetNull)
   // Compiled Shotstack edit, persisted for re-renders after caption/text edits
-  editSpec       Json?
-  renderJobId    String?
-  renderSubmittedAt DateTime? @db.Timestamptz
-  finalVideoUrl  String?
-  postedPlatform String?
-  postedUrl      String?
-  viewsDay7      Int?
-  uploadTokenExpiresAt DateTime? @db.Timestamptz
-  updatedAt      DateTime @updatedAt @db.Timestamptz
-  createdAt      DateTime @default(now()) @db.Timestamptz
+  editSpec             Json?
+  renderJobId          String?
+  renderSubmittedAt    DateTime?          @db.Timestamptz
+  finalVideoUrl        String?
+  postedPlatform       String?
+  postedUrl            String?
+  viewsDay7            Int?
+  uploadTokenExpiresAt DateTime?          @db.Timestamptz
+  updatedAt            DateTime           @updatedAt @db.Timestamptz
+  createdAt            DateTime           @default(now()) @db.Timestamptz
 
-  clipRequests CycleClipRequest[]
-  decisions    ContentDecision[]
+  clipRequests    CycleClipRequest[]
+  decisions       ContentDecision[]
+  provenanceClips ContentClip[]      @relation("ClipProvenance")
 
-  @@index([organizationId])
+  @@index([organizationId, status])
   @@index([status])
 }
 
 model ContentClip {
-  id              String   @id @default(cuid())
-  organizationId  String
-  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  storagePath     String
-  url             String
-  mimeType        String
-  durationSeconds Float?
-  width           Int?
-  height          Int?
+  id                 String        @id @default(cuid())
+  organizationId     String
+  organization       Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  storagePath        String
+  url                String
+  mimeType           String
+  durationSeconds    Float?
+  width              Int?
+  height             Int?
   // Provenance-first tags: fulfilled shot description words + admin free-text
-  tags            String[] @default([])
+  tags               String[]      @default([])
   requestedByCycleId String?
-  timesUsed       Int      @default(0)
-  updatedAt       DateTime @updatedAt @db.Timestamptz
-  createdAt       DateTime @default(now()) @db.Timestamptz
+  requestedByCycle   ContentCycle? @relation("ClipProvenance", fields: [requestedByCycleId], references: [id], onDelete: SetNull)
+  timesUsed          Int           @default(0)
+  updatedAt          DateTime      @updatedAt @db.Timestamptz
+  createdAt          DateTime      @default(now()) @db.Timestamptz
+
+  fulfilledRequests CycleClipRequest[]
 
   @@index([organizationId])
+  @@index([requestedByCycleId])
 }
 
 model CycleClipRequest {
-  id               String       @id @default(cuid())
-  cycleId          String
-  cycle            ContentCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
-  slotId           String
-  description      String
-  targetSeconds    Int
+  id                String       @id @default(cuid())
+  cycleId           String
+  cycle             ContentCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  slotId            String
+  description       String
+  targetSeconds     Int
   fulfilledByClipId String?
-  updatedAt        DateTime @updatedAt @db.Timestamptz
-  createdAt        DateTime @default(now()) @db.Timestamptz
+  fulfilledByClip   ContentClip? @relation(fields: [fulfilledByClipId], references: [id], onDelete: SetNull)
+  updatedAt         DateTime     @updatedAt @db.Timestamptz
+  createdAt         DateTime     @default(now()) @db.Timestamptz
 
   @@index([cycleId])
+  @@index([fulfilledByClipId])
 }
 
 model ContentPreferences {
@@ -1081,19 +1088,20 @@ model ContentPreferences {
 }
 
 model ContentDecision {
-  id             String        @id @default(cuid())
-  organizationId String
-  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  cycleId        String?
-  cycle          ContentCycle? @relation(fields: [cycleId], references: [id], onDelete: SetNull)
+  id              String        @id @default(cuid())
+  organizationId  String
+  organization    Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  cycleId         String?
+  cycle           ContentCycle? @relation(fields: [cycleId], references: [id], onDelete: SetNull)
   // [{"angle": "...", "score": 0-10, "reason": "..."}]
-  candidates     Json?
-  chosenAngle    String?       @db.Text
-  templateId     String?
-  rejectionReason String?      @db.Text
-  createdAt      DateTime      @default(now()) @db.Timestamptz
+  candidates      Json?
+  chosenAngle     String?       @db.Text
+  templateId      String?
+  rejectionReason String?       @db.Text
+  createdAt       DateTime      @default(now()) @db.Timestamptz
 
   @@index([organizationId])
+  @@index([cycleId])
 }
 
 model MusicTrack {
@@ -1103,20 +1111,22 @@ model MusicTrack {
   moodTags   String[] @default([])
   licenseRef String?
   active     Boolean  @default(true)
+  updatedAt  DateTime @updatedAt @db.Timestamptz
   createdAt  DateTime @default(now()) @db.Timestamptz
 
   cycles ContentCycle[]
 }
 
 model LocalEvent {
-  id        String   @id @default(cuid())
+  id        String    @id @default(cuid())
   region    String
   name      String
   kind      String
-  startsAt  DateTime @db.Timestamptz
+  startsAt  DateTime  @db.Timestamptz
   endsAt    DateTime? @db.Timestamptz
   notes     String?
-  createdAt DateTime @default(now()) @db.Timestamptz
+  updatedAt DateTime  @updatedAt @db.Timestamptz
+  createdAt DateTime  @default(now()) @db.Timestamptz
 
   @@index([region, startsAt])
 }
