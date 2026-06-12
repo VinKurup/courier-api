@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   NotFoundException,
   Param,
@@ -87,5 +88,44 @@ export class ContentAdminController {
     const cycle = await this.prisma.contentCycle.findUnique({ where: { id } });
     if (!cycle) throw new NotFoundException();
     return cycle;
+  }
+
+  @Post('local-events')
+  async createLocalEvent(
+    @Body() body: { region: string; name: string; kind: string; startsAt: string; endsAt?: string; notes?: string },
+  ) {
+    if (!body.region?.trim() || !body.name?.trim() || !body.kind?.trim()) {
+      throw new BadRequestException('region, name, and kind are required');
+    }
+    const startsAt = new Date(body.startsAt);
+    if (Number.isNaN(startsAt.getTime())) throw new BadRequestException('Invalid startsAt');
+    return this.prisma.localEvent.create({
+      data: {
+        region: body.region.trim().toLowerCase(),
+        name: body.name.trim(),
+        kind: body.kind.trim(),
+        startsAt,
+        endsAt: body.endsAt ? new Date(body.endsAt) : null,
+        notes: body.notes ?? null,
+      },
+    });
+  }
+
+  @Get('local-events')
+  async listLocalEvents(@Query('region') region?: string) {
+    return this.prisma.localEvent.findMany({
+      where: {
+        startsAt: { gte: new Date() },
+        ...(region ? { region: { in: [region.trim().toLowerCase(), 'global'] } } : {}),
+      },
+      orderBy: { startsAt: 'asc' },
+      take: 100,
+    });
+  }
+
+  @Delete('local-events/:id')
+  async deleteLocalEvent(@Param('id') id: string) {
+    await this.prisma.localEvent.delete({ where: { id } });
+    return { deleted: true };
   }
 }

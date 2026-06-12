@@ -9,6 +9,7 @@ function makePrismaMock() {
   return {
     contentCycle: { create: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
     contentClip: { createManyAndReturn: vi.fn() },
+    localEvent: { create: vi.fn(), findMany: vi.fn(), delete: vi.fn() },
   };
 }
 
@@ -71,5 +72,23 @@ describe('ContentAdminController', () => {
     prisma.contentCycle.findUnique.mockResolvedValue({ id: 'cyc_1', status: 'SLOTS_FILLED' });
     await controller.submitRender('cyc_1');
     expect(queue.add).toHaveBeenCalledWith('render-submit', { cycleId: 'cyc_1' });
+  });
+
+  it('creates a local event with normalized lowercase region', async () => {
+    prisma.localEvent.create.mockResolvedValue({ id: 'ev_1' });
+    await controller.createLocalEvent({ region: 'Edmonton', name: 'Oilers home game', kind: 'sports', startsAt: '2026-06-20T19:00:00-06:00' });
+    expect(prisma.localEvent.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ region: 'edmonton', name: 'Oilers home game' }) }),
+    );
+  });
+
+  it('lists upcoming events for a region plus global', async () => {
+    prisma.localEvent.findMany.mockResolvedValue([]);
+    await controller.listLocalEvents('Edmonton');
+    expect(prisma.localEvent.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ region: { in: ['edmonton', 'global'] }, startsAt: { gte: expect.any(Date) } }),
+      }),
+    );
   });
 });
