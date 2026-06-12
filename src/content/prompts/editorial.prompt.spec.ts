@@ -29,4 +29,14 @@ describe('buildEditorialSystemPrompt', () => {
     const p = buildEditorialSystemPrompt({ ...ARGS, capExceeded: true });
     expect(p).toContain('must NOT request new footage');
   });
+
+  it('always carries the platform third-party IP rule, even with no owner prefs set', () => {
+    const p = buildEditorialSystemPrompt({
+      ...ARGS,
+      preferences: { noStaffFaces: false, noAlcohol: false, noPrices: false, neverPost: null, toneNotes: null },
+    });
+    expect(p).toContain('third-party logos');
+    expect(p).toContain('broadcast/TV screens');
+    expect(p).toContain('naming the event in text is fine');
+  });
 });

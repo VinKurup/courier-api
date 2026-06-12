@@ -33,6 +33,10 @@ function templateCatalog(): string {
 
 export function buildEditorialSystemPrompt(args: EditorialPromptArgs): string {
   const neverPostRules = [
+    // Platform rule, always on: third-party IP. Referencing an event by name in
+    // text is fine (nominative use); team logos, branded imagery, or a broadcast
+    // screen as the SUBJECT of a shot is not ours to use.
+    'never request or feature third-party logos, branded imagery, or broadcast/TV screens as the subject of a shot — for event posts the visual language is room energy, jerseys in the crowd, and the food; naming the event in text is fine',
     args.preferences.noStaffFaces ? 'never show staff faces' : null,
     args.preferences.noAlcohol ? 'never show alcohol' : null,
     args.preferences.noPrices ? 'never mention prices' : null,
