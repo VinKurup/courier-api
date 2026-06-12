@@ -107,7 +107,7 @@ export class ContentEditorialService {
     const apiKey = process.env.OPENROUTER_API_KEY;
     if (!apiKey) return { ok: false, reason: 'OPENROUTER_API_KEY not configured' };
 
-    const [restaurant, org, menuItems, coupons, prefs, recentCycles, library] = await Promise.all([
+    const [restaurant, org, menuItems, coupons, prefs, recentCycles, library, operatingHours] = await Promise.all([
       this.prisma.restaurant.findFirst({
         where: { organizationId },
         select: { name: true, city: true },
@@ -136,6 +136,14 @@ export class ContentEditorialService {
         select: { id: true, tags: true, durationSeconds: true, timesUsed: true },
         orderBy: { createdAt: 'desc' },
         take: 100,
+      }),
+      // Hours: so the agent can't anchor to an event the restaurant is closed
+      // for (evening game vs. a breakfast spot). Scoped via relation — pilot
+      // orgs have one restaurant, same assumption as the rest of this bundle.
+      this.prisma.operatingHour.findMany({
+        where: { restaurant: { organizationId } },
+        orderBy: { dayOfWeek: 'asc' },
+        select: { dayOfWeek: true, openTime: true, closeTime: true },
       }),
     ]);
     if (!restaurant) return { ok: false, reason: 'No restaurant for org' };
@@ -172,6 +180,11 @@ export class ContentEditorialService {
       })),
       libraryClips: library,
       localEvents: localEvents.map((e) => ({ name: e.name, kind: e.kind, startsAt: e.startsAt.toISOString() })),
+      operatingHours: operatingHours.map((h) => ({
+        dayOfWeek: h.dayOfWeek as string,
+        openTime: h.openTime,
+        closeTime: h.closeTime,
+      })),
       capExceeded: opts.capExceeded,
     });
 

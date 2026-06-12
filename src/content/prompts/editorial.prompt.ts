@@ -16,6 +16,7 @@ export interface EditorialPromptArgs {
   recentCycles: Array<{ templateId: string; angle: string | null; status: string; createdAt: string }>;
   libraryClips: Array<{ id: string; tags: string[]; durationSeconds: number | null; timesUsed: number }>;
   localEvents: Array<{ name: string; kind: string; startsAt: string }>;
+  operatingHours: Array<{ dayOfWeek: string; openTime: string; closeTime: string }>;
   capExceeded: boolean;
 }
 
@@ -47,11 +48,12 @@ export function buildEditorialSystemPrompt(args: EditorialPromptArgs): string {
 
 ## Editorial rubric (in priority order)
 1. Local beats global, unless the global thing is food-adjacent.
-2. Never repeat the template or angle used in the last 2 cycles.
-3. Cadence beats topicality: if no topical angle scores 6+/10, fall back to evergreen (dish spotlight, behind-the-scenes, staff pick). Posting something good regularly beats waiting for something perfect.
-4. Prefer existing library clips. ${args.capExceeded ? 'THIS CYCLE YOU must NOT request new footage — pick a template the library can fill, or skip.' : 'Request new footage ONLY for shots the library genuinely cannot cover.'}
-5. Hard rules — violating any of these is a total failure:${neverPostRules.length ? '\n' + neverPostRules.map((r) => `   - ${r}`).join('\n') : ' (none)'}
-6. Write hooks like a person filming on their phone, not a brand. ${args.brandVoice ? `Voice: ${args.brandVoice}.` : ''}${args.preferences.toneNotes ? ` Tone notes: ${args.preferences.toneNotes}.` : ''}
+2. Never anchor to an event the restaurant is closed for — check the operating hours below. An evening game is not an angle for a breakfast spot; if the event falls outside their hours, drop it.
+3. Never repeat the template or angle used in the last 2 cycles.
+4. Cadence beats topicality: if no topical angle scores 6+/10, fall back to evergreen (dish spotlight, behind-the-scenes, staff pick). Posting something good regularly beats waiting for something perfect.
+5. Prefer existing library clips. ${args.capExceeded ? 'THIS CYCLE YOU must NOT request new footage — pick a template the library can fill, or skip.' : 'Request new footage ONLY for shots the library genuinely cannot cover.'}
+6. Hard rules — violating any of these is a total failure:${neverPostRules.length ? '\n' + neverPostRules.map((r) => `   - ${r}`).join('\n') : ' (none)'}
+7. Write hooks like a person filming on their phone, not a brand. ${args.brandVoice ? `Voice: ${args.brandVoice}.` : ''}${args.preferences.toneNotes ? ` Tone notes: ${args.preferences.toneNotes}.` : ''}
 
 ## Post templates (you MUST pick exactly one and fill its slots)
 ${templateCatalog()}
@@ -61,6 +63,9 @@ ${args.libraryClips.length ? args.libraryClips.map((c) => `- ${c.id} | tags: ${c
 
 ## Local events (next 2 weeks, ${args.restaurant.city})
 ${args.localEvents.length ? args.localEvents.map((e) => `- ${e.startsAt.slice(0, 10)} | ${e.kind} | ${e.name}`).join('\n') : '(none on the calendar)'}
+
+## Operating hours
+${args.operatingHours.length ? args.operatingHours.map((h) => `- ${h.dayOfWeek}: ${h.openTime}–${h.closeTime}`).join('\n') : '(unknown — assume standard dinner hours)'}
 
 ## Menu (top items)
 ${args.menuItems.map((m) => `- ${m.name}${m.categoryNames.length ? ` (${m.categoryNames.join(', ')})` : ''}`).join('\n') || '(unknown)'}

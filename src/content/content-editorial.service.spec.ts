@@ -88,6 +88,7 @@ function makePrismaMock() {
     contentCycle: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn(), count: vi.fn().mockResolvedValue(0) },
     contentClip: { findMany: vi.fn() },
     localEvent: { findMany: vi.fn().mockResolvedValue([]) },
+    operatingHour: { findMany: vi.fn().mockResolvedValue([]) },
     musicTrack: { findFirst: vi.fn().mockResolvedValue(null) },
     cycleClipRequest: { createMany: vi.fn() },
     contentDecision: { create: vi.fn() },
