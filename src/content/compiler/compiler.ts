@@ -1,0 +1,130 @@
+import { ContentTemplate } from '../templates/types';
+import { ShotstackClip, ShotstackEdit } from './shotstack-types';
+
+export class CompileError extends Error {}
+
+export interface CompileInput {
+  template: ContentTemplate;
+  clips: Array<{ slotId: string; src: string; durationSeconds: number }>;
+  textParams: Record<string, string>;
+  brand: { primaryColor: string; logoUrl?: string | null };
+  music?: { src: string } | null;
+  webhookUrl?: string | null;
+}
+
+const OUT_WIDTH = 1080;
+const OUT_HEIGHT = 1920;
+const FONT_FAMILY = 'Montserrat ExtraBold';
+
+/**
+ * Deterministically compile a filled template into a Shotstack edit.
+ * Throws CompileError on any invariant violation — invalid renders are
+ * unrepresentable by construction; nothing reaches Shotstack unchecked.
+ */
+export function compileEdit(input: CompileInput): ShotstackEdit {
+  const { template, brand } = input;
+  const bySlot = new Map(input.clips.map((c) => [c.slotId, c]));
+
+  // 1. Clip track: sequential, clamped to slot bounds, cover-cropped to 9:16.
+  const videoClips: ShotstackClip[] = [];
+  let cursor = 0;
+  for (const slot of template.clipSlots) {
+    const clip = bySlot.get(slot.id);
+    if (!clip) {
+      if (slot.required) {
+        throw new CompileError(`Missing required clip slot "${slot.id}" in template "${template.id}"`);
+      }
+      continue;
+    }
+    if (clip.durationSeconds < slot.minSeconds) {
+      throw new CompileError(
+        `Clip for slot "${slot.id}" is ${clip.durationSeconds}s; slot minimum is ${slot.minSeconds}s`,
+      );
+    }
+    const length = Math.min(clip.durationSeconds, slot.maxSeconds);
+    videoClips.push({
+      asset: { type: 'video', src: clip.src, volume: input.music ? 0 : 1 },
+      start: cursor,
+      length,
+      fit: 'cover',
+      position: 'center',
+    });
+    cursor += length;
+  }
+  const totalSeconds = cursor;
+
+  // 2. Text overlays: agent supplies strings only; template owns placement.
+  const knownTextIds = new Set(template.textSlots.map((t) => t.id));
+  for (const key of Object.keys(input.textParams)) {
+    if (!knownTextIds.has(key)) {
+      throw new CompileError(`Unknown text param "${key}" for template "${template.id}"`);
+    }
+  }
+  const textClips: ShotstackClip[] = [];
+  for (const slot of template.textSlots) {
+    const text = input.textParams[slot.id];
+    if (text === undefined || text.trim() === '') {
+      throw new CompileError(`Missing text param "${slot.id}" for template "${template.id}"`);
+    }
+    if (text.length > slot.maxChars) {
+      throw new CompileError(
+        `Text param "${slot.id}" is ${text.length} chars; max is ${slot.maxChars}`,
+      );
+    }
+    // Template invariants guarantee start+length fits the min timeline; clamp
+    // defensively against the actual one anyway.
+    const length = Math.min(slot.lengthSeconds, Math.max(0.5, totalSeconds - slot.startSeconds));
+    textClips.push({
+      asset: {
+        type: 'text',
+        text,
+        font: { family: FONT_FAMILY, size: slot.fontSizePx, color: '#FFFFFF' },
+        alignment: { horizontal: 'center', vertical: 'center' },
+        background: { color: brand.primaryColor, opacity: 0.85, padding: 24, borderRadius: 12 },
+        width: 920,
+        height: 120,
+      },
+      start: slot.startSeconds,
+      length,
+      offset: { x: 0, y: yPercentToOffset(slot.yPercent) },
+    });
+  }
+
+  // 3. Logo bug, bottom-right, full duration.
+  const logoClips: ShotstackClip[] = brand.logoUrl
+    ? [
+        {
+          asset: { type: 'image', src: brand.logoUrl },
+          start: 0,
+          length: totalSeconds,
+          fit: 'contain',
+          position: 'bottomRight',
+          offset: { x: -0.04, y: 0.04 },
+          opacity: 0.9,
+        },
+      ]
+    : [];
+
+  // Track order: Shotstack composites top track over lower ones —
+  // logo over text over video; video track goes last.
+  const tracks = [
+    ...(logoClips.length ? [{ clips: logoClips }] : []),
+    ...(textClips.length ? [{ clips: textClips }] : []),
+    { clips: videoClips },
+  ];
+
+  return {
+    timeline: {
+      background: '#000000',
+      ...(input.music ? { soundtrack: { src: input.music.src, effect: 'fadeInFadeOut' as const } } : {}),
+      tracks,
+    },
+    output: { format: 'mp4', size: { width: OUT_WIDTH, height: OUT_HEIGHT } },
+    ...(input.webhookUrl ? { callback: input.webhookUrl } : {}),
+  };
+}
+
+/** Shotstack offset.y: 0 is center, +0.5 top edge, -0.5 bottom edge. */
+function yPercentToOffset(yPercent: number): number {
+  return Number((0.5 - yPercent / 100).toFixed(4));
+}
