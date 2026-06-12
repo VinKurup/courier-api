@@ -36,6 +36,7 @@ import { AnalyticsModule } from './analytics/analytics.module';
 import { StripeModule } from './stripe/stripe.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { SeoModule } from './seo/seo.module';
+import { ContentModule } from './content/content.module';
 
 @Module({
   imports: [
@@ -79,6 +80,7 @@ import { SeoModule } from './seo/seo.module';
     AnalyticsModule,
     RealtimeModule,
     SeoModule,
+    ContentModule,
   ],
   providers: [
     {

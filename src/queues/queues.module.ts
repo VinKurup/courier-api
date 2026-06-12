@@ -10,6 +10,7 @@ export const DISPATCH_QUEUE = 'dispatch';
 export const SYNC_QUEUE = 'sync-engine';
 export const NOTIFICATION_QUEUE = 'notifications';
 export const STOREFRONT_MAINTENANCE_QUEUE = 'storefront-maintenance';
+export const CONTENT_QUEUE = 'content';
 
 @Module({
   imports: [
@@ -64,6 +65,16 @@ export const STOREFRONT_MAINTENANCE_QUEUE = 'storefront-maintenance';
       },
     }),
     BullBoardModule.forFeature({ name: STOREFRONT_MAINTENANCE_QUEUE, adapter: BullMQAdapter }),
+    BullModule.registerQueue({
+      name: CONTENT_QUEUE,
+      defaultJobOptions: {
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 10_000 },
+        removeOnComplete: { count: 500 },
+        removeOnFail: { count: 500 },
+      },
+    }),
+    BullBoardModule.forFeature({ name: CONTENT_QUEUE, adapter: BullMQAdapter }),
   ],
   exports: [BullModule],
 })
