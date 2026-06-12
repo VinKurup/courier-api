@@ -6,10 +6,11 @@ import { ContentTokenService } from './content-token.service';
 import { ShotstackClient } from './shotstack.client';
 import { ContentRenderService } from './content-render.service';
 import { ContentRenderProcessor } from './content-render.processor';
+import { ContentWebhookController } from './content-webhook.controller';
 
 @Module({
   imports: [PrismaModule, StorageModule, QueuesModule],
-  controllers: [],
+  controllers: [ContentWebhookController],
   providers: [ContentTokenService, ShotstackClient, ContentRenderService, ContentRenderProcessor],
   exports: [ContentTokenService, ContentRenderService],
 })
