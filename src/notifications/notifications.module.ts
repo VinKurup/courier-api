@@ -12,6 +12,6 @@ import { ResendWebhooksController } from './resend-webhooks.controller';
   imports: [PrismaModule, QueuesModule, LoyaltyModule],
   controllers: [UnsubscribeController, ResendWebhooksController],
   providers: [ResendClient, EmailService, NotificationsProcessor],
-  exports: [EmailService],
+  exports: [EmailService, ResendClient],
 })
 export class NotificationsModule {}

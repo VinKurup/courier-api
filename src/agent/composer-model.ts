@@ -37,3 +37,16 @@ export function modelForAgentType(agentType: 'storefront' | 'promo' | 'menu'): s
       return COMPOSER_MODEL;
   }
 }
+
+/**
+ * Editorial brain for the content engine. Single-shot but judgment-dense:
+ * one call juggles anti-repetition, never-post rules, library inventory, and
+ * local relevance — and its taste is the product. Cron-triggered (latency
+ * irrelevant) at ~2 calls/week/restaurant, so the Sonnet-vs-Haiku delta is
+ * noise. Downgrade path: replay ContentDecision context bundles through a
+ * cheaper model and diff acceptance rates — an eval, not a guess.
+ */
+export const EDITORIAL_MODEL = 'anthropic/claude-sonnet-4.6';
+
+/** OpenRouter web-search plugin suffix; gives the editorial call live local color. */
+export const EDITORIAL_WEB_SEARCH_SUFFIX = ':online';
