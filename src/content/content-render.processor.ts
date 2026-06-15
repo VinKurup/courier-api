@@ -139,8 +139,11 @@ export class ContentRenderProcessor extends WorkerHost implements OnModuleInit {
       where: { organizationId: orgId },
       select: { name: true },
     });
+    // Own sender on the verified domain — distinct from the customer-facing
+    // orders mailbox. "Studio" ages into the eventual owner-facing version
+    // ("your reel is ready") better than a cold "content@".
     await this.resend.send({
-      from: `RunYourTable Content <${process.env.EMAIL_FROM_ADDRESS ?? 'content@runyourtable.com'}>`,
+      from: `RunYourTable Studio <studio@${process.env.EMAIL_FROM_DOMAIN ?? 'notifications.runyourtable.com'}>`,
       to,
       subject: `Content cycle proposed: ${restaurant?.name ?? orgId}`,
       html: `<p>A new content cycle is awaiting review.</p><p>Restaurant: <b>${restaurant?.name ?? orgId}</b><br>Cycle: <code>${cycleId}</code></p><p>Review it in the cockpit (or via GET /v1/content/admin/cycles/${cycleId}).</p>`,

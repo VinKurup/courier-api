@@ -4,11 +4,11 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { STRIPE_CLIENT } from 'src/stripe/stripe.module';
 import { BillingInterval, PlanTier, Subscription, SubscriptionStatus } from 'src/generated/prisma/client';
 
-type LookupKey = 'pilot_monthly' | 'base_monthly' | 'base_yearly' | 'pro_monthly' | 'pro_yearly';
+type LookupKey = 'pilot' | 'base_monthly' | 'base_yearly' | 'pro_monthly' | 'pro_yearly';
 
 const LOOKUP_TO_PLAN: Record<LookupKey, { planTier: PlanTier; interval: BillingInterval }> = {
   // Pilot is the Base product at a promo price ($99) — same feature tier, identified by its Stripe price.
-  pilot_monthly: { planTier: PlanTier.BASE, interval: BillingInterval.MONTH },
+  pilot: { planTier: PlanTier.BASE, interval: BillingInterval.MONTH },
   base_monthly: { planTier: PlanTier.BASE, interval: BillingInterval.MONTH },
   base_yearly: { planTier: PlanTier.BASE, interval: BillingInterval.YEAR },
   pro_monthly: { planTier: PlanTier.PRO, interval: BillingInterval.MONTH },
