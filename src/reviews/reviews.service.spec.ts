@@ -163,3 +163,55 @@ describe('ReviewsService.createReview', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 });
+
+describe('ReviewsService.listPublicForRestaurant', () => {
+  it('returns recent PUBLISHED reviews above the display floor, capped', async () => {
+    const prisma = makePrismaMock();
+    prisma.review.findMany.mockResolvedValue([
+      { id: 'r1', rating: 5, text: 'Loved it', createdAt: new Date('2026-06-22'), customer: { firstName: 'Ada' } },
+    ]);
+    const service = await build(prisma);
+
+    const rows = await service.listPublicForRestaurant('rest_1', 3, 10);
+
+    expect(prisma.review.findMany).toHaveBeenCalledWith({
+      where: { restaurantId: 'rest_1', status: ReviewStatus.PUBLISHED, rating: { gte: 3 } },
+      select: { id: true, rating: true, text: true, createdAt: true, customer: { select: { firstName: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+    });
+    expect(rows).toEqual([
+      { id: 'r1', rating: 5, text: 'Loved it', createdAt: new Date('2026-06-22'), authorFirstName: 'Ada' },
+    ]);
+  });
+});
+
+describe('ReviewsService moderation', () => {
+  it('lists PENDING_MODERATION reviews for an org', async () => {
+    const prisma = makePrismaMock();
+    prisma.review.findMany.mockResolvedValue([]);
+    const service = await build(prisma);
+
+    await service.listPendingForOrg('org_1');
+
+    expect(prisma.review.findMany).toHaveBeenCalledWith({
+      where: { organizationId: 'org_1', status: ReviewStatus.PENDING_MODERATION },
+      select: { id: true, rating: true, text: true, createdAt: true, customer: { select: { firstName: true } } },
+      orderBy: { createdAt: 'desc' },
+    });
+  });
+
+  it('setStatus scopes the update to the org (no cross-org writes)', async () => {
+    const prisma = makePrismaMock();
+    prisma.review.update.mockResolvedValue({ id: 'r1', status: ReviewStatus.HIDDEN });
+    const service = await build(prisma);
+
+    await service.setStatus('org_1', 'r1', ReviewStatus.HIDDEN);
+
+    expect(prisma.review.update).toHaveBeenCalledWith({
+      where: { id: 'r1', organizationId: 'org_1' },
+      data: { status: ReviewStatus.HIDDEN },
+      select: { id: true, status: true },
+    });
+  });
+});

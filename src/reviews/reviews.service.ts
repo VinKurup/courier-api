@@ -98,4 +98,47 @@ export class ReviewsService {
     }
     return { id: created.id, status: created.status };
   }
+
+  /**
+   * Public showcase: most-recent PUBLISHED reviews for a restaurant at or above
+   * its display-rating floor, capped at `limit`. No pagination, no aggregate —
+   * the storefront is a showcase, not a rating system.
+   */
+  async listPublicForRestaurant(
+    restaurantId: string,
+    minRating: number,
+    limit: number,
+  ): Promise<{ id: string; rating: number; text: string; createdAt: Date; authorFirstName: string }[]> {
+    const rows = await this.prisma.review.findMany({
+      where: { restaurantId, status: ReviewStatus.PUBLISHED, rating: { gte: minRating } },
+      select: { id: true, rating: true, text: true, createdAt: true, customer: { select: { firstName: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      rating: r.rating,
+      text: r.text,
+      createdAt: r.createdAt,
+      authorFirstName: r.customer.firstName,
+    }));
+  }
+
+  /** Moderation queue: reviews held for the restaurant to allow or hide. */
+  async listPendingForOrg(organizationId: string) {
+    return this.prisma.review.findMany({
+      where: { organizationId, status: ReviewStatus.PENDING_MODERATION },
+      select: { id: true, rating: true, text: true, createdAt: true, customer: { select: { firstName: true } } },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  /** Publish or hide a review. Scoped to the org so one tenant can't touch another's. */
+  async setStatus(organizationId: string, reviewId: string, status: ReviewStatus) {
+    return this.prisma.review.update({
+      where: { id: reviewId, organizationId },
+      data: { status },
+      select: { id: true, status: true },
+    });
+  }
 }
