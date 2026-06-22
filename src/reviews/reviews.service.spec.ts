@@ -9,6 +9,8 @@ function makePrismaMock() {
     customer: { findFirst: vi.fn() },
     order: { findMany: vi.fn(), findUnique: vi.fn() },
     review: { findUnique: vi.fn(), create: vi.fn(), findMany: vi.fn(), update: vi.fn() },
+    storefront: { findUnique: vi.fn() },
+    restaurant: { findFirst: vi.fn() },
   };
 }
 
@@ -183,6 +185,33 @@ describe('ReviewsService.listPublicForRestaurant', () => {
     expect(rows).toEqual([
       { id: 'r1', rating: 5, text: 'Loved it', createdAt: new Date('2026-06-22'), authorFirstName: 'Ada' },
     ]);
+  });
+});
+
+describe('ReviewsService.listPublicByHost', () => {
+  it('resolves the host then lists the showcase with the restaurant floor', async () => {
+    const prisma = makePrismaMock();
+    prisma.review.findMany.mockResolvedValue([]);
+    const service = await build(prisma);
+    vi.spyOn(service as any, 'resolveRestaurantByHost').mockResolvedValue({ restaurantId: 'rest_1', minRating: 4, organizationId: 'org_1' });
+
+    await service.listPublicByHost('joes.runyourtable.com', 10);
+
+    expect(prisma.review.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { restaurantId: 'rest_1', status: ReviewStatus.PUBLISHED, rating: { gte: 4 } },
+        take: 10,
+      }),
+    );
+  });
+
+  it('returns [] for an unknown host', async () => {
+    const prisma = makePrismaMock();
+    const service = await build(prisma);
+    vi.spyOn(service as any, 'resolveRestaurantByHost').mockResolvedValue(null);
+
+    const rows = await service.listPublicByHost('nope.example.com', 10);
+    expect(rows).toEqual([]);
   });
 });
 

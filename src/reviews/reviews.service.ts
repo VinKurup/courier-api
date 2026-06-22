@@ -6,7 +6,11 @@ import { containsProfanity } from './profanity';
 
 @Injectable()
 export class ReviewsService {
-  constructor(private prisma: PrismaService) {}
+  private readonly baseDomain: string;
+
+  constructor(private prisma: PrismaService) {
+    this.baseDomain = (process.env.STOREFRONT_BASE_DOMAIN ?? 'runyourtable.com').toLowerCase();
+  }
 
   /**
    * Orders the signed-in shopper may review at this org: received by the
@@ -122,6 +126,85 @@ export class ReviewsService {
       createdAt: r.createdAt,
       authorFirstName: r.customer.firstName,
     }));
+  }
+
+  /**
+   * Public entry point for the storefront `reviews` section. Resolves the
+   * request host to a restaurant (+ its display floor) the same way the
+   * storefront-by-host endpoint does, then returns the showcase. Unknown host
+   * → empty list (never an error — the section just renders nothing).
+   */
+  async listPublicByHost(host: string, limit: number) {
+    const resolved = await this.resolveRestaurantByHost(host);
+    if (!resolved) return [];
+    return this.listPublicForRestaurant(resolved.restaurantId, resolved.minRating, limit);
+  }
+
+  /**
+   * Mirror of StorefrontsService host resolution: lowercase + strip port, match
+   * Storefront.customDomain (www → apex fallback) else a subdomain of
+   * STOREFRONT_BASE_DOMAIN, gate on isLive, then the org's primary active
+   * restaurant. Returns the restaurant's review-display floor too. Unknown /
+   * unlive host → null. organizationId is returned for a later task to reuse.
+   */
+  private async resolveRestaurantByHost(
+    rawHost: string,
+  ): Promise<{ restaurantId: string; minRating: number; organizationId: string } | null> {
+    const host = rawHost.toLowerCase().split(':')[0];
+    if (!host) return null;
+
+    const storefront = await this.lookupStorefront(host);
+    if (!storefront || !storefront.isLive) return null;
+
+    const restaurant = await this.prisma.restaurant.findFirst({
+      where: { organizationId: storefront.organizationId, isActive: true },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, reviewDisplayMinRating: true },
+    });
+    if (!restaurant) return null;
+
+    return {
+      restaurantId: restaurant.id,
+      minRating: restaurant.reviewDisplayMinRating,
+      organizationId: storefront.organizationId,
+    };
+  }
+
+  /**
+   * Host → Storefront. Tries customDomain (www variant falls back to apex) then
+   * the subdomain of STOREFRONT_BASE_DOMAIN. Replicates StorefrontsService so
+   * the reviews showcase resolves hosts identically to GET /storefronts/by-host.
+   */
+  private async lookupStorefront(host: string) {
+    const candidates = host.startsWith('www.') ? [host, host.slice(4)] : [host];
+    for (const candidate of candidates) {
+      const match = await this.prisma.storefront.findUnique({
+        where: { customDomain: candidate },
+      });
+      if (match) return match;
+    }
+
+    const subdomain = this.extractSubdomain(host);
+    if (!subdomain) return null;
+
+    return this.prisma.storefront.findUnique({ where: { subdomain } });
+  }
+
+  /**
+   * Subdomain portion when `host` is a subdomain of the base domain or a
+   * `<sub>.localhost` dev hostname. Mirrors StorefrontsService.extractSubdomain.
+   */
+  private extractSubdomain(host: string): string | null {
+    if (host.endsWith('.localhost')) {
+      const sub = host.slice(0, -'.localhost'.length);
+      return sub || null;
+    }
+    const suffix = `.${this.baseDomain}`;
+    if (host.endsWith(suffix)) {
+      const sub = host.slice(0, -suffix.length);
+      if (sub && !sub.includes('.')) return sub;
+    }
+    return null;
   }
 
   /** Moderation queue: reviews held for the restaurant to allow or hide. */
