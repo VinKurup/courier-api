@@ -1,4 +1,5 @@
 import {
+  heroImageFromSections,
   injectSeoHead,
   renderRobotsTxt,
   renderSeoHead,
@@ -116,6 +117,52 @@ describe('renderSeoHead', () => {
     expect(html).toContain('<meta name="twitter:card" content="summary"');
   });
 
+  it('preloads the hero image on the home route', () => {
+    const html = renderSeoHead({
+      payload: samplePayload(),
+      route: 'home',
+      canonicalUrl: 'https://joes.runyourtable.com/',
+    });
+    expect(html).toContain(
+      '<link rel="preload" as="image" href="https://cdn.example.com/hero.jpg" fetchpriority="high" />',
+    );
+  });
+
+  it('does not emit a hero preload on non-home routes', () => {
+    const html = renderSeoHead({
+      payload: samplePayload(),
+      route: 'menu',
+      canonicalUrl: 'https://joes.runyourtable.com/menu',
+    });
+    expect(html).not.toContain('rel="preload" as="image"');
+  });
+
+  it('omits the hero preload when there is no hero image', () => {
+    const payload = samplePayload();
+    payload.storefront.theme = {};
+    const html = renderSeoHead({
+      payload,
+      route: 'home',
+      canonicalUrl: 'https://joes.runyourtable.com/',
+    });
+    expect(html).not.toContain('rel="preload" as="image"');
+  });
+
+  it('prefers a section-sourced hero over theme.heroImageUrl for preload + og:image', () => {
+    const payload = samplePayload();
+    payload.storefront.heroImageUrl = 'https://cdn.example.com/section-hero.webp';
+    const html = renderSeoHead({
+      payload,
+      route: 'home',
+      canonicalUrl: 'https://joes.runyourtable.com/',
+    });
+    expect(html).toContain(
+      '<link rel="preload" as="image" href="https://cdn.example.com/section-hero.webp" fetchpriority="high" />',
+    );
+    expect(html).toContain('<meta property="og:image" content="https://cdn.example.com/section-hero.webp"');
+    expect(html).toContain('<meta name="twitter:card" content="summary_large_image"');
+  });
+
   it('escapes </script> sequences inside JSON-LD to prevent breakout', () => {
     const payload = samplePayload();
     payload.restaurant.name = 'Bad </script><script>alert(1)</script>';
@@ -126,6 +173,48 @@ describe('renderSeoHead', () => {
     });
     expect(html).not.toContain('</script><script>alert(1)');
     expect(html).toContain('\\u003c/script\\u003e');
+  });
+});
+
+describe('heroImageFromSections', () => {
+  it('returns the backgroundImage of the first hero section', () => {
+    const sections = [
+      { type: 'hero', props: { backgroundImage: 'https://cdn.example.com/a.webp' } },
+      { type: 'about', props: { image: 'https://cdn.example.com/b.webp' } },
+    ];
+    expect(heroImageFromSections(sections)).toBe('https://cdn.example.com/a.webp');
+  });
+
+  it('reads the image prop for split_hero and full_bleed_banner', () => {
+    expect(
+      heroImageFromSections([{ type: 'split_hero', props: { image: 'https://cdn.example.com/s.webp' } }]),
+    ).toBe('https://cdn.example.com/s.webp');
+    expect(
+      heroImageFromSections([{ type: 'full_bleed_banner', props: { image: 'https://cdn.example.com/f.webp' } }]),
+    ).toBe('https://cdn.example.com/f.webp');
+  });
+
+  it('skips hero-type sections without an image and falls through to the next', () => {
+    const sections = [
+      { type: 'hero', props: {} },
+      { type: 'full_bleed_banner', props: { image: 'https://cdn.example.com/banner.webp' } },
+    ];
+    expect(heroImageFromSections(sections)).toBe('https://cdn.example.com/banner.webp');
+  });
+
+  it('ignores non-hero section types', () => {
+    const sections = [
+      { type: 'about', props: { image: 'https://cdn.example.com/about.webp' } },
+      { type: 'menu', props: {} },
+    ];
+    expect(heroImageFromSections(sections)).toBeNull();
+  });
+
+  it('returns null for missing, non-array, or malformed input', () => {
+    expect(heroImageFromSections(null)).toBeNull();
+    expect(heroImageFromSections(undefined)).toBeNull();
+    expect(heroImageFromSections('nope')).toBeNull();
+    expect(heroImageFromSections([null, 42, { type: 'hero' }])).toBeNull();
   });
 });
 

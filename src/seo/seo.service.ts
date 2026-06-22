@@ -4,6 +4,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { StorefrontsService } from 'src/storefronts/storefronts.service';
 import {
+  heroImageFromSections,
   injectSeoHead,
   renderRobotsTxt,
   renderSeoHead,
@@ -118,6 +119,7 @@ export class SeoService {
         seoDescription: result.storefront.seoDescription ?? null,
         faviconUrl: result.storefront.faviconUrl ?? null,
         theme: result.storefront.theme,
+        heroImageUrl: heroImageFromSections(result.storefront.sections),
       },
       restaurant: {
         name: result.restaurant.name,

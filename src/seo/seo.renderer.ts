@@ -29,6 +29,10 @@ export interface SeoStorefront {
   seoDescription: string | null;
   faviconUrl: string | null;
   theme: unknown;
+  // Resolved hero image for the home page, sourced from the first hero/banner
+  // section (see heroImageFromSections). Drives the LCP preload + og:image.
+  // Null when no hero section has an image; the renderer falls back to theme.
+  heroImageUrl?: string | null;
 }
 
 export interface SeoMenuItem {
@@ -99,11 +103,39 @@ function escapeJsonLd(json: string): string {
   return json.replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
 }
 
-function heroImageUrl(theme: unknown): string | null {
+function heroImageFromTheme(theme: unknown): string | null {
   if (!theme || typeof theme !== 'object') return null;
   const t = theme as Record<string, unknown>;
   const hero = t.heroImageUrl;
   return typeof hero === 'string' && hero.length > 0 ? hero : null;
+}
+
+// Section type → the prop key that holds its above-the-fold image. The page's
+// LCP element is the first of these to appear, so we scan top-down and take
+// the first match. Mirrors storefront-web's SectionRenderer mapping.
+const HERO_IMAGE_PROP_BY_TYPE: Record<string, string> = {
+  hero: 'backgroundImage',
+  split_hero: 'image',
+  full_bleed_banner: 'image',
+};
+
+/**
+ * Pull the hero image URL out of a storefront's sections array — the first
+ * hero/banner section that actually has an image. Returns null if there's no
+ * such section (caller falls back to theme.heroImageUrl). Tolerant of the
+ * loosely-typed JSON shape: anything unexpected is skipped, not thrown.
+ */
+export function heroImageFromSections(sections: unknown): string | null {
+  if (!Array.isArray(sections)) return null;
+  for (const section of sections) {
+    if (!section || typeof section !== 'object') continue;
+    const { type, props } = section as { type?: unknown; props?: unknown };
+    const key = typeof type === 'string' ? HERO_IMAGE_PROP_BY_TYPE[type] : undefined;
+    if (!key || !props || typeof props !== 'object') continue;
+    const url = (props as Record<string, unknown>)[key];
+    if (typeof url === 'string' && url.length > 0) return url;
+  }
+  return null;
 }
 
 /**
@@ -127,9 +159,8 @@ function openingHoursSpec(hours: SeoOperatingHour[]): unknown[] {
   }));
 }
 
-function restaurantSchema(payload: SeoPayload, canonicalUrl: string): Record<string, unknown> {
-  const { restaurant, storefront, operatingHours } = payload;
-  const image = heroImageUrl(storefront.theme);
+function restaurantSchema(payload: SeoPayload, canonicalUrl: string, image: string | null): Record<string, unknown> {
+  const { restaurant, operatingHours } = payload;
   const streetAddress = restaurant.address2 ? `${restaurant.address}, ${restaurant.address2}` : restaurant.address;
   const schema: Record<string, unknown> = {
     '@context': 'https://schema.org',
@@ -226,7 +257,7 @@ export function renderSeoHead({ payload, route, canonicalUrl }: RenderHeadInput)
     route === 'menu' ? `Order Online — ${title}` : route === 'book' ? `Reserve a Table — ${title}` : title;
   const description =
     storefront.seoDescription ?? `Order from ${restaurant.name} in ${restaurant.city}, ${restaurant.province}.`;
-  const image = heroImageUrl(storefront.theme);
+  const image = storefront.heroImageUrl ?? heroImageFromTheme(storefront.theme);
   const favicon = storefront.faviconUrl;
 
   const lines: string[] = [
@@ -235,6 +266,14 @@ export function renderSeoHead({ payload, route, canonicalUrl }: RenderHeadInput)
     `<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />`,
   ];
   if (favicon) lines.push(`<link rel="icon" href="${escapeHtml(favicon)}" />`);
+
+  // Preload the home hero so the browser starts fetching it during HTML parse,
+  // in parallel with the JS bundle + the by-host API call — instead of only
+  // after React boots and renders the <img>. This is the LCP lever for the SPA.
+  // Home only: other routes don't lead with this image.
+  if (route === 'home' && image) {
+    lines.push(`<link rel="preload" as="image" href="${escapeHtml(image)}" fetchpriority="high" />`);
+  }
 
   lines.push(
     `<meta property="og:type" content="restaurant.restaurant" />`,
@@ -253,7 +292,7 @@ export function renderSeoHead({ payload, route, canonicalUrl }: RenderHeadInput)
   if (image) lines.push(`<meta name="twitter:image" content="${escapeHtml(image)}" />`);
 
   const schemas: unknown[] = [
-    restaurantSchema(payload, canonicalUrl),
+    restaurantSchema(payload, canonicalUrl, image),
     breadcrumbSchema(canonicalUrl, route, restaurant.name),
   ];
   if (route === 'menu' && menu.length > 0) {
