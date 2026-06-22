@@ -54,6 +54,7 @@ model Organization {
   contentClips       ContentClip[]
   contentPreferences ContentPreferences?
   contentDecisions   ContentDecision[]
+  reviews            Review[]
 }
 
 // ─── Billing / Subscriptions ────────────────────────────────────────────────
@@ -218,6 +219,10 @@ model Restaurant {
   reservationWindowMinutes Int     @default(30)
   defaultTurnTimeMinutes   Int     @default(90)
 
+  // Public storefront shows only reviews with rating >= this floor. Default 1
+  // = show all. Lets a restaurant proudly show everything or curate to top stars.
+  reviewDisplayMinRating Int @default(1)
+
   updatedAt DateTime @updatedAt @db.Timestamptz
   createdAt DateTime @default(now()) @db.Timestamptz
 
@@ -227,6 +232,7 @@ model Restaurant {
   operatingExceptions OperatingException[]
   reservations        Reservation[]
   reservationBuckets  ReservationBucket[]
+  reviews             Review[]
 
   @@unique([organizationId, slug])
   @@index([organizationId])
@@ -381,6 +387,12 @@ enum OrderStatus {
   REFUNDED
 }
 
+enum ReviewStatus {
+  PUBLISHED
+  PENDING_MODERATION
+  HIDDEN
+}
+
 enum PaymentMethod {
   ONLINE
   IN_STORE
@@ -464,6 +476,7 @@ model Order {
   events              OrderEvent[]
   couponUsages        CouponUsage[]
   loyaltyTransactions LoyaltyTransaction[]
+  review              Review?
 
   @@unique([restaurantId, orderNumber])
   @@index([restaurantId])
@@ -560,6 +573,7 @@ model Customer {
   loyaltyTransactions  LoyaltyTransaction[]
   reservations         Reservation[]
   newsletterRecipients NewsletterRecipient[]
+  reviews              Review[]
 
   @@unique([organizationId, email])
   @@unique([organizationId, phone])
@@ -802,6 +816,29 @@ model CouponUsage {
 
   @@index([couponId])
   @@index([orderId])
+}
+
+model Review {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  restaurantId   String
+  restaurant     Restaurant   @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  customerId     String
+  customer       Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  orderId        String       @unique
+  order          Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  rating Int
+  text   String       @db.Text
+  status ReviewStatus @default(PUBLISHED)
+
+  createdAt DateTime @default(now()) @db.Timestamptz
+  updatedAt DateTime @updatedAt @db.Timestamptz
+
+  @@index([restaurantId, status, createdAt])
+  @@index([organizationId])
+  @@index([customerId])
 }
 
 // ─── Loyalty ────────────────────────────────────────────────────────────────
