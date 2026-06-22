@@ -33,4 +33,59 @@ export class ReviewsService {
       .filter((o) => o.review == null && wasReceivedByCustomer(o.type, o.status))
       .map((o) => ({ orderId: o.id, orderNumber: o.orderNumber }));
   }
+
+  /**
+   * Write a verified-purchase review. The order must belong to the signed-in
+   * shopper's customer record at this org, be received, and not already have a
+   * review. A profanity hit holds the review for moderation; otherwise it
+   * publishes immediately.
+   */
+  async createReview(
+    shopperId: string,
+    organizationId: string,
+    dto: { orderId: string; rating: number; text: string },
+  ): Promise<{ id: string; status: ReviewStatus }> {
+    const customer = await this.prisma.customer.findFirst({
+      where: { accountId: shopperId, organizationId },
+      select: { id: true },
+    });
+    if (!customer) {
+      throw new NotFoundException('No customer record for this shopper at this restaurant');
+    }
+
+    const order = await this.prisma.order.findUnique({
+      where: { id: dto.orderId },
+      select: { id: true, type: true, status: true, restaurantId: true, customerId: true },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.customerId !== customer.id) {
+      throw new ForbiddenException('You can only review your own orders');
+    }
+    if (!wasReceivedByCustomer(order.type, order.status)) {
+      throw new BadRequestException('You can review an order after you have received it');
+    }
+
+    const existing = await this.prisma.review.findUnique({
+      where: { orderId: dto.orderId },
+      select: { id: true },
+    });
+    if (existing) throw new ConflictException('This order already has a review');
+
+    const status = containsProfanity(dto.text)
+      ? ReviewStatus.PENDING_MODERATION
+      : ReviewStatus.PUBLISHED;
+
+    const created = await this.prisma.review.create({
+      data: {
+        organizationId,
+        restaurantId: order.restaurantId,
+        customerId: customer.id,
+        orderId: order.id,
+        rating: dto.rating,
+        text: dto.text,
+        status,
+      },
+    });
+    return { id: created.id, status: created.status };
+  }
 }

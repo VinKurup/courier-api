@@ -1,5 +1,6 @@
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { OrderStatus, OrderType } from '../generated/prisma/client';
+import { OrderStatus, OrderType, ReviewStatus } from '../generated/prisma/client';
 import { ReviewsService } from './reviews.service';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -48,5 +49,105 @@ describe('ReviewsService.getEligibleOrders', () => {
     // o1 included (pickup received), o2 excluded (delivery not received by customer),
     // o3 excluded (already reviewed).
     expect(rows).toEqual([{ orderId: 'o1', orderNumber: 11 }]);
+  });
+});
+
+describe('ReviewsService.createReview', () => {
+  const baseOrder = {
+    id: 'o1',
+    orderNumber: 11,
+    type: OrderType.PICKUP,
+    status: OrderStatus.PICKED_UP,
+    restaurantId: 'rest_1',
+    customerId: 'cust_1',
+  };
+
+  function prismaWithCustomerAndOrder() {
+    const prisma = makePrismaMock();
+    prisma.customer.findFirst.mockResolvedValue({ id: 'cust_1' });
+    prisma.order.findUnique.mockResolvedValue(baseOrder);
+    prisma.review.findUnique.mockResolvedValue(null);
+    prisma.review.create.mockImplementation(({ data }: any) => Promise.resolve({ id: 'rev_1', ...data }));
+    return prisma;
+  }
+
+  it('publishes a clean review and scopes it to the order/customer/org', async () => {
+    const prisma = prismaWithCustomerAndOrder();
+    const service = await build(prisma);
+
+    const result = await service.createReview('shopper_1', 'org_1', {
+      orderId: 'o1',
+      rating: 5,
+      text: 'Great food',
+    });
+
+    expect(prisma.review.create).toHaveBeenCalledWith({
+      data: {
+        organizationId: 'org_1',
+        restaurantId: 'rest_1',
+        customerId: 'cust_1',
+        orderId: 'o1',
+        rating: 5,
+        text: 'Great food',
+        status: ReviewStatus.PUBLISHED,
+      },
+    });
+    expect(result.status).toBe(ReviewStatus.PUBLISHED);
+  });
+
+  it('holds a profane review for moderation', async () => {
+    const prisma = prismaWithCustomerAndOrder();
+    const service = await build(prisma);
+
+    const result = await service.createReview('shopper_1', 'org_1', {
+      orderId: 'o1',
+      rating: 1,
+      text: 'this was shit',
+    });
+
+    expect(result.status).toBe(ReviewStatus.PENDING_MODERATION);
+    expect(prisma.review.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: ReviewStatus.PENDING_MODERATION }) }),
+    );
+  });
+
+  it('rejects when the order is not the customer’s', async () => {
+    const prisma = prismaWithCustomerAndOrder();
+    prisma.order.findUnique.mockResolvedValue({ ...baseOrder, customerId: 'someone_else' });
+    const service = await build(prisma);
+
+    await expect(
+      service.createReview('shopper_1', 'org_1', { orderId: 'o1', rating: 5, text: 'ok' }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('rejects when the order has not been received yet', async () => {
+    const prisma = prismaWithCustomerAndOrder();
+    prisma.order.findUnique.mockResolvedValue({ ...baseOrder, type: OrderType.DELIVERY, status: OrderStatus.PICKED_UP });
+    const service = await build(prisma);
+
+    await expect(
+      service.createReview('shopper_1', 'org_1', { orderId: 'o1', rating: 5, text: 'ok' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects a second review for the same order', async () => {
+    const prisma = prismaWithCustomerAndOrder();
+    prisma.review.findUnique.mockResolvedValue({ id: 'existing' });
+    const service = await build(prisma);
+
+    await expect(
+      service.createReview('shopper_1', 'org_1', { orderId: 'o1', rating: 5, text: 'ok' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('rejects when the shopper has no Customer row at this org', async () => {
+    const prisma = prismaWithCustomerAndOrder();
+    prisma.customer.findFirst.mockResolvedValue(null);
+    const service = await build(prisma);
+
+    await expect(
+      service.createReview('shopper_1', 'org_1', { orderId: 'o1', rating: 5, text: 'ok' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 });
