@@ -75,17 +75,27 @@ export class ReviewsService {
       ? ReviewStatus.PENDING_MODERATION
       : ReviewStatus.PUBLISHED;
 
-    const created = await this.prisma.review.create({
-      data: {
-        organizationId,
-        restaurantId: order.restaurantId,
-        customerId: customer.id,
-        orderId: order.id,
-        rating: dto.rating,
-        text: dto.text,
-        status,
-      },
-    });
+    let created;
+    try {
+      created = await this.prisma.review.create({
+        data: {
+          organizationId,
+          restaurantId: order.restaurantId,
+          customerId: customer.id,
+          orderId: order.id,
+          rating: dto.rating,
+          text: dto.text,
+          status,
+        },
+      });
+    } catch (err) {
+      // Concurrent double-submit: the pre-check passed but the unique orderId
+      // constraint caught the duplicate. Same outcome as the pre-check path.
+      if ((err as { code?: string }).code === 'P2002') {
+        throw new ConflictException('This order already has a review');
+      }
+      throw err;
+    }
     return { id: created.id, status: created.status };
   }
 }

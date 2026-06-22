@@ -150,4 +150,16 @@ describe('ReviewsService.createReview', () => {
       service.createReview('shopper_1', 'org_1', { orderId: 'o1', rating: 5, text: 'ok' }),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
+
+  it('maps a unique-constraint race (P2002) on create to ConflictException', async () => {
+    const prisma = prismaWithCustomerAndOrder();
+    // Pre-check passes (no existing review), but the insert loses the race.
+    const p2002 = Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+    prisma.review.create.mockRejectedValue(p2002);
+    const service = await build(prisma);
+
+    await expect(
+      service.createReview('shopper_1', 'org_1', { orderId: 'o1', rating: 5, text: 'ok' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
 });
