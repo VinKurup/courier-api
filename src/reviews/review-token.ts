@@ -5,6 +5,9 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
  * `orderId.expiresAt`, HMAC-SHA256 signed. It is a PRE-FILL HINT ONLY — never a
  * credential. Verification yields an orderId to pre-select; ownership is always
  * re-checked at submit time against the signed-in customer.
+ *
+ * Unit contract: `now` is epoch milliseconds (Date.now()); `ttlSeconds` is
+ * seconds; expiry is stored as epoch ms (now + ttlSeconds * 1000).
  */
 function b64url(buf: Buffer): string {
   return buf.toString('base64url');
@@ -15,7 +18,7 @@ export function signOrderToken(
   secret: string,
   opts: { now: number; ttlSeconds: number },
 ): string {
-  const expiresAt = opts.now + opts.ttlSeconds;
+  const expiresAt = opts.now + opts.ttlSeconds * 1000;
   const payload = `${orderId}.${expiresAt}`;
   const sig = b64url(createHmac('sha256', secret).update(payload).digest());
   return `${b64url(Buffer.from(payload))}.${sig}`;
