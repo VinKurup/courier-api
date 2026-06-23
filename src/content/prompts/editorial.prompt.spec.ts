@@ -26,6 +26,14 @@ describe('buildEditorialSystemPrompt', () => {
     expect(p).toContain('Cadence beats topicality');
   });
 
+  it('frames topical relevance generally — watchable events, not a hardcoded one', () => {
+    const p = buildEditorialSystemPrompt(ARGS);
+    // The rule must generalize (gather-worthy events) and must NOT name a specific event.
+    expect(p).toContain('gather');
+    expect(p).toContain('whether THIS restaurant');
+    expect(p.toLowerCase()).not.toContain('world cup');
+  });
+
   it('forbids shot requests when the weekly ask cap is hit', () => {
     const p = buildEditorialSystemPrompt({ ...ARGS, capExceeded: true });
     expect(p).toContain('must NOT request new footage');
