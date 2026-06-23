@@ -26,6 +26,7 @@ import { FeedbackModule } from './feedback/feedback.module';
 import { DoorDashModule } from './doordash/doordash.module';
 import { UberDirectModule } from './uber-direct/uber-direct.module';
 import { ShopperModule } from './shopper/shopper.module';
+import { ReviewsModule } from './reviews/reviews.module';
 import { CouponsModule } from './coupons/coupons.module';
 import { LoyaltyModule } from './loyalty/loyalty.module';
 import { ReservationsModule } from './reservations/reservations.module';
@@ -71,6 +72,7 @@ import { ContentModule } from './content/content.module';
     WebhooksModule,
     FeedbackModule,
     ShopperModule,
+    ReviewsModule,
     CouponsModule,
     LoyaltyModule,
     ReservationsModule,

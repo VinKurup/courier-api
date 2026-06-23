@@ -8,6 +8,7 @@ import { STRIPE_CLIENT } from 'src/stripe/stripe.module';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
 import { OrderEventsService } from 'src/order-events/order-events.service';
 import { RealtimeService } from 'src/realtime/realtime.service';
+import { signOrderToken } from '../reviews/review-token';
 
 export type CheckoutResult =
   | {
@@ -15,6 +16,7 @@ export type CheckoutResult =
       paymentMethod: 'IN_STORE';
       totalInCents: number;
       discountInCents: number;
+      reviewToken?: string;
     }
   | {
       orderId: string;
@@ -23,6 +25,7 @@ export type CheckoutResult =
       paymentIntentId: string;
       totalInCents: number;
       discountInCents: number;
+      reviewToken?: string;
     };
 
 @Injectable()
@@ -165,6 +168,9 @@ export class PaymentsService {
         paymentMethod: 'IN_STORE',
         totalInCents: order.totalInCents,
         discountInCents: order.discountInCents,
+        reviewToken: process.env.REVIEW_TOKEN_SECRET
+          ? signOrderToken(order.id, process.env.REVIEW_TOKEN_SECRET, { now: Date.now(), ttlSeconds: 60 * 60 * 24 * 75 })
+          : undefined,
       };
     }
 
@@ -195,6 +201,9 @@ export class PaymentsService {
       paymentIntentId: paymentIntent.id,
       totalInCents: order.totalInCents,
       discountInCents: order.discountInCents,
+      reviewToken: process.env.REVIEW_TOKEN_SECRET
+        ? signOrderToken(order.id, process.env.REVIEW_TOKEN_SECRET, { now: Date.now(), ttlSeconds: 60 * 60 * 24 * 75 })
+        : undefined,
     };
   }
 

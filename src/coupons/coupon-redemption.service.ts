@@ -152,6 +152,18 @@ export class CouponRedemptionService {
     if (eligibility.minLoyaltyPoints != null && customer.loyaltyPoints < eligibility.minLoyaltyPoints) {
       throw new BadRequestException(`This promo requires ${eligibility.minLoyaltyPoints}+ loyalty points`);
     }
+    // "hasReviewed" = the customer has left at least one review for this org.
+    // Counts any review regardless of moderation state — the reward shouldn't
+    // wait on a moderator. The Review table is owned by the reviews feature;
+    // we only read a count here, keeping the modules decoupled.
+    if (eligibility.hasReviewed) {
+      const reviewCount = await db.review.count({
+        where: { customerId, organizationId: coupon.organizationId },
+      });
+      if (reviewCount === 0) {
+        throw new BadRequestException('This promo is for customers who have left a review');
+      }
+    }
   }
 
   private async computeEligibleSubtotal(db: PrismaLike, coupon: Coupon, items: CouponQuoteItem[]): Promise<number> {

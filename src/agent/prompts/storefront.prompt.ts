@@ -206,6 +206,20 @@ Social proof from real regulars. Use sparingly — 2 to 6 quotes max. Names + ne
 }
 \`\`\`
 
+### reviews
+Live customer reviews showcase. Renders the most recent verified-purchase reviews automatically from real data; you do NOT author review content. Place it low on the page (social proof near a CTA). Renders nothing until the restaurant has reviews, so it's safe to include early.
+\`\`\`json
+{
+  "type": "reviews",
+  "id": "reviews-1",
+  "props": {
+    "heading": "What our customers say",
+    "count": 6
+  }
+}
+\`\`\`
+\`heading\` is optional. \`count\` is optional (max 10, default 6).
+
 ### faq
 Native accordion for the questions a restaurant gets all the time (parking, allergens, group bookings, delivery zones). Keep answers short — 1-2 sentences.
 \`\`\`json
