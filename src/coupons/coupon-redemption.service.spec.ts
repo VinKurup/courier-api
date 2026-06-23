@@ -11,6 +11,7 @@ function makePrismaMock() {
       findUnique: vi.fn().mockResolvedValue({ totalOrders: 0, loyaltyPoints: 0 }),
     },
     menuItem: { findMany: vi.fn().mockResolvedValue([]) },
+    review: { count: vi.fn() },
   };
 }
 
@@ -287,6 +288,43 @@ describe('CouponRedemptionService', () => {
           subtotalInCents: 1000,
         }),
       ).rejects.toThrow(/does not apply/);
+    });
+  });
+
+  describe('hasReviewed gate', () => {
+    const coupon = {
+      id: 'c1',
+      organizationId: 'org_1',
+      customerEligibility: { hasReviewed: true },
+    } as any;
+
+    it('rejects when the customer has no reviews', async () => {
+      prisma.customer.findUnique.mockResolvedValue({ totalOrders: 3, loyaltyPoints: 0, accountId: 'acc_1' });
+      prisma.review.count.mockResolvedValue(0);
+
+      await expect(
+        (service as any).checkCustomerEligibility(prisma, coupon, 'cust_1'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(prisma.review.count).toHaveBeenCalledWith({
+        where: { customerId: 'cust_1', organizationId: 'org_1' },
+      });
+    });
+
+    it('allows when the customer has at least one review', async () => {
+      prisma.customer.findUnique.mockResolvedValue({ totalOrders: 3, loyaltyPoints: 0, accountId: 'acc_1' });
+      prisma.review.count.mockResolvedValue(1);
+
+      await expect(
+        (service as any).checkCustomerEligibility(prisma, coupon, 'cust_1'),
+      ).resolves.toBeUndefined();
+    });
+
+    it('does not query reviews when the gate is unset', async () => {
+      prisma.customer.findUnique.mockResolvedValue({ totalOrders: 3, loyaltyPoints: 0, accountId: 'acc_1' });
+
+      await (service as any).checkCustomerEligibility(prisma, { ...coupon, customerEligibility: {} }, 'cust_1');
+      expect(prisma.review.count).not.toHaveBeenCalled();
     });
   });
 });
