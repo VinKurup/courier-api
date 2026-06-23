@@ -304,7 +304,12 @@ export class CouponsService {
       if (e.firstOrderOnly && (e.minLifetimeOrders ?? 0) > 0) {
         throw new BadRequestException('customerEligibility cannot set both firstOrderOnly and minLifetimeOrders > 0');
       }
-      const empty = !e.requireMember && !e.firstOrderOnly && e.minLifetimeOrders == null && e.minLoyaltyPoints == null;
+      const empty =
+        !e.requireMember &&
+        !e.firstOrderOnly &&
+        e.minLifetimeOrders == null &&
+        e.minLoyaltyPoints == null &&
+        !e.hasReviewed;
       if (empty) {
         throw new BadRequestException('customerEligibility must include at least one gate');
       }
@@ -378,6 +383,7 @@ export class CouponsService {
       else if (e.requireMember) parts.push('members only');
       if (e.minLifetimeOrders) parts.push(`${e.minLifetimeOrders}+ prior orders`);
       if (e.minLoyaltyPoints) parts.push(`${e.minLoyaltyPoints}+ loyalty points`);
+      if (e.hasReviewed) parts.push('customers who left a review');
     }
     if (input.expiresAt) parts.push(`expires ${input.expiresAt.slice(0, 10)}`);
     return parts.join(' • ');
