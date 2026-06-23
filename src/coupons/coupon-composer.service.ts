@@ -125,6 +125,7 @@ interface LLMSuccess {
     first_order_only?: boolean;
     min_lifetime_orders?: number;
     min_loyalty_points?: number;
+    has_reviewed?: boolean;
   } | null;
   starts_at?: string | null;
   expires_at?: string | null;
@@ -252,6 +253,7 @@ export class CouponComposerService {
             firstOrderOnly: safe.customer_eligibility.first_order_only || undefined,
             minLifetimeOrders: safe.customer_eligibility.min_lifetime_orders ?? undefined,
             minLoyaltyPoints: safe.customer_eligibility.min_loyalty_points ?? undefined,
+            hasReviewed: safe.customer_eligibility.has_reviewed || undefined,
           }
         : null,
       startsAt: safe.starts_at ?? null,
