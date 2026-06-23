@@ -26,11 +26,12 @@ const FIELD_SEMANTICS = `## Field semantics — read carefully
 - \`code\` — auto-uppercased. Use what the user says. If they don't specify, omit and one will be generated, or pick a memorable themed one (FREENUGS, WEEKEND20).
 - \`item_restrictions\` — restricts which items the discount applies to (whole-order discount if omitted). Shape: \`{ menu_item_ids?: string[], category_ids?: string[] }\`. Use when the operator says things like "20% off pizzas" or "free fries with any large order" (here "large order" → min_order_in_cents, "free fries" → BOGO with free_item).
 - \`free_item\` — only for BOGO. \`{ menu_item_id, quantity }\`. The trigger lives elsewhere: typically a min_order_in_cents OR an item_restrictions on the qualifying item.
-- \`customer_eligibility\` — gates WHO can redeem. Use for "members only", "new customers", "for our regulars", "for loyalty members", etc. Shape: \`{ require_member?: boolean, first_order_only?: boolean, min_lifetime_orders?: number, min_loyalty_points?: number }\`. Omit (or omit a specific sub-field) when there's no gating. The gates are AND'd together; checked at checkout when the customer is known.
+- \`customer_eligibility\` — gates WHO can redeem. Use for "members only", "new customers", "for our regulars", "for loyalty members", etc. Shape: \`{ require_member?: boolean, first_order_only?: boolean, min_lifetime_orders?: number, min_loyalty_points?: number, has_reviewed?: boolean }\`. Omit (or omit a specific sub-field) when there's no gating. The gates are AND'd together; checked at checkout when the customer is known.
   - \`require_member: true\` — only redeemable by returning customers (totalOrders ≥ 1). Use for "members only", "for our regulars".
   - \`first_order_only: true\` — only redeemable on the customer's first order. Use for "welcome", "new customer", "first-time".
   - \`min_lifetime_orders: N\` — need at least N prior completed orders. Use for "for customers who've ordered 3+ times".
   - \`min_loyalty_points: N\` — need at least N loyalty points. Use for "loyalty members with 100+ points".
+  - \`has_reviewed: true\` — only redeemable by customers who have left a review. Use for "for customers who reviewed", "thanks for your review", "review reward", "10% off for your first review". Pair with \`per_customer_limit: 1\` so the reward is once-per-customer.
   - Pick the most specific gate. "Members only" → \`require_member\`. "Welcome 20% off" → \`first_order_only\`. Don't stack \`require_member\` + \`min_lifetime_orders: 1\` (redundant).
 
 ## Sensible defaults to apply quietly
@@ -143,7 +144,7 @@ Return a single JSON object with these fields. Omit \`null\`/optional fields you
   "per_customer_limit": "integer (optional, null = unlimited)",
   "item_restrictions": { "menu_item_ids": ["..."], "category_ids": ["..."] },
   "free_item": { "menu_item_id": "...", "quantity": 1 },
-  "customer_eligibility": { "require_member": true, "first_order_only": false, "min_lifetime_orders": 3, "min_loyalty_points": 100 },
+  "customer_eligibility": { "require_member": true, "first_order_only": false, "min_lifetime_orders": 3, "min_loyalty_points": 100, "has_reviewed": false },
   "starts_at": "ISO-8601 (optional)",
   "expires_at": "ISO-8601 (optional)"
 }
