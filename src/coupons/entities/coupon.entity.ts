@@ -28,12 +28,17 @@ export interface CouponFreeItem {
  * - `firstOrderOnly`: customer.totalOrders must be 0.
  * - `minLifetimeOrders`: customer.totalOrders must be ≥ N.
  * - `minLoyaltyPoints`: customer.loyaltyPoints must be ≥ N.
+ * - `hasReviewed`: customer has submitted at least one review for this org.
+ *   Counts any review regardless of moderation state, so the reward is never
+ *   held hostage to moderation latency. Pair with `perCustomerLimit: 1` for
+ *   "10% off, once, for reviewing".
  */
 export interface CouponCustomerEligibility {
   requireMember?: boolean;
   firstOrderOnly?: boolean;
   minLifetimeOrders?: number;
   minLoyaltyPoints?: number;
+  hasReviewed?: boolean;
 }
 
 export class CouponEntity {
