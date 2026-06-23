@@ -23,4 +23,11 @@ export class ReviewsPublicController {
     const reviews = await this.reviews.listPublicByHost(host ?? '', capped);
     return { reviews };
   }
+
+  @Get('review-reward')
+  @Public()
+  async reviewReward(@Query('host') host: string) {
+    const label = await this.reviews.getActiveReviewRewardLabel(host ?? '');
+    return { label };
+  }
 }

@@ -11,6 +11,7 @@ function makePrismaMock() {
     review: { findUnique: vi.fn(), create: vi.fn(), findMany: vi.fn(), update: vi.fn() },
     storefront: { findUnique: vi.fn() },
     restaurant: { findFirst: vi.fn() },
+    coupon: { findFirst: vi.fn() },
   };
 }
 
@@ -212,6 +213,27 @@ describe('ReviewsService.listPublicByHost', () => {
 
     const rows = await service.listPublicByHost('nope.example.com', 10);
     expect(rows).toEqual([]);
+  });
+});
+
+describe('ReviewsService.getActiveReviewRewardLabel', () => {
+  it('returns a formatted label for the active hasReviewed coupon', async () => {
+    const prisma = makePrismaMock();
+    prisma.coupon.findFirst.mockResolvedValue({ discountType: 'PERCENTAGE', discountValue: 10 });
+    const service = await build(prisma);
+    vi.spyOn(service as any, 'resolveRestaurantByHost').mockResolvedValue({ restaurantId: 'rest_1', minRating: 1, organizationId: 'org_1' });
+
+    const label = await service.getActiveReviewRewardLabel('joes.runyourtable.com');
+    expect(label).toBe('10% off your next order');
+  });
+
+  it('returns null when no review-reward coupon is active', async () => {
+    const prisma = makePrismaMock();
+    prisma.coupon.findFirst.mockResolvedValue(null);
+    const service = await build(prisma);
+    vi.spyOn(service as any, 'resolveRestaurantByHost').mockResolvedValue({ restaurantId: 'rest_1', minRating: 1, organizationId: 'org_1' });
+
+    expect(await service.getActiveReviewRewardLabel('joes.runyourtable.com')).toBeNull();
   });
 });
 

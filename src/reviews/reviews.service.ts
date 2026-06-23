@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ReviewStatus } from '../generated/prisma/client';
 import { RECEIVED_CANDIDATE_STATUSES, wasReceivedByCustomer } from './review-eligibility';
 import { containsProfanity } from './profanity';
+import { formatRewardLabel } from './review-reward';
 
 @Injectable()
 export class ReviewsService {
@@ -138,6 +139,31 @@ export class ReviewsService {
     const resolved = await this.resolveRestaurantByHost(host);
     if (!resolved) return [];
     return this.listPublicForRestaurant(resolved.restaurantId, resolved.minRating, limit);
+  }
+
+  /**
+   * The label for the receipt CTA: the active coupon at this host whose
+   * customerEligibility includes hasReviewed, formatted as a phrase. Null when
+   * no such promo is live — the receipt then shows a plain review invite.
+   */
+  async getActiveReviewRewardLabel(host: string): Promise<string | null> {
+    const resolved = await this.resolveRestaurantByHost(host);
+    if (!resolved) return null;
+
+    const now = new Date();
+    const coupon = await this.prisma.coupon.findFirst({
+      where: {
+        organizationId: resolved.organizationId,
+        isActive: true,
+        customerEligibility: { path: ['hasReviewed'], equals: true },
+        OR: [{ startsAt: null }, { startsAt: { lte: now } }],
+        AND: [{ OR: [{ expiresAt: null }, { expiresAt: { gte: now } }] }],
+      },
+      select: { discountType: true, discountValue: true },
+      orderBy: { discountValue: 'desc' },
+    });
+    if (!coupon) return null;
+    return formatRewardLabel(coupon);
   }
 
   /**
