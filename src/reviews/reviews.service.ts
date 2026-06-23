@@ -4,6 +4,7 @@ import { ReviewStatus } from '../generated/prisma/client';
 import { RECEIVED_CANDIDATE_STATUSES, wasReceivedByCustomer } from './review-eligibility';
 import { containsProfanity } from './profanity';
 import { formatRewardLabel } from './review-reward';
+import { verifyOrderToken } from './review-token';
 
 @Injectable()
 export class ReviewsService {
@@ -231,6 +232,13 @@ export class ReviewsService {
       if (sub && !sub.includes('.')) return sub;
     }
     return null;
+  }
+
+  /** Verify a receipt token → orderId (pre-fill hint only). Null if invalid/expired/secret unset. */
+  resolveOrderToken(token: string): string | null {
+    const secret = process.env.REVIEW_TOKEN_SECRET;
+    if (!secret || !token) return null;
+    return verifyOrderToken(token, secret, { now: Date.now() });
   }
 
   /** Moderation queue: reviews held for the restaurant to allow or hide. */

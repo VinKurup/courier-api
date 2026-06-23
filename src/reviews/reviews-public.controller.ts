@@ -30,4 +30,10 @@ export class ReviewsPublicController {
     const label = await this.reviews.getActiveReviewRewardLabel(host ?? '');
     return { label };
   }
+
+  @Get('resolve-review-token')
+  @Public()
+  async resolveReviewToken(@Query('t') t: string) {
+    return { orderId: this.reviews.resolveOrderToken(t ?? '') };
+  }
 }
