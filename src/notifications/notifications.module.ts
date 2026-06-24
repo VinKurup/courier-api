@@ -9,10 +9,11 @@ import { SmsService } from './sms.service';
 import { NotificationsProcessor } from './notifications.processor';
 import { UnsubscribeController } from './unsubscribe.controller';
 import { ResendWebhooksController } from './resend-webhooks.controller';
+import { TwilioWebhooksController } from './twilio-webhooks.controller';
 
 @Module({
   imports: [PrismaModule, QueuesModule, LoyaltyModule],
-  controllers: [UnsubscribeController, ResendWebhooksController],
+  controllers: [UnsubscribeController, ResendWebhooksController, TwilioWebhooksController],
   providers: [ResendClient, EmailService, TwilioClient, SmsService, NotificationsProcessor],
   exports: [EmailService, ResendClient, SmsService],
 })
