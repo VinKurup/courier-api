@@ -199,6 +199,7 @@ describe('DispatchService.createOrder — SMS opt-in consent', () => {
 
     const createData = tx.customer.create.mock.calls[0][0].data;
     expect(createData.smsOptIn).toBe(true);
+    expect(createData.smsOptInAt).toBeInstanceOf(Date);
     expect(createData.smsOptInSource).toBe('checkout');
   });
 
@@ -210,7 +211,40 @@ describe('DispatchService.createOrder — SMS opt-in consent', () => {
     await service.createOrder({ ...baseDto, smsOptIn: false }, { accountId: 'acct_1' });
 
     const createData = tx.customer.create.mock.calls[0][0].data;
-    expect(createData.smsOptIn).not.toBe(true);
+    expect(createData.smsOptIn).toBeUndefined();
+  });
+
+  it('does not re-stamp smsOptIn fields when existing customer already has smsOptIn: true', async () => {
+    const tx = makeTx();
+    // Override findUnique to return an existing customer who already opted in
+    tx.customer.findUnique.mockResolvedValue({
+      id: 'c_existing',
+      accountId: 'acct_1',
+      email: 'jo@example.com',
+      phone: '5551234567',
+      marketingOptIn: false,
+      smsOptIn: true,
+      smsOptInAt: new Date('2025-01-01'),
+      smsOptInSource: 'checkout',
+    });
+    // update returns a customer shape so the rest of createOrder can proceed
+    tx.customer.update.mockResolvedValue({ id: 'c_existing', accountId: 'acct_1' });
+    const prisma = { $transaction: vi.fn().mockImplementation((cb) => cb(tx)) };
+    const service = await build({ prisma, loyalty: { quoteRedemption: vi.fn() }, coupon: { quote: vi.fn(), recordUsage: vi.fn() } });
+
+    await service.createOrder({ ...baseDto, smsOptIn: true }, { accountId: 'acct_1' });
+
+    // update may be called for other fields (e.g. accountId backfill), but must
+    // NOT include smsOptIn/smsOptInAt/smsOptInSource — the !existing.smsOptIn
+    // guard must block re-stamping the original consent timestamp.
+    if (tx.customer.update.mock.calls.length > 0) {
+      const updateData = tx.customer.update.mock.calls[0][0].data;
+      expect(updateData.smsOptIn).toBeUndefined();
+      expect(updateData.smsOptInAt).toBeUndefined();
+      expect(updateData.smsOptInSource).toBeUndefined();
+    }
+    // customer.create must not be called for an existing customer
+    expect(tx.customer.create).not.toHaveBeenCalled();
   });
 });
 
