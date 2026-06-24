@@ -11,16 +11,22 @@ import {
   ReservationReminderJobData,
   SendNewsletterJobData,
 } from './email.service';
+import { SmsService, SEND_SMS_JOB, SendSmsJobData } from './sms.service';
 
 @Processor(NOTIFICATION_QUEUE)
 export class NotificationsProcessor extends WorkerHost {
   private readonly logger = new Logger(NotificationsProcessor.name);
 
-  constructor(private readonly email: EmailService) {
+  constructor(
+    private readonly email: EmailService,
+    private readonly sms: SmsService,
+  ) {
     super();
   }
 
-  async process(job: Job<SendEmailJobData | ReservationReminderJobData | SendNewsletterJobData>): Promise<void> {
+  async process(
+    job: Job<SendEmailJobData | ReservationReminderJobData | SendNewsletterJobData | SendSmsJobData>,
+  ): Promise<void> {
     switch (job.name) {
       case SEND_EMAIL_JOB:
         await this.email.deliverQueuedEmail(job.data as SendEmailJobData);
@@ -30,6 +36,9 @@ export class NotificationsProcessor extends WorkerHost {
         return;
       case SEND_NEWSLETTER_JOB:
         await this.email.sendNewsletterToRecipient((job.data as SendNewsletterJobData).recipientId);
+        return;
+      case SEND_SMS_JOB:
+        await this.sms.deliverQueuedSms(job.data as SendSmsJobData);
         return;
       default:
         this.logger.warn(`Unknown notification job: ${job.name}`);
