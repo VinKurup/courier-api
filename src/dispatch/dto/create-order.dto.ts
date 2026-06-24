@@ -188,4 +188,13 @@ export class CreateOrderDto {
   @IsBoolean()
   @IsOptional()
   marketingOptIn?: boolean;
+
+  /**
+   * Explicit consent to transactional order-status SMS captured at checkout.
+   * True flips the Customer's smsOptIn (and stamps smsOptInAt + source). False
+   * / omitted leaves existing consent untouched — opt-out is via texting STOP.
+   */
+  @IsBoolean()
+  @IsOptional()
+  smsOptIn?: boolean;
 }

@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { LoyaltyService } from '../loyalty/loyalty.service.js';
 import { CouponRedemptionService } from '../coupons/coupon-redemption.service.js';
 import { EmailService } from '../notifications/email.service.js';
+import { SmsService } from '../notifications/sms.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { OrderEventsService } from '../order-events/order-events.service.js';
 import { PaymentsService } from '../payments/payments.service.js';
@@ -29,8 +30,13 @@ function makeTx() {
   };
 }
 
-async function build(deps: { prisma: any; loyalty: any; coupon: any }) {
+function makeSmsMock() {
+  return { sendOrderReady: vi.fn(), sendOrderCancelled: vi.fn() };
+}
+
+async function build(deps: { prisma: any; loyalty: any; coupon: any; sms?: any }) {
   const noop = () => ({});
+  const sms = deps.sms ?? makeSmsMock();
   const moduleRef = await Test.createTestingModule({
     providers: [
       DispatchService,
@@ -38,6 +44,7 @@ async function build(deps: { prisma: any; loyalty: any; coupon: any }) {
       { provide: LoyaltyService, useValue: deps.loyalty },
       { provide: CouponRedemptionService, useValue: deps.coupon },
       { provide: EmailService, useValue: noop() },
+      { provide: SmsService, useValue: sms },
       { provide: RealtimeService, useValue: noop() },
       { provide: OrderEventsService, useValue: noop() },
       { provide: PaymentsService, useValue: noop() },
@@ -46,7 +53,7 @@ async function build(deps: { prisma: any; loyalty: any; coupon: any }) {
       { provide: getQueueToken(DISPATCH_QUEUE), useValue: { add: vi.fn() } },
     ],
   }).compile();
-  return moduleRef.get(DispatchService);
+  return { service: moduleRef.get(DispatchService), sms };
 }
 
 const baseDto = {
@@ -69,7 +76,7 @@ describe('DispatchService.createOrder — loyalty redemption', () => {
         .fn()
         .mockResolvedValue({ rewardId: 'rw_1', menuItemId: 'mi_free', menuItemName: 'Garlic Bread', pointCost: 200 }),
     };
-    const service = await build({ prisma, loyalty, coupon: { quote: vi.fn(), recordUsage: vi.fn() } });
+    const { service } = await build({ prisma, loyalty, coupon: { quote: vi.fn(), recordUsage: vi.fn() } });
 
     await service.createOrder({ ...baseDto, loyaltyRewardId: 'rw_1' }, { accountId: 'acct_1' });
 
@@ -89,7 +96,7 @@ describe('DispatchService.createOrder — loyalty redemption', () => {
     const tx = makeTx();
     const prisma = { $transaction: vi.fn().mockImplementation((cb) => cb(tx)) };
     const loyalty = { quoteRedemption: vi.fn() };
-    const service = await build({ prisma, loyalty, coupon: { quote: vi.fn(), recordUsage: vi.fn() } });
+    const { service } = await build({ prisma, loyalty, coupon: { quote: vi.fn(), recordUsage: vi.fn() } });
 
     await service.createOrder(baseDto, { accountId: 'acct_1' });
 
@@ -105,7 +112,7 @@ describe('DispatchService.createOrder — checkout idempotency', () => {
       $transaction: vi.fn().mockImplementation((cb) => cb(tx)),
       order: { findUnique: vi.fn().mockResolvedValue({ id: 'o_existing' }) },
     };
-    const service = await build({
+    const { service } = await build({
       prisma,
       loyalty: { quoteRedemption: vi.fn() },
       coupon: { quote: vi.fn(), recordUsage: vi.fn() },
@@ -134,7 +141,7 @@ describe('DispatchService.createOrder — checkout idempotency', () => {
         .mockRejectedValue(new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'x' })),
       order: { findUnique: vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'o_winner' }) },
     };
-    const service = await build({
+    const { service } = await build({
       prisma,
       loyalty: { quoteRedemption: vi.fn() },
       coupon: { quote: vi.fn(), recordUsage: vi.fn() },
@@ -154,7 +161,7 @@ describe('DispatchService.createOrder — checkout idempotency', () => {
       $transaction: vi.fn().mockImplementation((cb) => cb(tx)),
       order: { findUnique: vi.fn().mockResolvedValue(null) },
     };
-    const service = await build({
+    const { service } = await build({
       prisma,
       loyalty: { quoteRedemption: vi.fn() },
       coupon: { quote: vi.fn(), recordUsage: vi.fn() },
@@ -174,7 +181,7 @@ describe('DispatchService.createOrder — checkout idempotency', () => {
       $transaction: vi.fn().mockRejectedValue(new Error('db exploded')),
       order: { findUnique: vi.fn().mockResolvedValue(null) },
     };
-    const service = await build({
+    const { service } = await build({
       prisma,
       loyalty: { quoteRedemption: vi.fn() },
       coupon: { quote: vi.fn(), recordUsage: vi.fn() },
@@ -189,13 +196,72 @@ describe('DispatchService.createOrder — checkout idempotency', () => {
   });
 });
 
+describe('DispatchService.createOrder — SMS opt-in consent', () => {
+  it('stamps smsOptIn + smsOptInSource on new customer when smsOptIn is true', async () => {
+    const tx = makeTx();
+    const prisma = { $transaction: vi.fn().mockImplementation((cb) => cb(tx)) };
+    const { service } = await build({ prisma, loyalty: { quoteRedemption: vi.fn() }, coupon: { quote: vi.fn(), recordUsage: vi.fn() } });
+
+    await service.createOrder({ ...baseDto, smsOptIn: true }, { accountId: 'acct_1' });
+
+    const createData = tx.customer.create.mock.calls[0][0].data;
+    expect(createData.smsOptIn).toBe(true);
+    expect(createData.smsOptInAt).toBeInstanceOf(Date);
+    expect(createData.smsOptInSource).toBe('checkout');
+  });
+
+  it('does not set smsOptIn on new customer when smsOptIn is false or omitted', async () => {
+    const tx = makeTx();
+    const prisma = { $transaction: vi.fn().mockImplementation((cb) => cb(tx)) };
+    const { service } = await build({ prisma, loyalty: { quoteRedemption: vi.fn() }, coupon: { quote: vi.fn(), recordUsage: vi.fn() } });
+
+    await service.createOrder({ ...baseDto, smsOptIn: false }, { accountId: 'acct_1' });
+
+    const createData = tx.customer.create.mock.calls[0][0].data;
+    expect(createData.smsOptIn).toBeUndefined();
+  });
+
+  it('does not re-stamp smsOptIn fields when existing customer already has smsOptIn: true', async () => {
+    const tx = makeTx();
+    // Override findUnique to return an existing customer who already opted in
+    tx.customer.findUnique.mockResolvedValue({
+      id: 'c_existing',
+      accountId: 'acct_1',
+      email: 'jo@example.com',
+      phone: '5551234567',
+      marketingOptIn: false,
+      smsOptIn: true,
+      smsOptInAt: new Date('2025-01-01'),
+      smsOptInSource: 'checkout',
+    });
+    // update returns a customer shape so the rest of createOrder can proceed
+    tx.customer.update.mockResolvedValue({ id: 'c_existing', accountId: 'acct_1' });
+    const prisma = { $transaction: vi.fn().mockImplementation((cb) => cb(tx)) };
+    const { service } = await build({ prisma, loyalty: { quoteRedemption: vi.fn() }, coupon: { quote: vi.fn(), recordUsage: vi.fn() } });
+
+    await service.createOrder({ ...baseDto, smsOptIn: true }, { accountId: 'acct_1' });
+
+    // update may be called for other fields (e.g. accountId backfill), but must
+    // NOT include smsOptIn/smsOptInAt/smsOptInSource — the !existing.smsOptIn
+    // guard must block re-stamping the original consent timestamp.
+    if (tx.customer.update.mock.calls.length > 0) {
+      const updateData = tx.customer.update.mock.calls[0][0].data;
+      expect(updateData.smsOptIn).toBeUndefined();
+      expect(updateData.smsOptInAt).toBeUndefined();
+      expect(updateData.smsOptInSource).toBeUndefined();
+    }
+    // customer.create must not be called for an existing customer
+    expect(tx.customer.create).not.toHaveBeenCalled();
+  });
+});
+
 describe('DispatchService.getTodayOrders — loyalty reward include', () => {
   it("selects the reward's menuItemId so the dashboard can tag the $0 line", async () => {
     const prisma = {
       restaurant: { findUniqueOrThrow: vi.fn().mockResolvedValue({ timezone: 'America/Toronto' }) },
       order: { findMany: vi.fn().mockResolvedValue([]) },
     };
-    const service = await build({
+    const { service } = await build({
       prisma,
       loyalty: { quoteRedemption: vi.fn() },
       coupon: { quote: vi.fn(), recordUsage: vi.fn() },
@@ -216,6 +282,7 @@ describe('DispatchService.cancelOrder — loyalty reversal', () => {
     email: any;
     realtime: any;
     events: any;
+    sms?: any;
   }) {
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -224,6 +291,7 @@ describe('DispatchService.cancelOrder — loyalty reversal', () => {
         { provide: LoyaltyService, useValue: deps.loyalty },
         { provide: CouponRedemptionService, useValue: {} },
         { provide: EmailService, useValue: deps.email },
+        { provide: SmsService, useValue: deps.sms ?? makeSmsMock() },
         { provide: RealtimeService, useValue: deps.realtime },
         { provide: OrderEventsService, useValue: deps.events },
         { provide: PaymentsService, useValue: deps.payments },
@@ -294,6 +362,7 @@ describe('DispatchService.markOrderPickedUp — review email', () => {
         { provide: LoyaltyService, useValue: {} },
         { provide: CouponRedemptionService, useValue: {} },
         { provide: EmailService, useValue: email },
+        { provide: SmsService, useValue: makeSmsMock() },
         { provide: RealtimeService, useValue: realtime },
         { provide: OrderEventsService, useValue: events },
         { provide: PaymentsService, useValue: {} },
@@ -353,6 +422,7 @@ describe('DispatchService.createCourierDelivery — 4xx auto-cancel loyalty reve
       reverseRedemption: vi.fn().mockResolvedValue(undefined),
     };
     const email = { sendOrderCancelled: vi.fn().mockResolvedValue(undefined) };
+    const sms = makeSmsMock();
     const realtime = { emitOrderCancelledById: vi.fn().mockResolvedValue(undefined) };
 
     const moduleRef = await Test.createTestingModule({
@@ -362,6 +432,7 @@ describe('DispatchService.createCourierDelivery — 4xx auto-cancel loyalty reve
         { provide: LoyaltyService, useValue: loyalty },
         { provide: CouponRedemptionService, useValue: {} },
         { provide: EmailService, useValue: email },
+        { provide: SmsService, useValue: sms },
         { provide: RealtimeService, useValue: realtime },
         { provide: OrderEventsService, useValue: { record: vi.fn() } },
         { provide: PaymentsService, useValue: {} },
@@ -380,5 +451,86 @@ describe('DispatchService.createCourierDelivery — 4xx auto-cancel loyalty reve
     expect(loyalty.reverseOrderEarn).toHaveBeenCalledWith('o1');
     expect(loyalty.reverseRedemption).toHaveBeenCalledWith('o1');
     expect(email.sendOrderCancelled).toHaveBeenCalledWith('o1');
+    expect(sms.sendOrderCancelled).toHaveBeenCalledWith('o1');
+  });
+});
+
+describe('DispatchService.markOrderReady — SMS', () => {
+  it('calls sms.sendOrderReady on a PICKUP order', async () => {
+    const prisma = {
+      order: {
+        findUnique: vi
+          .fn()
+          .mockResolvedValue({ id: 'o1', status: 'CONFIRMED', type: 'PICKUP', restaurant: { organizationId: 'org_1' } }),
+        update: vi.fn().mockResolvedValue({ id: 'o1', status: 'READY' }),
+      },
+      customer: { update: vi.fn() },
+    };
+    const sms = makeSmsMock();
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        DispatchService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: LoyaltyService, useValue: { creditOrderEarn: vi.fn() } },
+        { provide: CouponRedemptionService, useValue: {} },
+        { provide: EmailService, useValue: { sendOrderReady: vi.fn() } },
+        { provide: SmsService, useValue: sms },
+        { provide: RealtimeService, useValue: { emitOrderStatusById: vi.fn() } },
+        { provide: OrderEventsService, useValue: { record: vi.fn() } },
+        { provide: PaymentsService, useValue: {} },
+        { provide: DoorDashService, useValue: {} },
+        { provide: UberDirectService, useValue: {} },
+        { provide: getQueueToken(DISPATCH_QUEUE), useValue: { add: vi.fn() } },
+      ],
+    }).compile();
+    const service = moduleRef.get(DispatchService);
+
+    await service.markOrderReady('o1', 'org_1');
+
+    expect(sms.sendOrderReady).toHaveBeenCalledWith('o1');
+  });
+});
+
+describe('DispatchService.cancelOrder — SMS', () => {
+  it('calls sms.sendOrderCancelled when cancelling an order', async () => {
+    const cancelledOrder = {
+      id: 'o1',
+      status: 'CONFIRMED',
+      restaurant: { organizationId: 'org_1' },
+      paymentMethod: 'ONLINE',
+      paymentStatus: 'CAPTURED',
+      stripePaymentIntentId: 'pi_1',
+      totalInCents: 1500,
+      refundedInCents: 0,
+      courierExternalId: null,
+    };
+    const prisma = {
+      order: {
+        findUnique: vi.fn().mockResolvedValue(cancelledOrder),
+        update: vi.fn().mockResolvedValue({ id: 'o1', status: 'CANCELLED' }),
+      },
+    };
+    const sms = makeSmsMock();
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        DispatchService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: LoyaltyService, useValue: { reverseOrderEarn: vi.fn(), reverseRedemption: vi.fn() } },
+        { provide: CouponRedemptionService, useValue: {} },
+        { provide: EmailService, useValue: { sendOrderCancelled: vi.fn() } },
+        { provide: SmsService, useValue: sms },
+        { provide: RealtimeService, useValue: { emitOrderCancelledById: vi.fn() } },
+        { provide: OrderEventsService, useValue: { record: vi.fn() } },
+        { provide: PaymentsService, useValue: { refundOrder: vi.fn() } },
+        { provide: DoorDashService, useValue: {} },
+        { provide: UberDirectService, useValue: {} },
+        { provide: getQueueToken(DISPATCH_QUEUE), useValue: { add: vi.fn() } },
+      ],
+    }).compile();
+    const service = moduleRef.get(DispatchService);
+
+    await service.cancelOrder('o1', 'org_1', { reason: 'test', refundMode: 'none' });
+
+    expect(sms.sendOrderCancelled).toHaveBeenCalledWith('o1');
   });
 });

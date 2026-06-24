@@ -50,6 +50,36 @@ Leave `STOREFRONT_DIST_PATH` unset and run storefront-web on its own Vite dev se
 - Tenant HTML: `no-store` (storefront edits propagate immediately)
 - Per-storefront content is not cached server-side — same DB lookup the SPA itself needs. The SPA shell (`dist/index.html`) is read once and cached in-memory when `NODE_ENV=production`.
 
+## SMS (Twilio)
+
+Transactional order-status SMS (order ready for pickup, order cancelled) sent via Twilio,
+alongside the existing email notifications. Customers opt in at checkout (`smsOptIn`); email
+remains the guaranteed channel and SMS is additive — a skipped or failed text never blocks
+the order flow.
+
+**Required env vars (production)**
+- `TWILIO_ACCOUNT_SID` — Twilio account SID (starts with `AC...`).
+- `TWILIO_AUTH_TOKEN` — Twilio auth token. Also used to validate inbound webhook signatures.
+- `TWILIO_FROM_NUMBER` — the verified toll-free sending number, in E.164 (e.g. `+1XXXXXXXXXX`).
+- `TWILIO_INBOUND_WEBHOOK_URL` — the exact public URL of the inbound webhook
+  (`https://api.runyourtable.com/webhooks/twilio`), used for Twilio signature validation. Must
+  match the URL configured in the Twilio Console for the number's "A message comes in" webhook.
+
+**Test-only**
+- `TWILIO_WEBHOOK_SKIP_VERIFY` — when `true`, bypasses inbound webhook signature verification.
+  For unit tests ONLY. Defaults off; never set this in any deployed environment.
+
+**Behavior when unset**
+- If `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` / `TWILIO_FROM_NUMBER` are unset, outbound SMS
+  sends are no-ops (TwilioClient logs a warning) — email is unaffected.
+- If `TWILIO_AUTH_TOKEN` / `TWILIO_INBOUND_WEBHOOK_URL` are unset, the inbound STOP/START
+  webhook returns 400.
+
+**Twilio Console setup**
+- Point the toll-free number's inbound "A message comes in" webhook to `POST {TWILIO_INBOUND_WEBHOOK_URL}`.
+- STOP/START are honored at the carrier automatically (Advanced Opt-Out); the webhook only
+  mirrors the opt-out state into our database (`Customer.smsOptIn`).
+
 # gstack
 
 Use the `/browse` skill from gstack for all web browsing. Never use `mcp__claude-in-chrome__*` tools.

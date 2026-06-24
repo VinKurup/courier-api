@@ -565,6 +565,14 @@ model Customer {
   marketingOptIn       Boolean   @default(false)
   marketingOptInAt     DateTime? @db.Timestamptz
   marketingOptInSource String?
+  // Explicit consent to transactional order-status SMS (ready / cancelled).
+  // Single source of truth: the checkout checkbox sets it true; an inbound
+  // STOP sets it false; an inbound START sets it true again. Twilio enforces
+  // STOP at the carrier regardless — this flag just keeps our DB truthful so
+  // we don't enqueue sends Twilio would reject.
+  smsOptIn       Boolean   @default(false)
+  smsOptInAt     DateTime? @db.Timestamptz
+  smsOptInSource String?
   updatedAt            DateTime  @updatedAt @db.Timestamptz
   createdAt            DateTime  @default(now()) @db.Timestamptz
 
