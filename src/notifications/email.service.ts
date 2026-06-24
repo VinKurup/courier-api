@@ -406,12 +406,13 @@ export class EmailService {
   // ─── Internal helpers ──────────────────────────────────────────────────────
 
   /**
-   * Public storefront review link for an order: `https://<host>/review?t=<token>`.
-   * Host comes from the org's Storefront (custom domain wins, else subdomain +
-   * STOREFRONT_BASE_DOMAIN). The signed token pre-selects this order; if
-   * REVIEW_TOKEN_SECRET is unset the link degrades to a plain /review (the page
-   * auto-picks the customer's most recent eligible order). Null when the org has
-   * no storefront.
+   * Public storefront review link for an order: `<origin>/review?t=<token>`.
+   * A custom domain wins (always https). Otherwise the tenant subdomain is
+   * injected into STOREFRONT_PUBLIC_BASE — a single per-environment base URL
+   * (e.g. http://localhost:5174 in dev, https://runyourtable.com in prod) — so
+   * scheme, host, and port all come from config. The signed token pre-selects
+   * this order; without REVIEW_TOKEN_SECRET the link degrades to a plain
+   * /review. Null when the org has no storefront.
    */
   private async buildReviewUrl(organizationId: string, orderId: string): Promise<string | null> {
     const storefront = await this.prisma.storefront.findUnique({
@@ -419,13 +420,22 @@ export class EmailService {
       select: { subdomain: true, customDomain: true },
     });
     if (!storefront) return null;
-    const baseDomain = (process.env.STOREFRONT_BASE_DOMAIN ?? 'runyourtable.com').toLowerCase();
-    const host = storefront.customDomain || `${storefront.subdomain}.${baseDomain}`;
+
+    let origin: string;
+    if (storefront.customDomain) {
+      origin = `https://${storefront.customDomain}`;
+    } else {
+      const base = process.env.STOREFRONT_PUBLIC_BASE ?? 'https://runyourtable.com';
+      const u = new URL(base);
+      u.hostname = `${storefront.subdomain}.${u.hostname}`;
+      origin = u.origin;
+    }
+
     const secret = process.env.REVIEW_TOKEN_SECRET;
     const query = secret
       ? `?t=${encodeURIComponent(signOrderToken(orderId, secret, { now: Date.now(), ttlSeconds: 60 * 60 * 24 * 75 }))}`
       : '';
-    return `https://${host}/review${query}`;
+    return `${origin}/review${query}`;
   }
 
   private async renderAndEnqueue(opts: {
