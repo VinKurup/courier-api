@@ -189,6 +189,31 @@ describe('DispatchService.createOrder — checkout idempotency', () => {
   });
 });
 
+describe('DispatchService.createOrder — SMS opt-in consent', () => {
+  it('stamps smsOptIn + smsOptInSource on new customer when smsOptIn is true', async () => {
+    const tx = makeTx();
+    const prisma = { $transaction: vi.fn().mockImplementation((cb) => cb(tx)) };
+    const service = await build({ prisma, loyalty: { quoteRedemption: vi.fn() }, coupon: { quote: vi.fn(), recordUsage: vi.fn() } });
+
+    await service.createOrder({ ...baseDto, smsOptIn: true }, { accountId: 'acct_1' });
+
+    const createData = tx.customer.create.mock.calls[0][0].data;
+    expect(createData.smsOptIn).toBe(true);
+    expect(createData.smsOptInSource).toBe('checkout');
+  });
+
+  it('does not set smsOptIn on new customer when smsOptIn is false or omitted', async () => {
+    const tx = makeTx();
+    const prisma = { $transaction: vi.fn().mockImplementation((cb) => cb(tx)) };
+    const service = await build({ prisma, loyalty: { quoteRedemption: vi.fn() }, coupon: { quote: vi.fn(), recordUsage: vi.fn() } });
+
+    await service.createOrder({ ...baseDto, smsOptIn: false }, { accountId: 'acct_1' });
+
+    const createData = tx.customer.create.mock.calls[0][0].data;
+    expect(createData.smsOptIn).not.toBe(true);
+  });
+});
+
 describe('DispatchService.getTodayOrders — loyalty reward include', () => {
   it("selects the reward's menuItemId so the dashboard can tag the $0 line", async () => {
     const prisma = {

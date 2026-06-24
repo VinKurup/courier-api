@@ -218,6 +218,13 @@ export class DispatchService {
             ? { marketingOptIn: true, marketingOptInAt: new Date(), marketingOptInSource: 'checkout' }
             : null;
 
+        // SMS opt-in mirrors marketing: True stamps consent; unchecked is not a
+        // revocation (opt-out is via texting STOP, handled by the webhook).
+        const smsConsentUpdate =
+          dto.smsOptIn === true
+            ? { smsOptIn: true, smsOptInAt: new Date(), smsOptInSource: 'checkout' }
+            : null;
+
         let customer;
         if (existing) {
           const updates: {
@@ -227,6 +234,9 @@ export class DispatchService {
             marketingOptIn?: boolean;
             marketingOptInAt?: Date;
             marketingOptInSource?: string;
+            smsOptIn?: boolean;
+            smsOptInAt?: Date;
+            smsOptInSource?: string;
           } = {};
           if (opts?.accountId && !existing.accountId) updates.accountId = opts.accountId;
           // Opportunistic contact backfill, but never adopt an email/phone that
@@ -250,6 +260,7 @@ export class DispatchService {
           // Only stamp opt-in if not already opted in — preserves the original
           // consent timestamp/source for audit.
           if (consentUpdate && !existing.marketingOptIn) Object.assign(updates, consentUpdate);
+          if (smsConsentUpdate && !existing.smsOptIn) Object.assign(updates, smsConsentUpdate);
           customer = Object.keys(updates).length
             ? await tx.customer.update({ where: { id: existing.id }, data: updates })
             : existing;
@@ -263,6 +274,7 @@ export class DispatchService {
               lastName,
               accountId: opts?.accountId ?? null,
               ...(consentUpdate ?? {}),
+              ...(smsConsentUpdate ?? {}),
             },
           });
         }
