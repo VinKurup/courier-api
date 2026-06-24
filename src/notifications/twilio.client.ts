@@ -35,11 +35,16 @@ export class TwilioClient {
       this.logger.debug(`Skipping SMS (not configured): "${input.body}" → ${input.to}`);
       return { sid: null };
     }
-    const msg = await this.client.messages.create({
-      to: input.to,
-      from: this.from,
-      body: input.body,
-    });
-    return { sid: msg.sid };
+    try {
+      const msg = await this.client.messages.create({
+        to: input.to,
+        from: this.from,
+        body: input.body,
+      });
+      return { sid: msg.sid };
+    } catch (err) {
+      this.logger.error(`Twilio send failed for ${input.to}: ${(err as Error).message}`);
+      throw err; // re-throw so BullMQ marks the job failed and retries
+    }
   }
 }
