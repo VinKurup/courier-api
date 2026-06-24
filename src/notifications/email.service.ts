@@ -9,6 +9,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { NOTIFICATION_QUEUE } from 'src/queues/queues.module';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
 import { ResendClient, SendInput } from './resend.client';
+import { signOrderToken } from '../reviews/review-token';
 
 export const SEND_EMAIL_JOB = 'send';
 export const RESERVATION_REMINDER_JOB = 'reservation-reminder';
@@ -386,6 +387,29 @@ export class EmailService {
   }
 
   // ─── Internal helpers ──────────────────────────────────────────────────────
+
+  /**
+   * Public storefront review link for an order: `https://<host>/review?t=<token>`.
+   * Host comes from the org's Storefront (custom domain wins, else subdomain +
+   * STOREFRONT_BASE_DOMAIN). The signed token pre-selects this order; if
+   * REVIEW_TOKEN_SECRET is unset the link degrades to a plain /review (the page
+   * auto-picks the customer's most recent eligible order). Null when the org has
+   * no storefront.
+   */
+  private async buildReviewUrl(organizationId: string, orderId: string): Promise<string | null> {
+    const storefront = await this.prisma.storefront.findUnique({
+      where: { organizationId },
+      select: { subdomain: true, customDomain: true },
+    });
+    if (!storefront) return null;
+    const baseDomain = (process.env.STOREFRONT_BASE_DOMAIN ?? 'runyourtable.com').toLowerCase();
+    const host = storefront.customDomain || `${storefront.subdomain}.${baseDomain}`;
+    const secret = process.env.REVIEW_TOKEN_SECRET;
+    const query = secret
+      ? `?t=${encodeURIComponent(signOrderToken(orderId, secret, { now: Date.now(), ttlSeconds: 60 * 60 * 24 * 75 }))}`
+      : '';
+    return `https://${host}/review${query}`;
+  }
 
   private async renderAndEnqueue(opts: {
     ctx: OrderContext | ReservationContext;
