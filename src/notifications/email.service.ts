@@ -9,6 +9,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { NOTIFICATION_QUEUE } from 'src/queues/queues.module';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
 import { ResendClient, SendInput } from './resend.client';
+import { signOrderToken } from '../reviews/review-token';
 
 export const SEND_EMAIL_JOB = 'send';
 export const RESERVATION_REMINDER_JOB = 'reservation-reminder';
@@ -114,6 +115,7 @@ export class EmailService {
   async sendOrderDelivered(orderId: string): Promise<void> {
     const ctx = await this.loadOrderContext(orderId);
     if (!ctx) return;
+    const reviewUrl = await this.buildReviewUrl(ctx.restaurant.organizationId, orderId);
     await this.renderAndEnqueue({
       ctx,
       template: 'order-delivered',
@@ -121,6 +123,22 @@ export class EmailService {
       preheader: `Order #${ctx.order.orderNumber} just arrived. Enjoy!`,
       tag: 'order-delivered',
       idempotencyKey: `order-delivered:${orderId}`,
+      extraVars: { reviewUrl },
+    });
+  }
+
+  async sendOrderPickedUp(orderId: string): Promise<void> {
+    const ctx = await this.loadOrderContext(orderId);
+    if (!ctx) return;
+    const reviewUrl = await this.buildReviewUrl(ctx.restaurant.organizationId, orderId);
+    await this.renderAndEnqueue({
+      ctx,
+      template: 'order-picked-up',
+      subject: `Thanks for your order — ${ctx.restaurant.name}`,
+      preheader: `Order #${ctx.order.orderNumber} — enjoy! Tap to leave a review.`,
+      tag: 'order-picked-up',
+      idempotencyKey: `order-picked-up:${orderId}`,
+      extraVars: { reviewUrl },
     });
   }
 
@@ -387,6 +405,39 @@ export class EmailService {
 
   // ─── Internal helpers ──────────────────────────────────────────────────────
 
+  /**
+   * Public storefront review link for an order: `<origin>/review?t=<token>`.
+   * A custom domain wins (always https). Otherwise the tenant subdomain is
+   * injected into STOREFRONT_PUBLIC_BASE — a single per-environment base URL
+   * (e.g. http://localhost:5174 in dev, https://runyourtable.com in prod) — so
+   * scheme, host, and port all come from config. The signed token pre-selects
+   * this order; without REVIEW_TOKEN_SECRET the link degrades to a plain
+   * /review. Null when the org has no storefront.
+   */
+  private async buildReviewUrl(organizationId: string, orderId: string): Promise<string | null> {
+    const storefront = await this.prisma.storefront.findUnique({
+      where: { organizationId },
+      select: { subdomain: true, customDomain: true },
+    });
+    if (!storefront) return null;
+
+    let origin: string;
+    if (storefront.customDomain) {
+      origin = `https://${storefront.customDomain}`;
+    } else {
+      const base = process.env.STOREFRONT_PUBLIC_BASE ?? 'https://runyourtable.com';
+      const u = new URL(base);
+      u.hostname = `${storefront.subdomain}.${u.hostname}`;
+      origin = u.origin;
+    }
+
+    const secret = process.env.REVIEW_TOKEN_SECRET;
+    const query = secret
+      ? `?t=${encodeURIComponent(signOrderToken(orderId, secret, { now: Date.now(), ttlSeconds: 60 * 60 * 24 * 75 }))}`
+      : '';
+    return `${origin}/review${query}`;
+  }
+
   private async renderAndEnqueue(opts: {
     ctx: OrderContext | ReservationContext;
     template: string;
@@ -394,8 +445,9 @@ export class EmailService {
     preheader: string;
     tag: string;
     idempotencyKey: string;
+    extraVars?: Record<string, unknown>;
   }): Promise<void> {
-    const { ctx, template, subject, preheader, tag, idempotencyKey } = opts;
+    const { ctx, template, subject, preheader, tag, idempotencyKey, extraVars } = opts;
     const unsubscribeUrl = `${this.appPublicUrl}/u/${this.generateUnsubscribeToken(ctx.customerId)}`;
     const vars: Record<string, unknown> = {
       subject,
@@ -411,6 +463,7 @@ export class EmailService {
     } else {
       vars.reservation = ctx.reservation;
     }
+    if (extraVars) Object.assign(vars, extraVars);
     const body = await this.liquid.renderFile(template, vars);
     const html = await this.liquid.renderFile('_layout', { ...vars, body });
 
@@ -478,7 +531,11 @@ export class EmailService {
       customerId: order.customer.id,
       firstName,
       toEmail,
-      restaurant: { name: order.restaurant.name, email: order.restaurant.email },
+      restaurant: {
+        name: order.restaurant.name,
+        email: order.restaurant.email,
+        organizationId: order.restaurant.organizationId,
+      },
       restaurantVars: restaurantToVars(order.restaurant),
       order: {
         id: order.id,
@@ -543,7 +600,11 @@ export class EmailService {
       customerId: reservation.customer.id,
       firstName,
       toEmail,
-      restaurant: { name: reservation.restaurant.name, email: reservation.restaurant.email },
+      restaurant: {
+        name: reservation.restaurant.name,
+        email: reservation.restaurant.email,
+        organizationId: reservation.restaurant.organizationId,
+      },
       restaurantVars: restaurantToVars(reservation.restaurant),
       reservation: {
         id: reservation.id,
@@ -642,7 +703,7 @@ interface BaseContext {
   customerId: string;
   firstName: string;
   toEmail: string;
-  restaurant: { name: string; email: string | null };
+  restaurant: { name: string; email: string | null; organizationId: string };
   restaurantVars: RestaurantVars;
 }
 

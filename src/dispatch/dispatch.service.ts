@@ -474,8 +474,9 @@ export class DispatchService {
 
   /**
    * Mark a PICKUP order as picked up by the customer — the true terminal for
-   * pickup. Must follow READY. Idempotent on re-entry. No customer email
-   * fires (READY already told them); loyalty was already credited on READY.
+   * pickup. Must follow READY. Idempotent on re-entry. Sends the "thanks,
+   * leave a review" email (the customer now has the food); loyalty was
+   * already credited on READY.
    */
   async markOrderPickedUp(orderId: string, organizationId: string, operatorId?: string): Promise<Order> {
     const order = await this.prisma.order.findUnique({
@@ -504,6 +505,9 @@ export class DispatchService {
       actorId: operatorId,
     });
     await this.realtime.emitOrderStatusById(orderId, OrderStatus.PICKED_UP);
+    // The order is now in the customer's hands → invite a review. Fires once:
+    // the early-return above (status === PICKED_UP) prevents a re-mark resend.
+    await this.email.sendOrderPickedUp(orderId);
     return updated;
   }
 
