@@ -127,6 +127,21 @@ export class EmailService {
     });
   }
 
+  async sendOrderPickedUp(orderId: string): Promise<void> {
+    const ctx = await this.loadOrderContext(orderId);
+    if (!ctx) return;
+    const reviewUrl = await this.buildReviewUrl(ctx.restaurant.organizationId, orderId);
+    await this.renderAndEnqueue({
+      ctx,
+      template: 'order-picked-up',
+      subject: `Thanks for your order — ${ctx.restaurant.name}`,
+      preheader: `Order #${ctx.order.orderNumber} — enjoy! Tap to leave a review.`,
+      tag: 'order-picked-up',
+      idempotencyKey: `order-picked-up:${orderId}`,
+      extraVars: { reviewUrl },
+    });
+  }
+
   async sendOrderCancelled(orderId: string): Promise<void> {
     const ctx = await this.loadOrderContext(orderId);
     if (!ctx) return;

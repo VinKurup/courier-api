@@ -273,6 +273,46 @@ describe('DispatchService.cancelOrder — loyalty reversal', () => {
   });
 });
 
+describe('DispatchService.markOrderPickedUp — review email', () => {
+  it('flips status to PICKED_UP and fires the pickup review email', async () => {
+    const prisma = {
+      order: {
+        findUnique: vi
+          .fn()
+          .mockResolvedValue({ id: 'o1', status: 'READY', type: 'PICKUP', restaurant: { organizationId: 'org_1' } }),
+        update: vi.fn().mockResolvedValue({ id: 'o1', status: 'PICKED_UP' }),
+      },
+    };
+    const email = { sendOrderPickedUp: vi.fn().mockResolvedValue(undefined) };
+    const realtime = { emitOrderStatusById: vi.fn().mockResolvedValue(undefined) };
+    const events = { record: vi.fn().mockResolvedValue(undefined) };
+
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        DispatchService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: LoyaltyService, useValue: {} },
+        { provide: CouponRedemptionService, useValue: {} },
+        { provide: EmailService, useValue: email },
+        { provide: RealtimeService, useValue: realtime },
+        { provide: OrderEventsService, useValue: events },
+        { provide: PaymentsService, useValue: {} },
+        { provide: DoorDashService, useValue: {} },
+        { provide: UberDirectService, useValue: {} },
+        { provide: getQueueToken(DISPATCH_QUEUE), useValue: { add: vi.fn() } },
+      ],
+    }).compile();
+    const service = moduleRef.get(DispatchService);
+
+    await service.markOrderPickedUp('o1', 'org_1', 'op_1');
+
+    expect(prisma.order.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'o1' }, data: expect.objectContaining({ status: 'PICKED_UP' }) }),
+    );
+    expect(email.sendOrderPickedUp).toHaveBeenCalledWith('o1');
+  });
+});
+
 describe('DispatchService.createCourierDelivery — 4xx auto-cancel loyalty reversal', () => {
   const courierOrder = {
     id: 'o1',
