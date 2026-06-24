@@ -115,6 +115,7 @@ export class EmailService {
   async sendOrderDelivered(orderId: string): Promise<void> {
     const ctx = await this.loadOrderContext(orderId);
     if (!ctx) return;
+    const reviewUrl = await this.buildReviewUrl(ctx.restaurant.organizationId, orderId);
     await this.renderAndEnqueue({
       ctx,
       template: 'order-delivered',
@@ -122,6 +123,7 @@ export class EmailService {
       preheader: `Order #${ctx.order.orderNumber} just arrived. Enjoy!`,
       tag: 'order-delivered',
       idempotencyKey: `order-delivered:${orderId}`,
+      extraVars: { reviewUrl },
     });
   }
 
@@ -418,8 +420,9 @@ export class EmailService {
     preheader: string;
     tag: string;
     idempotencyKey: string;
+    extraVars?: Record<string, unknown>;
   }): Promise<void> {
-    const { ctx, template, subject, preheader, tag, idempotencyKey } = opts;
+    const { ctx, template, subject, preheader, tag, idempotencyKey, extraVars } = opts;
     const unsubscribeUrl = `${this.appPublicUrl}/u/${this.generateUnsubscribeToken(ctx.customerId)}`;
     const vars: Record<string, unknown> = {
       subject,
@@ -435,6 +438,7 @@ export class EmailService {
     } else {
       vars.reservation = ctx.reservation;
     }
+    if (extraVars) Object.assign(vars, extraVars);
     const body = await this.liquid.renderFile(template, vars);
     const html = await this.liquid.renderFile('_layout', { ...vars, body });
 
@@ -502,7 +506,11 @@ export class EmailService {
       customerId: order.customer.id,
       firstName,
       toEmail,
-      restaurant: { name: order.restaurant.name, email: order.restaurant.email },
+      restaurant: {
+        name: order.restaurant.name,
+        email: order.restaurant.email,
+        organizationId: order.restaurant.organizationId,
+      },
       restaurantVars: restaurantToVars(order.restaurant),
       order: {
         id: order.id,
@@ -567,7 +575,11 @@ export class EmailService {
       customerId: reservation.customer.id,
       firstName,
       toEmail,
-      restaurant: { name: reservation.restaurant.name, email: reservation.restaurant.email },
+      restaurant: {
+        name: reservation.restaurant.name,
+        email: reservation.restaurant.email,
+        organizationId: reservation.restaurant.organizationId,
+      },
       restaurantVars: restaurantToVars(reservation.restaurant),
       reservation: {
         id: reservation.id,
@@ -666,7 +678,7 @@ interface BaseContext {
   customerId: string;
   firstName: string;
   toEmail: string;
-  restaurant: { name: string; email: string | null };
+  restaurant: { name: string; email: string | null; organizationId: string };
   restaurantVars: RestaurantVars;
 }
 
