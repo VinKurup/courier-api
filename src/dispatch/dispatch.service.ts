@@ -67,7 +67,7 @@ export class DispatchService {
     private doorDashService: DoorDashService,
     private uberDirectService: UberDirectService,
     private email: EmailService,
-    private readonly sms: SmsService,
+    private sms: SmsService,
     private loyalty: LoyaltyService,
     private couponRedemption: CouponRedemptionService,
     private realtime: RealtimeService,
