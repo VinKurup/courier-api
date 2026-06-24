@@ -24,6 +24,7 @@ import { DISPATCH_QUEUE } from 'src/queues/queues.module';
 import { DoorDashService } from 'src/doordash/doordash.service';
 import { UberDirectService } from 'src/uber-direct/uber-direct.service';
 import { EmailService } from 'src/notifications/email.service';
+import { SmsService } from 'src/notifications/sms.service';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
 import { CouponRedemptionService } from 'src/coupons/coupon-redemption.service';
 import { RealtimeService } from 'src/realtime/realtime.service';
@@ -66,6 +67,7 @@ export class DispatchService {
     private doorDashService: DoorDashService,
     private uberDirectService: UberDirectService,
     private email: EmailService,
+    private readonly sms: SmsService,
     private loyalty: LoyaltyService,
     private couponRedemption: CouponRedemptionService,
     private realtime: RealtimeService,
@@ -480,6 +482,7 @@ export class DispatchService {
     });
     await this.creditLoyaltyOnPickupReady(orderId);
     await this.email.sendOrderReady(orderId);
+    await this.sms.sendOrderReady(orderId);
     await this.realtime.emitOrderStatusById(orderId, OrderStatus.READY);
     return updated;
   }
@@ -635,6 +638,7 @@ export class DispatchService {
       },
     });
     await this.email.sendOrderCancelled(orderId);
+    await this.sms.sendOrderCancelled(orderId);
     await this.realtime.emitOrderCancelledById(orderId);
 
     this.logger.log(
