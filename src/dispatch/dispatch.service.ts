@@ -949,6 +949,7 @@ export class DispatchService {
           `Order ${order.id} cancelled — ${this.courierProvider} rejected delivery: ${(err as Error).message}`,
         );
         await this.email.sendOrderCancelled(order.id);
+        await this.sms.sendOrderCancelled(order.id);
         await this.realtime.emitOrderCancelledById(order.id);
         return;
       }

@@ -422,6 +422,7 @@ describe('DispatchService.createCourierDelivery — 4xx auto-cancel loyalty reve
       reverseRedemption: vi.fn().mockResolvedValue(undefined),
     };
     const email = { sendOrderCancelled: vi.fn().mockResolvedValue(undefined) };
+    const sms = makeSmsMock();
     const realtime = { emitOrderCancelledById: vi.fn().mockResolvedValue(undefined) };
 
     const moduleRef = await Test.createTestingModule({
@@ -431,7 +432,7 @@ describe('DispatchService.createCourierDelivery — 4xx auto-cancel loyalty reve
         { provide: LoyaltyService, useValue: loyalty },
         { provide: CouponRedemptionService, useValue: {} },
         { provide: EmailService, useValue: email },
-        { provide: SmsService, useValue: makeSmsMock() },
+        { provide: SmsService, useValue: sms },
         { provide: RealtimeService, useValue: realtime },
         { provide: OrderEventsService, useValue: { record: vi.fn() } },
         { provide: PaymentsService, useValue: {} },
@@ -450,6 +451,7 @@ describe('DispatchService.createCourierDelivery — 4xx auto-cancel loyalty reve
     expect(loyalty.reverseOrderEarn).toHaveBeenCalledWith('o1');
     expect(loyalty.reverseRedemption).toHaveBeenCalledWith('o1');
     expect(email.sendOrderCancelled).toHaveBeenCalledWith('o1');
+    expect(sms.sendOrderCancelled).toHaveBeenCalledWith('o1');
   });
 });
 
