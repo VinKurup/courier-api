@@ -17,6 +17,10 @@ describe('toE164', () => {
   it('returns null for unparseable junk', () => {
     expect(toE164('not-a-phone')).toBeNull();
   });
+
+  it('trims surrounding whitespace before parsing', () => {
+    expect(toE164('  5551234567  ')).toBe('+15551234567');
+  });
 });
 
 describe('phoneMatchVariants', () => {

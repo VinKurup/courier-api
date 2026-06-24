@@ -12,7 +12,7 @@ import { parsePhoneNumberFromString } from 'libphonenumber-js';
  */
 export function toE164(raw: string): string | null {
   if (!raw) return null;
-  const parsed = parsePhoneNumberFromString(raw, 'CA');
+  const parsed = parsePhoneNumberFromString(raw.trim(), 'CA');
   return parsed && parsed.isPossible() ? parsed.number : null;
 }
 
