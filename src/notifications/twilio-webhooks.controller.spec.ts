@@ -42,4 +42,22 @@ describe('TwilioWebhooksController', () => {
     await controller.handle(makeReq({ From: '+15551234567', Body: 'where is my food' }), 'sig');
     expect(updateMany).not.toHaveBeenCalled();
   });
+
+  it('rejects a request when required env is missing', async () => {
+    delete process.env.TWILIO_AUTH_TOKEN;
+    const updateMany = vi.fn();
+    const controller = new TwilioWebhooksController({ customer: { updateMany } } as any);
+    await expect(controller.handle(makeReq({ From: '+15551234567', Body: 'STOP' }), 'sig')).rejects.toThrow();
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects a forged signature when verification is enabled', async () => {
+    delete process.env.TWILIO_WEBHOOK_SKIP_VERIFY; // force real verification
+    const updateMany = vi.fn();
+    const controller = new TwilioWebhooksController({ customer: { updateMany } } as any);
+    await expect(
+      controller.handle(makeReq({ From: '+15551234567', Body: 'STOP' }), 'definitely-not-a-valid-signature'),
+    ).rejects.toThrow();
+    expect(updateMany).not.toHaveBeenCalled();
+  });
 });

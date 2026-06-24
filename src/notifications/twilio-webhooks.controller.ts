@@ -1,4 +1,4 @@
-import { Controller, Post, Req, Headers, BadRequestException, Logger } from '@nestjs/common';
+import { Controller, Post, Req, Headers, Header, BadRequestException, Logger } from '@nestjs/common';
 import type { Request } from 'express';
 import twilio from 'twilio';
 import { Public } from 'src/auth/public.decorator';
@@ -26,7 +26,8 @@ export class TwilioWebhooksController {
 
   @Post()
   @Public()
-  async handle(@Req() req: Request, @Headers('x-twilio-signature') signature: string): Promise<string> {
+  @Header('Content-Type', 'text/xml; charset=utf-8')
+  async handle(@Req() req: Request, @Headers('x-twilio-signature') signature: string | undefined): Promise<string> {
     const token = process.env.TWILIO_AUTH_TOKEN;
     const url = process.env.TWILIO_INBOUND_WEBHOOK_URL;
     if (!token || !url) {
@@ -57,6 +58,10 @@ export class TwilioWebhooksController {
   private async setOptIn(fromE164: string, value: boolean, reason: string): Promise<void> {
     const variants = phoneMatchVariants(fromE164);
     if (!variants.length) return;
+    // Match by phone across ALL organizations (no org filter): a carrier STOP is
+    // the person opting out, not one restaurant's customer — sending after STOP
+    // violates TCPA/CASL regardless of which org sent it. START symmetrically
+    // restores them. This is deliberate.
     const result = await this.prisma.customer.updateMany({
       where: { phone: { in: variants }, smsOptIn: !value },
       data: value
