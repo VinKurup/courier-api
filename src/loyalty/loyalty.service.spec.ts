@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import { BadRequestException } from '@nestjs/common';
 import { LoyaltyService } from './loyalty.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { StorefrontCacheService } from '../storefronts/storefront-cache.service.js';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 
 function makePrismaMock() {
@@ -29,6 +30,7 @@ async function build(prisma: ReturnType<typeof makePrismaMock>) {
       LoyaltyService,
       { provide: PrismaService, useValue: prisma },
       { provide: CACHE_MANAGER, useValue: { get: vi.fn(), set: vi.fn(), del: vi.fn() } },
+      { provide: StorefrontCacheService, useValue: { invalidateOrg: vi.fn() } },
     ],
   }).compile();
   return moduleRef.get(LoyaltyService);
@@ -107,6 +109,7 @@ describe('LoyaltyService.applyRedemption', () => {
         LoyaltyService,
         { provide: PrismaService, useValue: prisma },
         { provide: CACHE_MANAGER, useValue: { get: vi.fn(), set: vi.fn(), del: vi.fn() } },
+        { provide: StorefrontCacheService, useValue: { invalidateOrg: vi.fn() } },
       ],
     }).compile();
     return moduleRef.get(LoyaltyService);
@@ -153,6 +156,7 @@ describe('LoyaltyService.reverseRedemption', () => {
         LoyaltyService,
         { provide: PrismaService, useValue: prisma },
         { provide: CACHE_MANAGER, useValue: { get: vi.fn(), set: vi.fn(), del: vi.fn() } },
+        { provide: StorefrontCacheService, useValue: { invalidateOrg: vi.fn() } },
       ],
     }).compile();
     return moduleRef.get(LoyaltyService);

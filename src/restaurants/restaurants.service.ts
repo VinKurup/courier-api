@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { OperatingException, OperatingHour, Prisma, Restaurant } from 'src/generated/prisma/client';
+import { StorefrontCacheService } from 'src/storefronts/storefront-cache.service';
 import type { CreateOperatingExceptionDto, OperatingHourInput } from './dto/operating-hours.dto';
 
 // Edmonton city center — placeholder for the pilot until we add geocoding.
@@ -20,7 +21,10 @@ function slugify(s: string): string {
 
 @Injectable()
 export class RestaurantsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private readonly storefrontCache: StorefrontCacheService,
+  ) {}
 
   async create(
     data: Omit<Prisma.RestaurantUncheckedCreateInput, 'lat' | 'lng'> & {
@@ -136,6 +140,7 @@ export class RestaurantsService {
         }),
       ),
     );
+    await this.storefrontCache.invalidateOrg(organizationId);
   }
 
   async reorderCategoryItems(categoryId: string, organizationId: string, itemIds: string[]) {
@@ -154,6 +159,7 @@ export class RestaurantsService {
         }),
       ),
     );
+    await this.storefrontCache.invalidateOrg(organizationId);
   }
 
   async updateMenuItemStatus(itemId: string, organizationId: string, status: 'ACTIVE' | 'OUT_OF_STOCK') {
@@ -163,10 +169,12 @@ export class RestaurantsService {
     if (!item) {
       throw new NotFoundException(`Menu item ${itemId} not found`);
     }
-    return this.prisma.menuItem.update({
+    const updated = await this.prisma.menuItem.update({
       where: { id: itemId },
       data: { status },
     });
+    await this.storefrontCache.invalidateOrg(organizationId);
+    return updated;
   }
 
   async findOne(id: string, organizationId: string): Promise<Restaurant | null> {
@@ -180,14 +188,18 @@ export class RestaurantsService {
     await this.prisma.restaurant.findFirstOrThrow({
       where: { id, organizationId },
     });
-    return this.prisma.restaurant.update({ where: { id }, data });
+    const updated = await this.prisma.restaurant.update({ where: { id }, data });
+    await this.storefrontCache.invalidateOrg(organizationId);
+    return updated;
   }
 
   async remove(id: string, organizationId: string): Promise<Restaurant> {
     await this.prisma.restaurant.findFirstOrThrow({
       where: { id, organizationId },
     });
-    return this.prisma.restaurant.delete({ where: { id } });
+    const removed = await this.prisma.restaurant.delete({ where: { id } });
+    await this.storefrontCache.invalidateOrg(organizationId);
+    return removed;
   }
 
   // ─── Operating hours (weekly recurring) ─────────────────────────────────
@@ -235,6 +247,7 @@ export class RestaurantsService {
         }),
       ),
     ]);
+    await this.storefrontCache.invalidateOrg(organizationId);
 
     return this.prisma.operatingHour.findMany({
       where: { restaurantId },

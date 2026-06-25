@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { StorefrontCacheService } from 'src/storefronts/storefront-cache.service';
 import { MenuChangeSetService } from './menu-change-set.service';
 
 function makeCacheMock() {
@@ -44,6 +45,7 @@ describe('MenuChangeSetService — cache CRUD', () => {
         MenuChangeSetService,
         { provide: PrismaService, useValue: prisma },
         { provide: CACHE_MANAGER, useValue: cache },
+        { provide: StorefrontCacheService, useValue: { invalidateOrg: vi.fn() } },
       ],
     }).compile();
     service = moduleRef.get(MenuChangeSetService);
@@ -101,6 +103,7 @@ describe('MenuChangeSetService — confirm', () => {
         MenuChangeSetService,
         { provide: PrismaService, useValue: prisma },
         { provide: CACHE_MANAGER, useValue: cache },
+        { provide: StorefrontCacheService, useValue: { invalidateOrg: vi.fn() } },
       ],
     }).compile();
     service = moduleRef.get(MenuChangeSetService);
@@ -181,6 +184,7 @@ describe('MenuChangeSetService — temp-ID machinery', () => {
         MenuChangeSetService,
         { provide: PrismaService, useValue: prisma },
         { provide: CACHE_MANAGER, useValue: cache },
+        { provide: StorefrontCacheService, useValue: { invalidateOrg: vi.fn() } },
       ],
     }).compile();
     service = moduleRef.get(MenuChangeSetService);
@@ -244,6 +248,7 @@ describe('MenuChangeSetService — category ops', () => {
         MenuChangeSetService,
         { provide: PrismaService, useValue: prisma },
         { provide: CACHE_MANAGER, useValue: cache },
+        { provide: StorefrontCacheService, useValue: { invalidateOrg: vi.fn() } },
       ],
     }).compile();
     service = moduleRef.get(MenuChangeSetService);
@@ -356,6 +361,7 @@ describe('MenuChangeSetService — modifier ops', () => {
         MenuChangeSetService,
         { provide: PrismaService, useValue: prisma },
         { provide: CACHE_MANAGER, useValue: cache },
+        { provide: StorefrontCacheService, useValue: { invalidateOrg: vi.fn() } },
       ],
     }).compile();
     service = moduleRef.get(MenuChangeSetService);

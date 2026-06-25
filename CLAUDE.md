@@ -48,7 +48,7 @@ Leave `STOREFRONT_DIST_PATH` unset and run storefront-web on its own Vite dev se
 **Caching**
 - `/robots.txt`, `/sitemap.xml`, `/sitemap-index.xml`: `public, max-age=3600`
 - Tenant HTML: `no-store` (storefront edits propagate immediately)
-- Per-storefront content is not cached server-side — same DB lookup the SPA itself needs. The SPA shell (`dist/index.html`) is read once and cached in-memory when `NODE_ENV=production`.
+- The resolved `GET /v1/storefronts/by-host` payload (storefront + restaurant + menu) is cached in Redis, keyed by hostname, by `StorefrontCacheService` (5 min TTL). Operator edits invalidate explicitly: every write service that touches the payload (storefront publish/settings, restaurant + hours, menu change-set + ingestion, coupons, loyalty) calls `storefrontCache.invalidateOrg(orgId)` so changes show immediately. The TTL is only a backstop for changes with no edit event — chiefly carousel slides whose coupon is scheduled to start/expire at a wall-clock time. The SPA shell (`dist/index.html`) is read once and cached in-memory when `NODE_ENV=production`.
 
 # gstack
 

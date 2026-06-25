@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CrawlerService } from 'src/storefronts/ingestion/crawler.service';
+import { StorefrontCacheService } from 'src/storefronts/storefront-cache.service';
 import { MenuExtractorService, type ExtractedMenu } from './menu-extractor.service';
 
 // Fetched-and-base64ed sources are passed inline to the LLM. Cap so we don't
@@ -22,6 +23,7 @@ export class MenuIngestionService {
     private readonly prisma: PrismaService,
     private readonly crawler: CrawlerService,
     private readonly extractor: MenuExtractorService,
+    private readonly storefrontCache: StorefrontCacheService,
   ) {}
 
   /**
@@ -140,6 +142,7 @@ export class MenuIngestionService {
       where: { id: jobId },
       data: { status: 'applied', appliedAt: new Date() },
     });
+    await this.storefrontCache.invalidateOrg(orgId);
 
     return { createdCategories, createdItems };
   }

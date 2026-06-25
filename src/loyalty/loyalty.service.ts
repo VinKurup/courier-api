@@ -3,6 +3,7 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { StorefrontCacheService } from 'src/storefronts/storefront-cache.service';
 import {
   LoyaltyEarnMode,
   LoyaltyTransactionReason,
@@ -76,6 +77,7 @@ export class LoyaltyService {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
+    private readonly storefrontCache: StorefrontCacheService,
   ) {}
 
   /**
@@ -94,11 +96,15 @@ export class LoyaltyService {
   }
 
   async updateProgram(organizationId: string, dto: UpdateLoyaltyProgramDto): Promise<LoyaltyProgram> {
-    return this.prisma.loyaltyProgram.upsert({
+    const program = await this.prisma.loyaltyProgram.upsert({
       where: { organizationId },
       create: { organizationId, ...dto },
       update: dto,
     });
+    // Only `isActive` surfaces in the storefront payload, but invalidating on
+    // any program change is cheap and keeps this simple.
+    await this.storefrontCache.invalidateOrg(organizationId);
+    return program;
   }
 
   async listRewards(organizationId: string): Promise<LoyaltyReward[]> {
@@ -473,6 +479,7 @@ export class LoyaltyService {
     ]);
 
     await this.cache.del(DRAFT_KEY_PREFIX + draftId);
+    await this.storefrontCache.invalidateOrg(organizationId);
     return this.prisma.loyaltyProgram.findUniqueOrThrow({ where: { organizationId } });
   }
 

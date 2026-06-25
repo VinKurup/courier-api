@@ -15,6 +15,7 @@ import { QueuesModule } from './queues/queues.module';
 import { BillingModule } from './billing/billing.module';
 import { RestaurantsModule } from './restaurants/restaurants.module';
 import { StorefrontsModule } from './storefronts/storefronts.module';
+import { StorefrontCacheModule } from './storefronts/storefront-cache.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { DispatchModule } from './dispatch/dispatch.module';
 import { PaymentsModule } from './payments/payments.module';
@@ -60,6 +61,7 @@ import { ContentModule } from './content/content.module';
     QueuesModule,
     BillingModule,
     RestaurantsModule,
+    StorefrontCacheModule,
     StorefrontsModule,
     UploadsModule,
     DispatchModule,

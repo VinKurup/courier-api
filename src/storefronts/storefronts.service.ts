@@ -9,9 +9,35 @@ import { RestaurantsService } from 'src/restaurants/restaurants.service';
 import { isCouponLive } from 'src/coupons/coupons.service';
 import { taxRateForRestaurant } from 'src/tax/canadian-tax';
 import { resolveThemeFonts } from './fonts/font-catalog';
+import { StorefrontCacheService } from './storefront-cache.service';
 
 const PREVIEW_TOKEN_PREFIX = 'storefront_preview:';
 const PREVIEW_TOKEN_TTL_MS = 60 * 60 * 1000;
+
+/**
+ * Columns safe to serve on the unauthenticated by-host route. Whitelist (not
+ * blacklist) so any column added later is excluded by default — notably omits
+ * `draft` / `draftUpdatedAt` (operator's unpublished content) and the
+ * Cloudflare custom-domain provisioning fields, none of which the storefront
+ * client reads.
+ */
+const PUBLIC_STOREFRONT_SELECT = {
+  id: true,
+  organizationId: true,
+  customDomain: true,
+  subdomain: true,
+  theme: true,
+  sections: true,
+  header: true,
+  footer: true,
+  seoTitle: true,
+  seoDescription: true,
+  faviconUrl: true,
+  isLive: true,
+  storefrontMode: true,
+  updatedAt: true,
+  createdAt: true,
+} satisfies Prisma.StorefrontSelect;
 
 interface CarouselSlide {
   image?: string;
@@ -55,6 +81,7 @@ export class StorefrontsService {
     private prisma: PrismaService,
     private restaurants: RestaurantsService,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
+    private readonly storefrontCache: StorefrontCacheService,
   ) {
     this.baseDomain = (process.env.STOREFRONT_BASE_DOMAIN ?? 'runyourtable.com').toLowerCase();
   }
@@ -94,6 +121,18 @@ export class StorefrontsService {
     const host = rawHost.toLowerCase().split(':')[0];
     if (!host) return null;
 
+    const cached =
+      await this.storefrontCache.get<Awaited<ReturnType<StorefrontsService['buildByHostPayload']>>>(host);
+    if (cached) return cached;
+
+    const payload = await this.buildByHostPayload(host);
+    // Only successful resolutions are cached. A miss (unknown host / not live)
+    // stays uncached so flipping a storefront live shows up immediately.
+    if (payload) await this.storefrontCache.set(host, payload);
+    return payload;
+  }
+
+  private async buildByHostPayload(host: string) {
     const storefront = await this.lookupStorefront(host);
     if (!storefront || !storefront.isLive) return null;
 
@@ -130,7 +169,6 @@ export class StorefrontsService {
         organization: {
           id: storefront.organizationId,
           loyaltyProgram: loyaltyProgram ?? { isActive: false },
-          storefront: filteredStorefront,
         },
       },
       menu,
@@ -198,6 +236,7 @@ export class StorefrontsService {
     for (const candidate of candidates) {
       const match = await this.prisma.storefront.findUnique({
         where: { customDomain: candidate },
+        select: PUBLIC_STOREFRONT_SELECT,
       });
       if (match) return match;
     }
@@ -205,7 +244,10 @@ export class StorefrontsService {
     const subdomain = this.extractSubdomain(host);
     if (!subdomain) return null;
 
-    return this.prisma.storefront.findUnique({ where: { subdomain } });
+    return this.prisma.storefront.findUnique({
+      where: { subdomain },
+      select: PUBLIC_STOREFRONT_SELECT,
+    });
   }
 
   // ────────────────────────────────────────────────────────────────────────
@@ -277,10 +319,12 @@ export class StorefrontsService {
       // mean "no change to published" so we skip them.
       if (draft[key] !== undefined) data[key] = draft[key];
     }
-    return this.prisma.storefront.update({
+    const published = await this.prisma.storefront.update({
       where: { organizationId: orgId },
       data: data as Prisma.StorefrontUpdateInput,
     });
+    await this.storefrontCache.invalidateOrg(orgId);
+    return published;
   }
 
   /** Drop any pending draft. Idempotent — returns the row in either case. */

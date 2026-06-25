@@ -23,6 +23,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { CustomDomainService } from 'src/storefronts/custom-domain.service';
 import { IngestionService } from 'src/storefronts/ingestion/ingestion.service';
 import { StorefrontsService, type StorefrontContentPatch } from 'src/storefronts/storefronts.service';
+import { StorefrontCacheService } from 'src/storefronts/storefront-cache.service';
 import { resolveThemeFonts } from 'src/storefronts/fonts/font-catalog';
 
 class BrandResponse {
@@ -58,6 +59,7 @@ export class BrandController {
     private readonly customDomainService: CustomDomainService,
     private readonly ingestionService: IngestionService,
     private readonly storefrontsService: StorefrontsService,
+    private readonly storefrontCache: StorefrontCacheService,
   ) {}
 
   /** Get the org's brand settings */
@@ -253,6 +255,9 @@ export class BrandController {
         },
         update: settings,
       });
+      // Settings (isLive / subdomain / customDomain) change the published row
+      // directly, so the public payload must refresh now, not on TTL.
+      await this.storefrontCache.invalidateOrg(orgId);
     }
 
     return this.getStorefront(req);

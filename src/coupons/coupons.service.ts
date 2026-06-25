@@ -4,6 +4,7 @@ import type { Cache } from 'cache-manager';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import type { Coupon, DiscountType, Prisma } from 'src/generated/prisma/client';
+import { StorefrontCacheService } from 'src/storefronts/storefront-cache.service';
 import type { CouponItemRestrictions, CouponFreeItem, CouponCustomerEligibility } from './entities/coupon.entity';
 
 const DRAFT_TTL_MS = 10 * 60 * 1000;
@@ -56,6 +57,7 @@ export class CouponsService {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
+    private readonly storefrontCache: StorefrontCacheService,
   ) {}
 
   // ─── List / toggle / delete (admin-facing REST) ─────────────────────────
@@ -72,10 +74,12 @@ export class CouponsService {
       where: { id, organizationId },
     });
     if (!coupon) throw new NotFoundException('Coupon not found');
-    return this.prisma.coupon.update({
+    const updated = await this.prisma.coupon.update({
       where: { id },
       data: { isActive: !coupon.isActive },
     });
+    await this.storefrontCache.invalidateOrg(organizationId);
+    return updated;
   }
 
   async delete(id: string, organizationId: string): Promise<Coupon> {
@@ -83,7 +87,9 @@ export class CouponsService {
       where: { id, organizationId },
     });
     if (!coupon) throw new NotFoundException('Coupon not found');
-    return this.prisma.coupon.delete({ where: { id } });
+    const deleted = await this.prisma.coupon.delete({ where: { id } });
+    await this.storefrontCache.invalidateOrg(organizationId);
+    return deleted;
   }
 
   /**
@@ -182,6 +188,7 @@ export class CouponsService {
         data: this.draftToWriteData(draft, { includeCode: draft.code !== existing.code }),
       });
       await this.cache.del(DRAFT_KEY_PREFIX + draftId);
+      await this.storefrontCache.invalidateOrg(organizationId);
       return updated;
     }
 
@@ -192,6 +199,7 @@ export class CouponsService {
           data: this.draftToWriteData({ ...draft, code }, { includeCode: true }),
         });
         await this.cache.del(DRAFT_KEY_PREFIX + draftId);
+        await this.storefrontCache.invalidateOrg(organizationId);
         return created;
       } catch (e) {
         if (this.isUniqueViolation(e) && attempt < MAX_CODE_RETRIES) {

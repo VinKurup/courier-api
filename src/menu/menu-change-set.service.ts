@@ -4,6 +4,7 @@ import type { Cache } from 'cache-manager';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import type { Prisma } from 'src/generated/prisma/client';
+import { StorefrontCacheService } from 'src/storefronts/storefront-cache.service';
 import { validateAvailabilityWindow } from './menu-availability';
 
 /** Spec parks longer than coupons' 10 min: a half-built menu set shouldn't expire mid-review. */
@@ -57,6 +58,7 @@ export class MenuChangeSetService {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
+    private readonly storefrontCache: StorefrontCacheService,
   ) {}
 
   private key(organizationId: string): string {
@@ -106,6 +108,7 @@ export class MenuChangeSetService {
       }
     });
     await this.cache.del(this.key(organizationId));
+    await this.storefrontCache.invalidateOrg(organizationId);
     return { applied: set.ops.length };
   }
 
