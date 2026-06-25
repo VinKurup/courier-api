@@ -55,6 +55,7 @@ model Organization {
   contentPreferences ContentPreferences?
   contentDecisions   ContentDecision[]
   reviews            Review[]
+  attributionEvents  AttributionEvent[]
 }
 
 // ─── Billing / Subscriptions ────────────────────────────────────────────────
@@ -477,6 +478,7 @@ model Order {
   couponUsages        CouponUsage[]
   loyaltyTransactions LoyaltyTransaction[]
   review              Review?
+  attributionEvents   AttributionEvent[]
 
   @@unique([restaurantId, orderNumber])
   @@index([restaurantId])
@@ -574,6 +576,7 @@ model Customer {
   reservations         Reservation[]
   newsletterRecipients NewsletterRecipient[]
   reviews              Review[]
+  attributionEvents    AttributionEvent[]
 
   @@unique([organizationId, email])
   @@unique([organizationId, phone])
@@ -815,6 +818,27 @@ model CouponUsage {
   createdAt     DateTime @default(now()) @db.Timestamptz
 
   @@index([couponId])
+  @@index([orderId])
+}
+
+model AttributionEvent {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaignKey    String // opaque id of the send/message; must not contain ':'
+  customerId     String?
+  customer       Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  tappedAt              DateTime? @db.Timestamptz
+  orderId               String?
+  order                 Order?    @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  convertedValueInCents Int?
+
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  @@unique([campaignKey, customerId])
+  @@index([organizationId])
+  @@index([campaignKey])
   @@index([orderId])
 }
 
