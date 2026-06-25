@@ -47,7 +47,7 @@ export class AttributionService {
     const ref = this.tokens.verify(token);
     if (!ref) return false;
     await this.prisma.attributionEvent.updateMany({
-      where: { campaignKey: ref.campaignKey, customerId: ref.customerId, tappedAt: null },
+      where: { organizationId: ref.organizationId, campaignKey: ref.campaignKey, customerId: ref.customerId, tappedAt: null },
       data: { tappedAt: new Date() },
     });
     return true;
@@ -57,7 +57,7 @@ export class AttributionService {
     const ref = this.tokens.verify(token);
     if (!ref) return false;
     await this.prisma.attributionEvent.updateMany({
-      where: { campaignKey: ref.campaignKey, customerId: ref.customerId, orderId: null },
+      where: { organizationId: ref.organizationId, campaignKey: ref.campaignKey, customerId: ref.customerId, orderId: null },
       data: { orderId, convertedValueInCents: valueInCents },
     });
     return true;

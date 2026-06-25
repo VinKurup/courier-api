@@ -44,7 +44,7 @@ describe('AttributionService', () => {
     const ok = await svc.recordTap(token);
     expect(ok).toBe(true);
     expect(prisma.attributionEvent.updateMany).toHaveBeenCalledWith({
-      where: { campaignKey: 'camp_1', customerId: 'cus_1', tappedAt: null },
+      where: { organizationId: 'org_1', campaignKey: 'camp_1', customerId: 'cus_1', tappedAt: null },
       data: { tappedAt: expect.any(Date) },
     });
   });
@@ -62,7 +62,7 @@ describe('AttributionService', () => {
     const ok = await svc.recordConversion(token, 'ord_9', 2400);
     expect(ok).toBe(true);
     expect(prisma.attributionEvent.updateMany).toHaveBeenCalledWith({
-      where: { campaignKey: 'camp_1', customerId: 'cus_1', orderId: null },
+      where: { organizationId: 'org_1', campaignKey: 'camp_1', customerId: 'cus_1', orderId: null },
       data: { orderId: 'ord_9', convertedValueInCents: 2400 },
     });
   });
