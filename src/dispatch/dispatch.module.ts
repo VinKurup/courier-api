@@ -14,10 +14,12 @@ import { CouponsModule } from 'src/coupons/coupons.module';
 import { RealtimeModule } from 'src/realtime/realtime.module';
 import { OrderEventsModule } from 'src/order-events/order-events.module';
 import { PaymentsModule } from 'src/payments/payments.module';
+import { AttributionModule } from '../attribution/attribution.module';
 
 @Module({
   imports: [
     PrismaModule,
+    AttributionModule,
     QueuesModule,
     RestaurantsModule,
     DoorDashModule,

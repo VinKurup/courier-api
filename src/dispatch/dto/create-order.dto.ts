@@ -188,4 +188,8 @@ export class CreateOrderDto {
   @IsBoolean()
   @IsOptional()
   marketingOptIn?: boolean;
+
+  @IsString()
+  @IsOptional()
+  attributionToken?: string;
 }

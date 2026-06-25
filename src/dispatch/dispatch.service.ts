@@ -20,6 +20,8 @@ import {
   Restaurant,
 } from 'src/generated/prisma/client';
 import { CreateOrderDto } from './dto/create-order.dto';
+import { AttributionService } from '../attribution/attribution.service';
+import { applyAttribution } from './dispatch.attribution';
 import { DISPATCH_QUEUE } from 'src/queues/queues.module';
 import { DoorDashService } from 'src/doordash/doordash.service';
 import { UberDirectService } from 'src/uber-direct/uber-direct.service';
@@ -72,6 +74,7 @@ export class DispatchService {
     private events: OrderEventsService,
     @Inject(forwardRef(() => PaymentsService))
     private payments: PaymentsService,
+    private readonly attribution: AttributionService,
     @InjectQueue(DISPATCH_QUEUE) private dispatchQueue: Queue,
   ) {
     const raw = (process.env.COURIER_PROVIDER ?? 'doordash').toLowerCase();
@@ -183,7 +186,7 @@ export class DispatchService {
       if (existingOrder) return existingOrder;
     }
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      const order = await this.prisma.$transaction(async (tx) => {
         const restaurant = await tx.restaurant.findUniqueOrThrow({
           where: { id: dto.restaurantId },
           select: { organizationId: true, province: true, collectsTax: true },
@@ -401,6 +404,14 @@ export class DispatchService {
 
         return order;
       });
+
+      await applyAttribution(
+        this.attribution,
+        { id: order.id, totalInCents: order.totalInCents },
+        dto.attributionToken,
+      );
+
+      return order;
     } catch (err) {
       // Race backstop: a concurrent duplicate lost the unique-index insert.
       // Re-fetch the winner by clientRequestId and return it.
