@@ -4,6 +4,7 @@ import { EmailService } from './email.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { ResendClient } from './resend.client';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
+import { AttributionService } from 'src/attribution/attribution.service';
 import { NOTIFICATION_QUEUE } from 'src/queues/queues.module';
 
 function makePrismaMock() {
@@ -17,6 +18,7 @@ async function buildService(prisma: ReturnType<typeof makePrismaMock>) {
       { provide: PrismaService, useValue: prisma },
       { provide: ResendClient, useValue: { send: vi.fn() } },
       { provide: LoyaltyService, useValue: {} },
+      { provide: AttributionService, useValue: { buildLink: vi.fn() } },
       { provide: getQueueToken(NOTIFICATION_QUEUE), useValue: { add: vi.fn() } },
     ],
   }).compile();
