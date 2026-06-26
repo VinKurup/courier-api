@@ -20,6 +20,11 @@ export class AttributionTokenService {
   private readonly secret = process.env.ATTRIBUTION_TOKEN_SECRET ?? '';
 
   sign(ref: AttributionRef, opts: { expiresInSeconds: number }): string {
+    // Fields are packed colon-delimited; a ':' in any field would make verify() mis-split and
+    // silently reject. Fail loud at sign time instead of producing an un-verifiable token.
+    if (ref.organizationId.includes(':') || ref.campaignKey.includes(':') || ref.customerId.includes(':')) {
+      throw new Error('attribution token fields must not contain ":"');
+    }
     const exp = Math.floor(Date.now() / 1000) + opts.expiresInSeconds;
     const payload = `attribution:${ref.organizationId}:${ref.campaignKey}:${ref.customerId}:${exp}`;
     const sig = crypto.createHmac('sha256', this.secret).update(payload).digest();

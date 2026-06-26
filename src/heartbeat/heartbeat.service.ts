@@ -77,7 +77,8 @@ export class HeartbeatService {
       select: { id: true, email: true },
     });
 
-    const campaignKey = `heartbeat:${cycle.id}`;
+    // NB: campaignKey must not contain ':' — the attribution token packs fields colon-delimited.
+    const campaignKey = `heartbeat-${cycle.id}`;
     const host = await this.resolveHost(cycle.organizationId);
 
     const newsletter = await this.prisma.newsletter.create({

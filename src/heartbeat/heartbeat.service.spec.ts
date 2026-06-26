@@ -87,9 +87,9 @@ describe('HeartbeatService.approve', () => {
     const { svc, prisma, attribution, queue } = makeApproveDeps();
     const res = await svc.approve('hb_1');
     expect(prisma.newsletter.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ organizationId: 'org_1', campaignKey: 'heartbeat:hb_1', subject: 'Hi' }),
+      data: expect.objectContaining({ organizationId: 'org_1', campaignKey: 'heartbeat-hb_1', subject: 'Hi' }),
     }));
-    expect(attribution.createCampaign).toHaveBeenCalledWith('org_1', 'heartbeat:hb_1', expect.any(String), [{ customerId: 'cus_1' }, { customerId: 'cus_2' }]);
+    expect(attribution.createCampaign).toHaveBeenCalledWith('org_1', 'heartbeat-hb_1', expect.any(String), [{ customerId: 'cus_1' }, { customerId: 'cus_2' }]);
     expect(queue.addBulk).toHaveBeenCalled();
     expect(prisma.heartbeatCycle.update).toHaveBeenCalledWith({ where: { id: 'hb_1' }, data: { status: 'SENT', newsletterId: 'nl_1' } });
     expect(res).toEqual({ ok: true, newsletterId: 'nl_1', recipientCount: 2 });

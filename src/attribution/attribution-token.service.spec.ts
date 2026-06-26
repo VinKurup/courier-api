@@ -17,6 +17,10 @@ describe('AttributionTokenService', () => {
     expect(svc.verify(token + 'x')).toBeNull();
   });
 
+  it('throws when a field contains the colon delimiter', () => {
+    expect(() => svc.sign({ ...ref, campaignKey: 'heartbeat:hb_1' }, { expiresInSeconds: 60 })).toThrow();
+  });
+
   it('rejects an expired token', () => {
     const token = svc.sign(ref, { expiresInSeconds: -10 });
     expect(svc.verify(token)).toBeNull();
