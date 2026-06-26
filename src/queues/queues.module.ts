@@ -11,6 +11,7 @@ export const SYNC_QUEUE = 'sync-engine';
 export const NOTIFICATION_QUEUE = 'notifications';
 export const STOREFRONT_MAINTENANCE_QUEUE = 'storefront-maintenance';
 export const CONTENT_QUEUE = 'content';
+export const HEARTBEAT_QUEUE = 'heartbeat';
 
 @Module({
   imports: [
@@ -75,6 +76,16 @@ export const CONTENT_QUEUE = 'content';
       },
     }),
     BullBoardModule.forFeature({ name: CONTENT_QUEUE, adapter: BullMQAdapter }),
+    BullModule.registerQueue({
+      name: HEARTBEAT_QUEUE,
+      defaultJobOptions: {
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 10_000 },
+        removeOnComplete: { count: 500 },
+        removeOnFail: { count: 500 },
+      },
+    }),
+    BullBoardModule.forFeature({ name: HEARTBEAT_QUEUE, adapter: BullMQAdapter }),
   ],
   exports: [BullModule],
 })
