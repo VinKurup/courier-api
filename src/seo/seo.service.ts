@@ -69,7 +69,11 @@ export class SeoService {
     if (!host) return null;
     const result = await this.storefronts.findByHost(host);
     if (!result) return null;
-    const lastmod = (result.storefront as { updatedAt?: Date | null }).updatedAt ?? null;
+    // findByHost may be served from the Redis cache, where the payload was
+    // round-tripped through JSON — so updatedAt can be an ISO string, not a
+    // Date. Coerce back to a Date so the renderer's toISOString() holds.
+    const rawUpdatedAt = (result.storefront as { updatedAt?: Date | string | null }).updatedAt;
+    const lastmod = rawUpdatedAt ? new Date(rawUpdatedAt) : null;
     return renderSitemapXml({
       baseUrl: `${scheme}://${rawHost}`,
       acceptsReservations: result.restaurant.acceptsReservations,
