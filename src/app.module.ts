@@ -39,6 +39,8 @@ import { StripeModule } from './stripe/stripe.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { SeoModule } from './seo/seo.module';
 import { ContentModule } from './content/content.module';
+import { AttributionModule } from './attribution/attribution.module';
+import { HeartbeatModule } from './heartbeat/heartbeat.module';
 
 @Module({
   imports: [
@@ -85,6 +87,8 @@ import { ContentModule } from './content/content.module';
     RealtimeModule,
     SeoModule,
     ContentModule,
+    AttributionModule,
+    HeartbeatModule,
   ],
   providers: [
     {

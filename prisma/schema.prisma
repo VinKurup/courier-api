@@ -33,6 +33,7 @@ model Organization {
   brandProfile             Json?
   assets                   Json?
   agentRules               String?
+  heartbeatEnabled         Boolean   @default(false)
   updatedAt                DateTime  @updatedAt @db.Timestamptz
   createdAt                DateTime  @default(now()) @db.Timestamptz
 
@@ -55,6 +56,8 @@ model Organization {
   contentPreferences ContentPreferences?
   contentDecisions   ContentDecision[]
   reviews            Review[]
+  attributionEvents  AttributionEvent[]
+  heartbeatCycles    HeartbeatCycle[]
 }
 
 // ─── Billing / Subscriptions ────────────────────────────────────────────────
@@ -477,6 +480,7 @@ model Order {
   couponUsages        CouponUsage[]
   loyaltyTransactions LoyaltyTransaction[]
   review              Review?
+  attributionEvents   AttributionEvent[]
 
   @@unique([restaurantId, orderNumber])
   @@index([restaurantId])
@@ -574,6 +578,7 @@ model Customer {
   reservations         Reservation[]
   newsletterRecipients NewsletterRecipient[]
   reviews              Review[]
+  attributionEvents    AttributionEvent[]
 
   @@unique([organizationId, email])
   @@unique([organizationId, phone])
@@ -631,6 +636,8 @@ model Newsletter {
   recipientCount Int              @default(0)
   sentAt         DateTime?        @db.Timestamptz
   createdAt      DateTime         @default(now()) @db.Timestamptz
+
+  campaignKey String? // when set, the per-recipient send injects a tracked CTA link
 
   recipients NewsletterRecipient[]
 
@@ -816,6 +823,55 @@ model CouponUsage {
 
   @@index([couponId])
   @@index([orderId])
+}
+
+model AttributionEvent {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaignKey    String // opaque id of the send/message; must not contain ':'
+  customerId     String?
+  customer       Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  tappedAt              DateTime? @db.Timestamptz
+  orderId               String?
+  order                 Order?    @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  convertedValueInCents Int?
+
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  @@unique([campaignKey, customerId])
+  @@index([organizationId])
+  @@index([campaignKey])
+  @@index([orderId])
+}
+
+enum HeartbeatCycleStatus {
+  PROPOSED
+  SENT
+  SKIPPED
+}
+
+model HeartbeatCycle {
+  id             String               @id @default(cuid())
+  organizationId String
+  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  status         HeartbeatCycleStatus  @default(PROPOSED)
+
+  triggerKind   String // 'coupon_expiry' | 'new_item'
+  triggerDetail String  @db.Text
+
+  subject  String
+  bodyText String @db.Text
+
+  newsletterId String? // set when approved+sent; the Newsletter created on the rails
+  skipReason   String? @db.Text
+
+  createdAt DateTime @default(now()) @db.Timestamptz
+  updatedAt DateTime @updatedAt @db.Timestamptz
+
+  @@index([organizationId, status])
+  @@index([organizationId, createdAt])
 }
 
 model Review {

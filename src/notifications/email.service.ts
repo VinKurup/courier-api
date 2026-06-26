@@ -8,6 +8,7 @@ import { formatInTimeZone } from 'date-fns-tz';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { NOTIFICATION_QUEUE } from 'src/queues/queues.module';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
+import { AttributionService } from 'src/attribution/attribution.service';
 import { ResendClient, SendInput } from './resend.client';
 import { signOrderToken } from '../reviews/review-token';
 
@@ -56,6 +57,7 @@ export class EmailService {
     private readonly prisma: PrismaService,
     private readonly resend: ResendClient,
     private readonly loyalty: LoyaltyService,
+    private readonly attribution: AttributionService,
     @InjectQueue(NOTIFICATION_QUEUE) private readonly queue: Queue,
   ) {
     this.liquid = new Liquid({
@@ -334,9 +336,26 @@ export class EmailService {
     const replyTo = restaurant?.email ?? null;
 
     const unsubscribeUrl = `${this.appPublicUrl}/u/${this.generateUnsubscribeToken(recipient.customerId)}`;
+
+    // Campaign-tagged newsletters (e.g. the marketing heartbeat) get a tracked
+    // CTA per recipient so taps + conversions attribute back to the send.
+    let bodyHtml = recipient.newsletter.bodyHtml;
+    let bodyText = recipient.newsletter.bodyText;
+    const campaignKey = recipient.newsletter.campaignKey;
+    if (campaignKey && recipient.customerId) {
+      const host = await this.resolveStorefrontHost(recipient.newsletter.organizationId);
+      const link = this.attribution.buildLink(host, {
+        organizationId: recipient.newsletter.organizationId,
+        campaignKey,
+        customerId: recipient.customerId,
+      });
+      bodyHtml += `<p style="margin-top:20px"><a href="${link}" style="display:inline-block;padding:12px 20px;background:#1A1A1A;color:#fff;text-decoration:none;border-radius:6px">Order now</a></p>`;
+      bodyText += `\n\nOrder now: ${link}`;
+    }
+
     const html = wrapNewsletterHtml({
       subject: recipient.newsletter.subject,
-      bodyHtml: recipient.newsletter.bodyHtml,
+      bodyHtml,
       restaurantName: fromName,
       unsubscribeUrl,
     });
@@ -348,7 +367,7 @@ export class EmailService {
         replyTo: replyTo ?? undefined,
         subject: recipient.newsletter.subject,
         html,
-        text: recipient.newsletter.bodyText + `\n\n---\nUnsubscribe: ${unsubscribeUrl}`,
+        text: bodyText + `\n\n---\nUnsubscribe: ${unsubscribeUrl}`,
         headers: {
           'X-Entity-Ref-ID': `newsletter-recipient-${recipientId}`,
           // RFC 8058 one-click — Resend / Gmail / Yahoo all read this.
@@ -436,6 +455,20 @@ export class EmailService {
       ? `?t=${encodeURIComponent(signOrderToken(orderId, secret, { now: Date.now(), ttlSeconds: 60 * 60 * 24 * 75 }))}`
       : '';
     return `${origin}/review${query}`;
+  }
+
+  /**
+   * Bare storefront hostname for the org — custom domain wins, else the tenant
+   * subdomain under STOREFRONT_BASE_DOMAIN. AttributionService.buildLink wraps
+   * this as `https://<host>/?t=<token>`. Mirrors HeartbeatService.resolveHost.
+   */
+  private async resolveStorefrontHost(organizationId: string): Promise<string> {
+    const sf = await this.prisma.storefront.findUnique({
+      where: { organizationId },
+      select: { subdomain: true, customDomain: true },
+    });
+    const base = process.env.STOREFRONT_BASE_DOMAIN ?? 'runyourtable.com';
+    return sf?.customDomain ?? `${sf?.subdomain ?? 'app'}.${base}`;
   }
 
   private async renderAndEnqueue(opts: {
