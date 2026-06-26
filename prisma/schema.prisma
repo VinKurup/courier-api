@@ -33,6 +33,7 @@ model Organization {
   brandProfile             Json?
   assets                   Json?
   agentRules               String?
+  heartbeatEnabled         Boolean   @default(false)
   updatedAt                DateTime  @updatedAt @db.Timestamptz
   createdAt                DateTime  @default(now()) @db.Timestamptz
 
@@ -56,6 +57,7 @@ model Organization {
   contentDecisions   ContentDecision[]
   reviews            Review[]
   attributionEvents  AttributionEvent[]
+  heartbeatCycles    HeartbeatCycle[]
 }
 
 // ─── Billing / Subscriptions ────────────────────────────────────────────────
@@ -635,6 +637,8 @@ model Newsletter {
   sentAt         DateTime?        @db.Timestamptz
   createdAt      DateTime         @default(now()) @db.Timestamptz
 
+  campaignKey String? // when set, the per-recipient send injects a tracked CTA link
+
   recipients NewsletterRecipient[]
 
   @@index([organizationId, createdAt])
@@ -840,6 +844,34 @@ model AttributionEvent {
   @@index([organizationId])
   @@index([campaignKey])
   @@index([orderId])
+}
+
+enum HeartbeatCycleStatus {
+  PROPOSED
+  SENT
+  SKIPPED
+}
+
+model HeartbeatCycle {
+  id             String               @id @default(cuid())
+  organizationId String
+  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  status         HeartbeatCycleStatus  @default(PROPOSED)
+
+  triggerKind   String // 'coupon_expiry' | 'new_item'
+  triggerDetail String  @db.Text
+
+  subject  String
+  bodyText String @db.Text
+
+  newsletterId String? // set when approved+sent; the Newsletter created on the rails
+  skipReason   String? @db.Text
+
+  createdAt DateTime @default(now()) @db.Timestamptz
+  updatedAt DateTime @updatedAt @db.Timestamptz
+
+  @@index([organizationId, status])
+  @@index([organizationId, createdAt])
 }
 
 model Review {
