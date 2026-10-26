@@ -53,11 +53,15 @@ export class BucketsService {
           ? { reservationWindowMinutes: dto.reservationWindowMinutes }
           : {}),
         ...(dto.defaultTurnTimeMinutes !== undefined ? { defaultTurnTimeMinutes: dto.defaultTurnTimeMinutes } : {}),
+        ...(dto.reservationCutoffMinutes !== undefined
+          ? { reservationCutoffMinutes: dto.reservationCutoffMinutes }
+          : {}),
         ...(dto.acceptsReservations !== undefined ? { acceptsReservations: dto.acceptsReservations } : {}),
       },
       select: {
         reservationWindowMinutes: true,
         defaultTurnTimeMinutes: true,
+        reservationCutoffMinutes: true,
         acceptsReservations: true,
       },
     });

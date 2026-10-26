@@ -53,6 +53,7 @@ export class ReservationsService {
             organizationId: true,
             defaultTurnTimeMinutes: true,
             acceptsReservations: true,
+            reservationCutoffMinutes: true,
           },
         });
         if (!restaurant) throw new NotFoundException('Restaurant not found');
@@ -73,6 +74,14 @@ export class ReservationsService {
           reservedAt,
           tx,
         );
+        // Online bookings close `reservationCutoffMinutes` before the slot.
+        // Staff can still book late (phone calls, walk-ins).
+        if (
+          source === ReservationSource.STOREFRONT &&
+          snappedAt.getTime() < Date.now() + restaurant.reservationCutoffMinutes * 60_000
+        ) {
+          throw new BadRequestException('That time is no longer available to book online');
+        }
         await this.availability.assertSlotHasCapacity(restaurantId, bucket, snappedAt, tx);
 
         // Customer find-or-create by (org, phone). Mirrors dispatch.service.
