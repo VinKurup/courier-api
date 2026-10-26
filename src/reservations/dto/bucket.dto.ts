@@ -61,6 +61,12 @@ export class UpdateReservationSettingsDto {
   @IsOptional()
   defaultTurnTimeMinutes?: number;
 
+  @IsInt()
+  @Min(0)
+  @Max(1440)
+  @IsOptional()
+  reservationCutoffMinutes?: number;
+
   @IsBoolean()
   @IsOptional()
   acceptsReservations?: boolean;

@@ -8,7 +8,7 @@ const MAX_RETURNED_SLOTS = 200;
 export interface AvailabilitySlot {
   /** Absolute UTC instant of the slot start, aligned to the window grid. */
   time: string;
-  /** False when this bucket is at capacity for the slot. */
+  /** False when this bucket is at capacity for the slot, or the slot is past the booking cutoff. */
   available: boolean;
 }
 
@@ -46,6 +46,7 @@ export class AvailabilityService {
         timezone: true,
         reservationWindowMinutes: true,
         defaultTurnTimeMinutes: true,
+        reservationCutoffMinutes: true,
       },
     });
     if (!restaurant) throw new NotFoundException('Restaurant not found');
@@ -64,6 +65,8 @@ export class AvailabilityService {
     // Last bookable slot leaves room for the informational turn time so the
     // customer's reservation isn't visually past closing on the confirmation.
     const lastStart = new Date(window.closeUtc.getTime() - restaurant.defaultTurnTimeMinutes * 60_000);
+    // Slots starting before this instant are past the online booking cutoff.
+    const earliestBookable = Date.now() + restaurant.reservationCutoffMinutes * 60_000;
 
     // Pull all active reservations for the day and bucket the counts by slot.
     const existing = await this.prisma.reservation.findMany({
@@ -89,7 +92,7 @@ export class AvailabilityService {
     ) {
       const iso = new Date(t).toISOString();
       const count = countByIso.get(iso) ?? 0;
-      slots.push({ time: iso, available: count < bucket.capacityPerWindow });
+      slots.push({ time: iso, available: count < bucket.capacityPerWindow && t >= earliestBookable });
     }
 
     return { slots, partySizeUnsupported: false, closed: false };

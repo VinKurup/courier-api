@@ -218,6 +218,9 @@ model Restaurant {
   acceptsReservations      Boolean @default(false)
   reservationWindowMinutes Int     @default(30)
   defaultTurnTimeMinutes   Int     @default(90)
+  // Online booking closes this many minutes before a slot starts. Staff-entered
+  // reservations ignore it. 0 = bookable right up to the slot.
+  reservationCutoffMinutes Int     @default(0)
 
   // Public storefront shows only reviews with rating >= this floor. Default 1
   // = show all. Lets a restaurant proudly show everything or curate to top stars.
