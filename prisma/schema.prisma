@@ -761,6 +761,9 @@ model Reservation {
   // Operator awareness — null until first operator acks the reservation.
   acknowledgedAt DateTime? @db.Timestamptz
   acknowledgedBy String?
+  // Set when the guest changes or cancels via their emailed manage link.
+  // Re-surfaces the reservation as un-acked for operators.
+  guestChangedAt DateTime? @db.Timestamptz
 
   createdAt DateTime @default(now()) @db.Timestamptz
   updatedAt DateTime @updatedAt @db.Timestamptz
