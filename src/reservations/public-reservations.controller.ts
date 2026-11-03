@@ -6,6 +6,8 @@ import { ReservationsService } from './reservations.service';
 import { AvailabilityService } from './availability.service';
 import { CreatePublicReservationDto } from './dto/create-reservation.dto';
 import { AvailabilityQueryDto } from './dto/availability-query.dto';
+import { GuestRescheduleDto, GuestTokenDto } from './dto/guest-manage.dto';
+import { verifyReservationToken } from './reservation-token';
 
 /**
  * Public, slug-based endpoints for the storefront booking flow. Mirrors the
@@ -46,6 +48,45 @@ export class PublicReservationsController {
     return this.reservations.create(restaurant.id, dto, ReservationSource.STOREFRONT, {
       enforceAcceptsReservations: true,
     });
+  }
+
+  // ─── Guest self-serve via the signed manage link ───────────────────────────
+  // The token is the credential. It must also belong to this storefront's
+  // restaurant, so a link only works on the restaurant that issued it.
+  // Cancel works even if the restaurant has since turned off reservations.
+
+  @Get('reservations/manage')
+  @Public()
+  async getForGuest(@Param('slug') slug: string, @Query('t') t: string) {
+    const id = await this.resolveGuestReservation(slug, t);
+    return this.reservations.findForGuest(id);
+  }
+
+  @Post('reservations/manage/cancel')
+  @Public()
+  async guestCancel(@Param('slug') slug: string, @Body() dto: GuestTokenDto) {
+    const id = await this.resolveGuestReservation(slug, dto.t);
+    return this.reservations.guestCancel(id);
+  }
+
+  @Post('reservations/manage/reschedule')
+  @Public()
+  async guestReschedule(@Param('slug') slug: string, @Body() dto: GuestRescheduleDto) {
+    const id = await this.resolveGuestReservation(slug, dto.t);
+    return this.reservations.guestReschedule(id, { reservedAt: dto.reservedAt, partySize: dto.partySize });
+  }
+
+  /** Verify the token and that it belongs to this slug's restaurant. 404 for every failure (no oracle). */
+  private async resolveGuestReservation(slug: string, token: string | undefined): Promise<string> {
+    const secret = process.env.RESERVATION_TOKEN_SECRET;
+    const id = secret && token ? verifyReservationToken(token, secret) : null;
+    if (!id) throw new NotFoundException('This link is invalid or has expired');
+    const match = await this.prisma.reservation.findFirst({
+      where: { id, restaurant: { slug, isActive: true } },
+      select: { id: true },
+    });
+    if (!match) throw new NotFoundException('This link is invalid or has expired');
+    return match.id;
   }
 
   private async findBookableBySlug(slug: string) {

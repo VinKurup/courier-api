@@ -21,4 +21,8 @@
 
 <p style="margin:0 0 16px;color:#666;font-size:14px;">We're holding your table for {{ reservation.durationMinutes }} minutes. We'll send a reminder 24 hours before.</p>
 
+{% if reservation.manageUrl %}
+<p style="margin:0;color:#666;font-size:14px;">Need to change or cancel? <a href="{{ reservation.manageUrl }}" style="color:#111;">Manage your reservation</a>.</p>
+{% else %}
 <p style="margin:0;color:#666;font-size:14px;">Need to change or cancel? Reply to this email.</p>
+{% endif %}

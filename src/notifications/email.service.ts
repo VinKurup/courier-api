@@ -10,6 +10,7 @@ import { NOTIFICATION_QUEUE } from 'src/queues/queues.module';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
 import { ResendClient, SendInput } from './resend.client';
 import { signOrderToken } from '../reviews/review-token';
+import { signReservationToken } from '../reservations/reservation-token';
 
 export const SEND_EMAIL_JOB = 'send';
 export const RESERVATION_REMINDER_JOB = 'reservation-reminder';
@@ -196,6 +197,71 @@ export class EmailService {
       tag: 'reservation-cancelled',
       idempotencyKey: `reservation-cancelled:${reservationId}`,
     });
+  }
+
+  /** Guest moved their booking via the manage link. Keyed on the new slot so each change sends once. */
+  async sendReservationUpdated(reservationId: string): Promise<void> {
+    const ctx = await this.loadReservationContext(reservationId);
+    if (!ctx) return;
+    await this.renderAndEnqueue({
+      ctx,
+      template: 'reservation-updated',
+      subject: `Reservation updated: ${ctx.reservation.dateFormatted} — ${ctx.restaurant.name}`,
+      preheader: `${ctx.reservation.partySize} on ${ctx.reservation.dayName} at ${ctx.reservation.timeFormatted}.`,
+      tag: 'reservation-updated',
+      idempotencyKey: `reservation-updated:${reservationId}:${ctx.reservation.reservedAtMs}:${ctx.reservation.partySize}`,
+    });
+  }
+
+  /**
+   * Tell the restaurant a guest changed or cancelled online. Goes to
+   * Restaurant.email (the same address guests reply to). Operational notice,
+   * so no customer opt-out check and no unsubscribe footer.
+   */
+  async sendRestaurantReservationChange(
+    reservationId: string,
+    change: 'RESCHEDULED' | 'CANCELLED',
+    previous?: { reservedAt: Date; partySize: number },
+  ): Promise<void> {
+    const r = await this.prisma.reservation.findUnique({
+      where: { id: reservationId },
+      include: { restaurant: true },
+    });
+    if (!r) return;
+    if (!r.restaurant.email) {
+      this.logger.debug(`skip restaurant email: restaurant ${r.restaurantId} has no email`);
+      return;
+    }
+    const tz = r.restaurant.timezone || 'UTC';
+    const fmt = (d: Date) => formatInTimeZone(d, tz, "EEE, MMM d 'at' h:mm a");
+    const esc = escapeHtmlBasic;
+    const guest = `${esc(r.customerName)}${r.customerPhone ? ` (${esc(r.customerPhone)})` : ''}`;
+    const subject =
+      change === 'CANCELLED'
+        ? `Reservation cancelled by guest: ${r.customerName}, ${fmt(r.reservedAt)}`
+        : `Reservation changed by guest: ${r.customerName}, now ${fmt(r.reservedAt)}`;
+    const lines =
+      change === 'CANCELLED'
+        ? [`<p><strong>${guest}</strong> cancelled their reservation online.</p>`,
+           `<p>Was: party of ${r.partySize}, ${esc(fmt(r.reservedAt))}</p>`]
+        : [`<p><strong>${guest}</strong> changed their reservation online.</p>`,
+           previous ? `<p>Was: party of ${previous.partySize}, ${esc(fmt(previous.reservedAt))}</p>` : '',
+           `<p><strong>Now: party of ${r.partySize}, ${esc(fmt(r.reservedAt))}</strong></p>`];
+    const html = `<!DOCTYPE html><html><body style="font-family:-apple-system,Helvetica,Arial,sans-serif;color:#222;">${lines.join('')}<p style="color:#666;font-size:13px;">See it in your dashboard under Reservations.</p></body></html>`;
+    const idempotencyKey = `restaurant-reservation-${change.toLowerCase()}:${reservationId}:${r.reservedAt.getTime()}:${r.partySize}`;
+    await this.queue.add(
+      SEND_EMAIL_JOB,
+      {
+        to: r.restaurant.email,
+        fromName: 'RunYourTable',
+        replyTo: r.customerEmail ?? null,
+        subject,
+        html,
+        tag: 'restaurant-reservation-change',
+        idempotencyKey,
+      } satisfies SendEmailJobData,
+      { jobId: idempotencyKey.replace(/:/g, '-'), attempts: 5, backoff: { type: 'exponential', delay: 5_000 } },
+    );
   }
 
   // ─── Reservation reminder scheduling (delayed jobs) ────────────────────────
@@ -415,27 +481,41 @@ export class EmailService {
    * /review. Null when the org has no storefront.
    */
   private async buildReviewUrl(organizationId: string, orderId: string): Promise<string | null> {
-    const storefront = await this.prisma.storefront.findUnique({
-      where: { organizationId },
-      select: { subdomain: true, customDomain: true },
-    });
-    if (!storefront) return null;
-
-    let origin: string;
-    if (storefront.customDomain) {
-      origin = `https://${storefront.customDomain}`;
-    } else {
-      const base = process.env.STOREFRONT_PUBLIC_BASE ?? 'https://runyourtable.com';
-      const u = new URL(base);
-      u.hostname = `${storefront.subdomain}.${u.hostname}`;
-      origin = u.origin;
-    }
+    const origin = await this.storefrontOrigin(organizationId);
+    if (!origin) return null;
 
     const secret = process.env.REVIEW_TOKEN_SECRET;
     const query = secret
       ? `?t=${encodeURIComponent(signOrderToken(orderId, secret, { now: Date.now(), ttlSeconds: 60 * 60 * 24 * 75 }))}`
       : '';
     return `${origin}/review${query}`;
+  }
+
+  /**
+   * Guest "manage reservation" link: `<origin>/reservation?t=<token>`. Null
+   * (template falls back to "reply to this email") when there's no storefront
+   * or RESERVATION_TOKEN_SECRET is unset.
+   */
+  private async buildReservationManageUrl(organizationId: string, reservationId: string, reservedAt: Date): Promise<string | null> {
+    const secret = process.env.RESERVATION_TOKEN_SECRET;
+    if (!secret) return null;
+    const origin = await this.storefrontOrigin(organizationId);
+    if (!origin) return null;
+    return `${origin}/reservation?t=${encodeURIComponent(signReservationToken(reservationId, reservedAt, secret))}`;
+  }
+
+  /** Custom domain wins (always https); otherwise the subdomain on STOREFRONT_PUBLIC_BASE. */
+  private async storefrontOrigin(organizationId: string): Promise<string | null> {
+    const storefront = await this.prisma.storefront.findUnique({
+      where: { organizationId },
+      select: { subdomain: true, customDomain: true },
+    });
+    if (!storefront) return null;
+    if (storefront.customDomain) return `https://${storefront.customDomain}`;
+    const base = process.env.STOREFRONT_PUBLIC_BASE ?? 'https://runyourtable.com';
+    const u = new URL(base);
+    u.hostname = `${storefront.subdomain}.${u.hostname}`;
+    return u.origin;
   }
 
   private async renderAndEnqueue(opts: {
@@ -619,6 +699,11 @@ export class EmailService {
         dayName: formatInTimeZone(reservedAt, tz, 'EEEE'),
         dateFormatted: formatInTimeZone(reservedAt, tz, 'MMMM d, yyyy'),
         timeFormatted: formatInTimeZone(reservedAt, tz, 'h:mm a'),
+        reservedAtMs: reservedAt.getTime(),
+        manageUrl:
+          reservation.status === 'CONFIRMED'
+            ? await this.buildReservationManageUrl(reservation.organizationId, reservation.id, reservedAt)
+            : null,
       },
     };
   }
@@ -749,6 +834,9 @@ interface ReservationVars {
   dayName: string;
   dateFormatted: string;
   timeFormatted: string;
+  reservedAtMs: number;
+  /** Signed guest self-serve link; null when unavailable or not CONFIRMED. */
+  manageUrl: string | null;
 }
 
 interface LoyaltyVars {

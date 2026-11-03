@@ -20,4 +20,8 @@
   </td></tr>
 </table>
 
+{% if reservation.manageUrl %}
+<p style="margin:0;color:#666;font-size:14px;">Need to change or cancel? <a href="{{ reservation.manageUrl }}" style="color:#111;">Manage your reservation</a>.</p>
+{% else %}
 <p style="margin:0;color:#666;font-size:14px;">Plans changed? Reply to this email to let us know.</p>
+{% endif %}

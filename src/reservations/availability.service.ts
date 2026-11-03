@@ -147,10 +147,13 @@ export class AvailabilityService {
     bucket: ReservationBucket,
     reservedAt: Date,
     tx: Prisma.TransactionClient,
+    /** Reservation being moved — it must not count against its own new slot. */
+    excludeId?: string,
   ): Promise<void> {
     const count = await tx.reservation.count({
       where: {
         restaurantId,
+        ...(excludeId ? { id: { not: excludeId } } : {}),
         reservedAt,
         partySize: { gte: bucket.minPartySize, lte: bucket.maxPartySize },
         status: { in: [ReservationStatus.CONFIRMED, ReservationStatus.SEATED] },
