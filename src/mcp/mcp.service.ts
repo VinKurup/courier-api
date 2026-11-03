@@ -1923,6 +1923,12 @@ export class McpService implements OnModuleInit {
             },
           },
           sticky: { type: 'boolean', description: 'Whether the header stays pinned while scrolling. Default true.' },
+          layout: {
+            type: 'string',
+            enum: ['split', 'spread'],
+            description:
+              'How nav items sit relative to the logo. "split" (default): logo left, nav grouped on the right. "spread": nav items spaced evenly across the width after the logo, so there is no empty gap in the middle.',
+          },
         },
       },
       async (args, ctx) => {
@@ -1935,6 +1941,7 @@ export class McpService implements OnModuleInit {
         if (args.logoAssetId !== undefined) merged.logoAssetId = args.logoAssetId;
         if (args.navItems !== undefined) merged.navItems = args.navItems;
         if (args.sticky !== undefined) merged.sticky = args.sticky;
+        if (args.layout !== undefined) merged.layout = args.layout;
         await this.storefrontsService.applyDraftPatch(ctx.organization.id, { header: merged });
         const navCount = Array.isArray(merged.navItems) ? (merged.navItems as unknown[]).length : 0;
         return this.ok(

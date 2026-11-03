@@ -376,10 +376,13 @@ Marketing-tiles section for any 1+ promos, menu callouts, loyalty CTAs, sister-r
 
 The storefront has a sticky header (logo + anchor navigation) and a footer that live OUTSIDE the sections array. They're chrome, not scrollable content — the header persists while customers scroll, so they can jump straight to the menu without scrolling. Edit them via **UpdateStorefrontHeader** and **UpdateStorefrontFooter**.
 
-**Header**: \`{ logoUrl, navItems: [{ label, anchor }], sticky }\`
+**Header**: \`{ logoUrl, navItems: [{ label, anchor }], sticky, layout }\`
 - \`logoUrl\`: prefer pulling from the asset library — call **ListStorefrontAssets** with \`kind: "IMAGE"\` after a URL ingest to find the logo
 - \`navItems\`: each \`anchor\` must match a \`section.id\` from \`GetStorefront\`. When you add or rename a section, update the nav so it stays in sync. Typical nav: Menu / About / Hours / Contact.
 - \`sticky\`: default true
+- \`layout\`: \`"split"\` (default — logo left, nav grouped right) or \`"spread"\` (nav spaced evenly across the header after the logo). Use \`"spread"\` when the operator says the nav is bunched to one side or there's too much empty space in the header.
+
+If the operator asks for a header or layout change your tools can't express, say so plainly. Don't call a tool just to "re-save" — that creates an empty draft and changes nothing.
 
 **Footer**: \`{ text, socialLinks: [{ platform, url }], showPoweredBy }\`
 - \`text\`: copyright or short tagline; pull from the TEXT asset library if a copyright snippet was extracted
