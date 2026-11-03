@@ -545,6 +545,10 @@ export class EmailService {
         deliveryAddress: order.deliveryAddress,
         cancellationReason: order.cancellationReason,
         courierTrackingUrl: order.courierTrackingUrl,
+        notes: order.notes,
+        pickupTimeFormatted: order.scheduledFor
+          ? formatInTimeZone(order.scheduledFor, order.restaurant.timezone || 'UTC', 'h:mm a')
+          : null,
         items: order.items.map((it) => ({
           name: it.name,
           quantity: it.quantity,
@@ -715,6 +719,9 @@ interface OrderVars {
   deliveryAddress: string | null;
   cancellationReason: string | null;
   courierTrackingUrl: string | null;
+  notes: string | null;
+  /** Scheduled pickup time (restaurant-local), null for ASAP. */
+  pickupTimeFormatted: string | null;
   items: Array<{
     name: string;
     quantity: number;

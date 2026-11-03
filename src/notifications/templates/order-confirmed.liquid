@@ -26,7 +26,12 @@
   </td></tr>
 </table>
 
+{% if order.notes %}
+<p style="margin:0 0 16px;color:#666;font-size:14px;">Your note: <em>{{ order.notes | escape }}</em></p>
+{% endif %}
+
 {% if order.type == 'PICKUP' %}
+{% if order.pickupTimeFormatted %}<p style="margin:0 0 16px;font-size:17px;"><strong>Pickup time: {{ order.pickupTimeFormatted }}</strong></p>{% endif %}
 <p style="margin:0 0 16px;">We'll email you again when your order is ready to pick up{% if restaurant.address %} at {{ restaurant.address }}, {{ restaurant.city }}{% endif %}.</p>
 {% elsif order.type == 'DELIVERY' %}
 <p style="margin:0 0 16px;">We'll email you when a courier picks up your order and again when it's delivered.</p>

@@ -2,6 +2,8 @@ import { Injectable, Logger, BadRequestException, NotFoundException, Inject, for
 import Stripe from 'stripe';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { DispatchService } from 'src/dispatch/dispatch.service';
+import { RestaurantAvailabilityService } from 'src/restaurants/restaurant-availability.service';
+import { validatePickupTime } from './pickup-time';
 import { CreateOrderDto } from 'src/dispatch/dto/create-order.dto';
 import { Order, OrderStatus, PaymentMethod, PaymentStatus } from 'src/generated/prisma/client';
 import { STRIPE_CLIENT } from 'src/stripe/stripe.module';
@@ -39,6 +41,7 @@ export class PaymentsService {
     private loyalty: LoyaltyService,
     private events: OrderEventsService,
     private realtime: RealtimeService,
+    private restaurantAvailability: RestaurantAvailabilityService,
     @Inject(STRIPE_CLIENT) private readonly stripe: Stripe,
   ) {}
 
@@ -157,6 +160,13 @@ export class PaymentsService {
       throw new BadRequestException(
         'Restaurant has not completed Stripe Connect onboarding — cannot accept online payments',
       );
+    }
+
+    // Scheduled pickup: later today, >= now + 20 min, before close. ASAP leaves it unset.
+    if (dto.scheduledFor) {
+      const now = new Date();
+      const at = validatePickupTime(dto.scheduledFor, now, await this.restaurantAvailability.isOpenAt(restaurant.id, now));
+      dto = { ...dto, scheduledFor: at!.toISOString() };
     }
 
     const order = await this.dispatchService.createOrder(dto, { accountId: opts?.accountId });
