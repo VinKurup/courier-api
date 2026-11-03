@@ -4,6 +4,7 @@ import probe from 'probe-image-size';
 import { Prisma } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { StorageService } from 'src/storage/storage.service';
+import { optimizeImage } from './optimize-image';
 
 const MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 const MAX_MENU_SOURCE_BYTES = 20 * 1024 * 1024; // 20 MB — PDFs can be larger.
@@ -60,6 +61,9 @@ export class UploadsService {
     }
     const ext = MIME_TO_EXT[mimeType] ?? 'bin';
     const fileName = `storefront/${orgId}/${randomUUID()}.${ext}`;
+    // Shrink before storing: every storefront view downloads these, so the
+    // stored size is what drives Supabase egress.
+    buffer = await optimizeImage(buffer, mimeType);
     const dims = this.probeDimensions(buffer);
     const url = await this.storage.upload(BUCKET, fileName, buffer, mimeType);
     if (!opts.skipAssetRow) {
