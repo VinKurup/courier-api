@@ -18,6 +18,8 @@ export interface ReservationNewPayload {
   reservedAt: Date;
   partySize: number;
   customerName: string;
+  /** Present when the guest changed/cancelled via their manage link (absent = new booking). */
+  change?: 'RESCHEDULED' | 'CANCELLED';
 }
 
 /**
@@ -109,7 +111,7 @@ export class RealtimeService {
     this.emitOrderStatus(order.restaurant.organizationId, orderId, status);
   }
 
-  async emitReservationNew(reservationId: string): Promise<void> {
+  async emitReservationNew(reservationId: string, change?: 'RESCHEDULED' | 'CANCELLED'): Promise<void> {
     const reservation = await this.prisma.reservation.findUnique({
       where: { id: reservationId },
       select: {
@@ -131,6 +133,7 @@ export class RealtimeService {
       reservedAt: reservation.reservedAt,
       partySize: reservation.partySize,
       customerName: reservation.customerName,
+      ...(change ? { change } : {}),
     };
     this.gateway.server.to(`org:${reservation.organizationId}`).emit('reservation:new', payload);
   }

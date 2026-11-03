@@ -8,6 +8,8 @@ import {
   IsBoolean,
   IsUUID,
   ValidateNested,
+  MaxLength,
+  IsISO8601,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { OrderType, PaymentMethod } from 'src/generated/prisma/client';
@@ -139,9 +141,10 @@ export class CreateOrderDto {
 
   @IsString()
   @IsOptional()
+  @MaxLength(500)
   notes?: string;
 
-  @IsString()
+  @IsISO8601()
   @IsOptional()
   scheduledFor?: string; // ISO datetime
 

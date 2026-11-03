@@ -7,6 +7,7 @@ import { AuthModule } from 'src/auth/auth.module';
 import { LoyaltyModule } from 'src/loyalty/loyalty.module';
 import { OrderEventsModule } from 'src/order-events/order-events.module';
 import { RealtimeModule } from 'src/realtime/realtime.module';
+import { RestaurantsModule } from 'src/restaurants/restaurants.module';
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { RealtimeModule } from 'src/realtime/realtime.module';
     LoyaltyModule,
     OrderEventsModule,
     RealtimeModule,
+    RestaurantsModule,
   ],
   controllers: [PaymentsController],
   providers: [PaymentsService],

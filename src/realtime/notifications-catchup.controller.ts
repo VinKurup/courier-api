@@ -40,7 +40,7 @@ export class NotificationsCatchupController {
         where: {
           organizationId,
           acknowledgedAt: null,
-          createdAt: { gte: since },
+          OR: [{ createdAt: { gte: since } }, { guestChangedAt: { gte: since } }],
         },
         select: {
           id: true,
@@ -49,6 +49,8 @@ export class NotificationsCatchupController {
           partySize: true,
           customerName: true,
           createdAt: true,
+          status: true,
+          guestChangedAt: true,
         },
         orderBy: { createdAt: 'asc' },
       }),

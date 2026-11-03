@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { DispatchService } from '../dispatch/dispatch.service.js';
 import { LoyaltyService } from '../loyalty/loyalty.service.js';
 import { OrderEventsService } from '../order-events/order-events.service.js';
+import { RestaurantAvailabilityService } from 'src/restaurants/restaurant-availability.service';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { STRIPE_CLIENT } from '../stripe/stripe.module.js';
 
@@ -37,6 +38,7 @@ async function build(deps: ReturnType<typeof makeDeps>) {
       { provide: LoyaltyService, useValue: deps.loyalty },
       { provide: OrderEventsService, useValue: deps.events },
       { provide: RealtimeService, useValue: deps.realtime },
+      { provide: RestaurantAvailabilityService, useValue: { isOpenAt: vi.fn() } },
       { provide: STRIPE_CLIENT, useValue: deps.stripe },
     ],
   }).compile();

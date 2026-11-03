@@ -194,6 +194,116 @@ export class ReservationsService {
     });
   }
 
+  // ─── Guest self-serve (signed manage link) ─────────────────────────────────
+
+  /** What the manage page shows. Caller has already verified the token. */
+  async findForGuest(id: string) {
+    const reservation = await this.prisma.reservation.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        restaurantId: true,
+        partySize: true,
+        reservedAt: true,
+        durationMinutes: true,
+        customerName: true,
+        status: true,
+        notes: true,
+      },
+    });
+    if (!reservation) throw new NotFoundException('Reservation not found');
+    return reservation;
+  }
+
+  /** Guest cancels online. Allowed any time before the slot starts. */
+  async guestCancel(id: string) {
+    const existing = await this.loadChangeableByGuest(id);
+    const now = new Date();
+    const updated = await this.prisma.reservation.update({
+      where: { id: existing.id },
+      data: {
+        status: ReservationStatus.CANCELLED,
+        cancelledAt: now,
+        cancellationReason: 'Cancelled by guest online',
+        guestChangedAt: now,
+        acknowledgedAt: null,
+        acknowledgedBy: null,
+      },
+    });
+    await this.email.cancelReservationReminder(id);
+    await this.email.sendReservationCancelled(id);
+    await this.email.sendRestaurantReservationChange(id, 'CANCELLED');
+    await this.realtime.emitReservationNew(id, 'CANCELLED');
+    return updated;
+  }
+
+  /**
+   * Guest moves their booking (time and/or party size). Same rules as a new
+   * online booking — slot grid, party-size bucket, online cutoff, capacity —
+   * except the reservation doesn't count against its own capacity.
+   */
+  async guestReschedule(id: string, input: { reservedAt: string; partySize: number }) {
+    const existing = await this.loadChangeableByGuest(id);
+    const requested = new Date(input.reservedAt);
+    if (Number.isNaN(requested.getTime())) {
+      throw new BadRequestException('reservedAt is not a valid date');
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const restaurant = await tx.restaurant.findUniqueOrThrow({
+        where: { id: existing.restaurantId },
+        select: { acceptsReservations: true, reservationCutoffMinutes: true },
+      });
+      if (!restaurant.acceptsReservations) {
+        throw new ForbiddenException('This restaurant is not accepting online changes — please call them');
+      }
+      const { reservedAt: snappedAt, bucket } = await this.availability.resolveSlotAndBucket(
+        existing.restaurantId,
+        input.partySize,
+        requested,
+        tx,
+      );
+      if (snappedAt.getTime() < Date.now() + restaurant.reservationCutoffMinutes * 60_000) {
+        throw new BadRequestException('That time is no longer available to book online');
+      }
+      await this.availability.assertSlotHasCapacity(existing.restaurantId, bucket, snappedAt, tx, existing.id);
+      return tx.reservation.update({
+        where: { id: existing.id },
+        data: {
+          reservedAt: snappedAt,
+          partySize: input.partySize,
+          guestChangedAt: new Date(),
+          acknowledgedAt: null,
+          acknowledgedBy: null,
+        },
+      });
+    });
+
+    if (updated.reservedAt.getTime() !== existing.reservedAt.getTime()) {
+      await this.email.cancelReservationReminder(id);
+      await this.email.scheduleReservationReminder(id, updated.reservedAt);
+    }
+    await this.email.sendReservationUpdated(id);
+    await this.email.sendRestaurantReservationChange(id, 'RESCHEDULED', {
+      reservedAt: existing.reservedAt,
+      partySize: existing.partySize,
+    });
+    await this.realtime.emitReservationNew(id, 'RESCHEDULED');
+    return updated;
+  }
+
+  private async loadChangeableByGuest(id: string) {
+    const existing = await this.prisma.reservation.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Reservation not found');
+    if (existing.status !== ReservationStatus.CONFIRMED) {
+      throw new BadRequestException('This reservation can no longer be changed online');
+    }
+    if (existing.reservedAt.getTime() <= Date.now()) {
+      throw new BadRequestException('This reservation has already started — please call the restaurant');
+    }
+    return existing;
+  }
+
   /**
    * Returns the customer's reservation history (id, joined on the Customer
    * row). Used by the Customer detail view on the dashboard.
