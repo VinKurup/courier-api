@@ -52,7 +52,11 @@ export class StorageService implements OnModuleInit {
   }
 
   async upload(bucket: string, fileName: string, file: Buffer, contentType: string): Promise<string> {
-    const { error } = await this.supabase.storage.from(bucket).upload(fileName, file, { contentType, upsert: true });
+    // Cache for a year: callers append ?v=<timestamp> to the returned URL, so a
+    // re-upload to the same path gets a new URL and never serves stale.
+    const { error } = await this.supabase.storage
+      .from(bucket)
+      .upload(fileName, file, { contentType, upsert: true, cacheControl: '31536000' });
 
     if (error) {
       throw new Error(`Storage upload failed: ${error.message}`);
