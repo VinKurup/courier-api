@@ -48,6 +48,7 @@ export class OrderItemDto {
 
   @IsString()
   @IsOptional()
+  @MaxLength(200)
   notes?: string;
 
   @IsArray()
