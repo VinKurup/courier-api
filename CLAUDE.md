@@ -1,4 +1,12 @@
-# menu-api
+# courier-api
+
+NestJS API for RunYourTable. See README.md for the product overview and the AI assistant flow.
+
+## Commands
+
+- Use **yarn**, never npm (npm creates a stray package-lock.json).
+- `yarn test` (Vitest), `yarn typecheck` (tsc --noEmit). Vitest does not type-check, so run both.
+- Migrations use `DIRECT_URL`, not `DATABASE_URL`.
 
 ## NestJS Serialization
 
@@ -6,49 +14,29 @@ No global `ClassSerializerInterceptor` — it was removed because it corrupts ra
 
 ## Architecture
 
-- **REST API** = frontend-facing (menu CRUD, connection CRUD, display/preview endpoints)
-- **MCP tools** = agent-facing (introspect data, update menu, query data). Same services, just skips HTTP.
-- **Rendering** = server-side via liquidjs. `RenderService.render()` is the single rendering path.
-- **Browser** = Puppeteer for overflow detection and screenshots. Persistent browser, page-per-request.
+- **REST API** = frontend-facing (courier-web dashboard, storefront-web).
+- **MCP tools** = agent-facing. Same services, just skips HTTP. `McpService` (`src/mcp/mcp.service.ts`) owns the server and registry; tools live in `src/mcp/tools/*.tools.ts`, one file per area, each registering through the `McpToolKit` in `tools/tool-kit.ts`. The in-app agent (`src/agent`) connects in-memory; external clients use `POST /mcp`.
+- **Agents never write directly.** Menu agent tools stage ops in a Redis change-set (`MenuChangeSetService`) that the owner confirms; coupon tools create drafts. Each agent sees an allowlist of tools (`src/agent/prompts/*.prompt.ts`). New agent-writable features follow the same stage/draft → confirm pattern.
+- **Email templates** render with liquidjs (`src/notifications/email.service.ts`). **Video** renders through Shotstack (`src/content/content-render.service.ts`).
 
-## Storefront SPA + SEO
+## Storefront hosting + SEO
 
-This API serves the customer-facing storefront SPA on tenant hosts (every
-restaurant subdomain like `joes.runyourtable.com` and every custom domain like
-`joesburgers.ca`), with per-restaurant SEO meta tags + JSON-LD injected into
-the HTML shell before it ships to the client.
+Production: storefront-web is a static SPA on Render. A Cloudflare Worker (`storefront-web/edge/`) fronts every storefront host — `*.runyourtable.com` subdomains and custom domains — and:
+- proxies `/api/*` to this API's `/v1/*` (same-origin, so cookies work on custom domains), with `X-Forwarded-Host`;
+- proxies `/robots.txt`, `/sitemap.xml`, `/sitemap-index.xml` to this API (host-resolved);
+- splices `GET /v1/seo/head?host=…&path=…` into the HTML shell's `<!-- SEO_HEAD -->` marker.
 
-**DNS / routing**
-- `api.runyourtable.com` → this API (operator dashboard backend; serves `/v1/*` and the SEO discovery routes)
-- `*.runyourtable.com` → this API (tenant subdomains; resolved via `Storefront.subdomain`)
-- Any `Storefront.customDomain` → this API (resolved via Cloudflare for SaaS)
-- `runyourtable.com` → courier-web (marketing site, deployed separately)
+This API can also serve the SPA itself with SEO injected (`src/seo/spa-fallback.filter.ts`), enabled by `STOREFRONT_DIST_PATH`. That mode is **not used in production**; leave it unset locally and run storefront-web on its own Vite server (port 5174).
 
-**Required env vars (production)**
-- `STOREFRONT_DIST_PATH` — absolute path to storefront-web's built `dist/`. Without this, the SPA + SEO catch-all is disabled; only `/v1/*`, `/robots.txt`, `/sitemap.xml`, and `/sitemap-index.xml` work.
-- `STOREFRONT_BASE_DOMAIN` — base domain for subdomain resolution (defaults to `runyourtable.com`).
-
-**Deploy steps**
-1. Build storefront-web: `cd ../storefront-web && yarn build` (produces `dist/`).
-2. Copy or mount `storefront-web/dist/` into the API's container.
-3. Set `STOREFRONT_DIST_PATH=/abs/path/to/dist` and `STOREFRONT_BASE_DOMAIN=runyourtable.com`.
-4. Verify routing: tenant subdomains and custom domains both hit this API.
-
-**Verify after deploy**
-- `curl -H "Host: <tenant>.runyourtable.com" https://api.runyourtable.com/robots.txt` → tenant robots
-- `curl -H "Host: <tenant>.runyourtable.com" https://api.runyourtable.com/sitemap.xml` → tenant sitemap
-- `curl https://api.runyourtable.com/sitemap-index.xml` → master index of all live tenants
-- `curl -H "Host: <tenant>.runyourtable.com" -H "Accept: text/html" https://api.runyourtable.com/` → SPA shell with injected `<title>`, OG tags, and `<script type="application/ld+json">`
-- Test with Google's Rich Results Test: https://search.google.com/test/rich-results
-- Test social cards with: https://www.opengraph.xyz/
-
-**Local dev**
-Leave `STOREFRONT_DIST_PATH` unset and run storefront-web on its own Vite dev server (port 5174). The catch-all stays off; SEO injection is skipped. Test the renderer via `yarn test src/seo`.
+`api.runyourtable.com` → this API. `runyourtable.com` → courier-web. Because the Origin header survives the Worker, the CORS allowlist needs both apex and `www` variants of custom domains.
 
 **Caching**
-- `/robots.txt`, `/sitemap.xml`, `/sitemap-index.xml`: `public, max-age=3600`
-- Tenant HTML: `no-store` (storefront edits propagate immediately)
-- The resolved `GET /v1/storefronts/by-host` payload (storefront + restaurant + menu) is cached in Redis, keyed by hostname, by `StorefrontCacheService` (5 min TTL). Operator edits invalidate explicitly: every write service that touches the payload (storefront publish/settings, restaurant + hours, menu change-set + ingestion, coupons, loyalty) calls `storefrontCache.invalidateOrg(orgId)` so changes show immediately. The TTL is only a backstop for changes with no edit event — chiefly carousel slides whose coupon is scheduled to start/expire at a wall-clock time. The SPA shell (`dist/index.html`) is read once and cached in-memory when `NODE_ENV=production`.
+- `/robots.txt`, `/sitemap.xml`, `/sitemap-index.xml`: `public, max-age=3600`. SEO head fragment: `s-maxage=60`.
+- The resolved `GET /v1/storefronts/by-host` payload (storefront + restaurant + menu) is cached in Redis, keyed by hostname, by `StorefrontCacheService` (5 min TTL). Every write service that touches the payload (storefront publish/settings, restaurant + hours, menu change-set + ingestion, coupons, loyalty) calls `storefrontCache.invalidateOrg(orgId)`; **new write paths must too**. The TTL is only a backstop for changes with no edit event (e.g. carousel slides whose coupon starts/expires at a wall-clock time).
+
+## Repo is public
+
+Never commit secrets, `.env` files, customer data or internal planning docs.
 
 # gstack
 
