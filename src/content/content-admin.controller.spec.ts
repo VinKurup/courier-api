@@ -158,7 +158,7 @@ describe('ContentAdminController', () => {
     prisma.contentClip.findMany = vi.fn().mockResolvedValue([{ id: 'clip_a', url: 'https://x/a.mp4', tags: [] }]);
     prisma.cycleClipRequest.findMany = vi.fn().mockResolvedValue([]);
     prisma.contentDecision.findFirst = vi.fn().mockResolvedValue({ candidates: [] });
-    prisma.restaurant = { findFirst: vi.fn().mockResolvedValue({ name: 'Joe' }) };
+    prisma.restaurant.findFirst.mockResolvedValue({ name: 'Joe' });
     const res = await controller.getCycleDetail('cyc_1');
     expect(res.restaurantName).toBe('Joe');
     expect(res.clips[0].id).toBe('clip_a');

@@ -161,7 +161,7 @@ describe('ContentEditorialService.propose', () => {
     expect(result).toEqual({ ok: true, cycleId: 'cyc_retry' });
     expect(callLLMSpy).toHaveBeenCalledTimes(2);
     // The second call's userPrompt (third positional arg) should mention the rejection
-    const secondCallUserPrompt = callLLMSpy.mock.calls[1][2] as string;
+    const secondCallUserPrompt = (callLLMSpy.mock.calls[1] as unknown[])[2] as string;
     expect(secondCallUserPrompt).toContain('was rejected');
   });
 

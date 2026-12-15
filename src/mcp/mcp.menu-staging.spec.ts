@@ -20,7 +20,7 @@ function buildService() {
     appendOp: vi.fn(async (_org: string, op: unknown) => ({ changeSetId: 'cs_1', ops: [op] })),
     newTempId: vi.fn(() => 'tmp_new'),
     getActive: vi.fn(async () => ({ ops: [] })),
-    unresolvedTempRefs: vi.fn(() => []),
+    unresolvedTempRefs: vi.fn((): string[] => []),
   };
   const stub = {} as never;
   const service = new McpService(
