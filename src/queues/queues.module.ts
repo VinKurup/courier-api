@@ -20,12 +20,15 @@ export const CONTENT_QUEUE = 'content';
         connection: { url: configService.get<string>('QUEUE_URL') },
       }),
     }),
-    BullBoardModule.forRoot({
-      route: '/queues',
-      adapter: ExpressAdapter,
-      middleware: basicAuth({
-        challenge: true,
-        users: { admin: 'VolatilityLabs2026' },
+    BullBoardModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => ({
+        route: '/queues',
+        adapter: ExpressAdapter,
+        middleware: basicAuth({
+          challenge: true,
+          users: { admin: configService.getOrThrow<string>('QUEUE_DASHBOARD_PASSWORD') },
+        }),
       }),
     }),
     BullModule.registerQueue({

@@ -69,6 +69,7 @@ yarn install            # also runs prisma generate
 # create .env with at least:
 #   DATABASE_URL, DIRECT_URL   Postgres (DIRECT_URL is used for migrations)
 #   QUEUE_URL                  Redis (BullMQ + WebSocket adapter)
+#   QUEUE_DASHBOARD_PASSWORD   login for the job dashboard at /queues (username: admin)
 #   CLERK_SECRET_KEY           operator auth
 #   OPENROUTER_API_KEY         the AI assistant
 npx prisma migrate deploy
