@@ -20,6 +20,7 @@ import {
   Restaurant,
 } from 'src/generated/prisma/client';
 import { CreateOrderDto } from './dto/create-order.dto';
+import { lineUnitPriceInCents, priceOrderItems } from './price-order-items';
 import { DISPATCH_QUEUE } from 'src/queues/queues.module';
 import { DoorDashService } from 'src/doordash/doordash.service';
 import { UberDirectService } from 'src/uber-direct/uber-direct.service';
@@ -189,6 +190,13 @@ export class DispatchService {
           select: { organizationId: true, province: true, collectsTax: true },
         });
 
+        const items = await priceOrderItems(tx, dto.restaurantId, dto.items);
+        const subtotalInCents = items.reduce((sum, item) => sum + item.totalInCents, 0);
+        // The cart was built from an outdated menu. Never charge a price the customer didn't see.
+        if (subtotalInCents !== dto.subtotalInCents) {
+          throw new ConflictException('Menu prices have changed. Please refresh the page and try again.');
+        }
+
         const [firstName, ...rest] = dto.customerName.trim().split(/\s+/);
         const lastName = rest.join(' ') || null;
 
@@ -273,17 +281,16 @@ export class DispatchService {
           select: { orderNumber: true },
         });
         const orderNumber = (lastOrder?.orderNumber ?? 0) + 1;
-        const taxInCents = computeTaxInCents(dto.subtotalInCents, taxRateForRestaurant(restaurant));
 
         let couponId: string | null = null;
-        let discountInCents = dto.discountInCents ?? 0;
+        let discountInCents = 0;
         if (dto.couponCode) {
           const quote = await this.couponRedemption.quote(
             {
               organizationId: restaurant.organizationId,
               code: dto.couponCode,
-              items: dto.items,
-              subtotalInCents: dto.subtotalInCents,
+              items,
+              subtotalInCents,
               customerId: customer.id,
             },
             tx,
@@ -291,6 +298,8 @@ export class DispatchService {
           couponId = quote.coupon.id;
           discountInCents = quote.discountInCents;
         }
+        // Discounts come off before tax.
+        const taxInCents = computeTaxInCents(subtotalInCents - discountInCents, taxRateForRestaurant(restaurant));
 
         let loyaltyRewardId: string | null = null;
         let loyaltyPointsSpent = 0;
@@ -308,7 +317,7 @@ export class DispatchService {
               organizationId: restaurant.organizationId,
               customerId: customer.id,
               rewardId: dto.loyaltyRewardId,
-              subtotalInCents: dto.subtotalInCents,
+              subtotalInCents,
             },
             tx,
           );
@@ -326,7 +335,7 @@ export class DispatchService {
 
         const totalInCents = Math.max(
           0,
-          dto.subtotalInCents + taxInCents + (dto.deliveryFeeInCents ?? 0) + (dto.tipInCents ?? 0) - discountInCents,
+          subtotalInCents + taxInCents + (dto.deliveryFeeInCents ?? 0) + (dto.tipInCents ?? 0) - discountInCents,
         );
 
         const order = await tx.order.create({
@@ -344,7 +353,7 @@ export class DispatchService {
             deliveryNotes: dto.deliveryNotes,
             deliveryFeeCharged: dto.deliveryFeeCharged ?? true,
             deliveryZoneOverride: dto.deliveryZoneOverride ?? false,
-            subtotalInCents: dto.subtotalInCents,
+            subtotalInCents,
             taxInCents,
             deliveryFeeInCents: dto.deliveryFeeInCents ?? 0,
             courierCostInCents: dto.courierCostInCents ?? 0,
@@ -359,28 +368,7 @@ export class DispatchService {
             paymentMethod: dto.paymentMethod,
             items: {
               create: [
-                ...dto.items.map((item) => {
-                  const modifierTotal = (item.modifiers ?? []).reduce(
-                    (sum, m) => sum + m.priceInCents * (m.quantity ?? 1),
-                    0,
-                  );
-                  return {
-                    menuItemId: item.menuItemId,
-                    name: item.name,
-                    quantity: item.quantity,
-                    unitPriceInCents: item.unitPriceInCents,
-                    totalInCents: item.quantity * item.unitPriceInCents + modifierTotal,
-                    notes: item.notes,
-                    modifiers: {
-                      create: (item.modifiers ?? []).map((mod) => ({
-                        modifierId: mod.modifierId,
-                        name: mod.name,
-                        priceInCents: mod.priceInCents,
-                        quantity: mod.quantity ?? 1,
-                      })),
-                    },
-                  };
-                }),
+                ...items.map((item) => ({ ...item, modifiers: { create: item.modifiers } })),
                 ...(rewardLine ? [rewardLine] : []),
               ],
             },
@@ -687,9 +675,8 @@ export class DispatchService {
    * captured PaymentIntent can't accommodate; that path is deferred to a
    * future add-to-order flow.
    *
-   * The refund for a quantity reduction is `(oldQty - newQty) ×
-   * unitPriceInCents`, plus proportional tax. Modifiers are flat (not
-   * scaled by quantity) per the order create math, so they're untouched.
+   * The refund for a quantity reduction is `(oldQty - newQty) ×` the unit
+   * price including modifiers, plus proportional tax.
    */
   async updateOrderItem(
     orderId: string,
@@ -715,9 +702,10 @@ export class DispatchService {
       }
       if (opts.quantity < item.quantity) {
         const reducedBy = item.quantity - opts.quantity;
-        subtotalRefundInCents = reducedBy * item.unitPriceInCents;
+        const unitPriceInCents = lineUnitPriceInCents(item);
+        subtotalRefundInCents = reducedBy * unitPriceInCents;
         dataUpdate.quantity = opts.quantity;
-        dataUpdate.totalInCents = item.totalInCents - subtotalRefundInCents;
+        dataUpdate.totalInCents = opts.quantity * unitPriceInCents;
       }
     }
 
@@ -774,7 +762,7 @@ export class DispatchService {
         `Order can't be edited at status ${order.status}. Items can only change before the kitchen marks ready.`,
       );
     }
-    const item = await this.prisma.orderItem.findUnique({ where: { id: itemId } });
+    const item = await this.prisma.orderItem.findUnique({ where: { id: itemId }, include: { modifiers: true } });
     if (!item || item.orderId !== orderId) {
       throw new NotFoundException('Order item not found');
     }

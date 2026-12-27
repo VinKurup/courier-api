@@ -1,0 +1,64 @@
+import { priceOrderItems } from './price-order-items';
+
+const menuItem = {
+  id: 'm1',
+  name: 'Pho',
+  priceInCents: 1000,
+  modifierGroups: [
+    {
+      group: {
+        name: 'Size',
+        minSelections: 1,
+        maxSelections: 1,
+        modifiers: [
+          { id: 'reg', name: 'Regular', priceInCents: 0 },
+          { id: 'lg', name: 'Large', priceInCents: 100 },
+        ],
+      },
+    },
+  ],
+};
+
+function price(item: object, found: unknown[] = [menuItem]) {
+  const findMany = vi.fn().mockResolvedValue(found);
+  const dto = { menuItemId: 'm1', name: 'Pho', quantity: 2, unitPriceInCents: 1, ...item };
+  return { run: priceOrderItems({ menuItem: { findMany } } as never, 'r1', [dto]), findMany };
+}
+const large = { modifierId: 'lg', name: 'Large', priceInCents: 1 };
+
+describe('priceOrderItems', () => {
+  it('uses menu prices, not client prices, and charges extras for every unit', async () => {
+    const { run } = price({ modifiers: [large] });
+    expect(await run).toEqual([
+      expect.objectContaining({
+        unitPriceInCents: 1000,
+        totalInCents: 2200,
+        modifiers: [{ modifierId: 'lg', name: 'Large', priceInCents: 100, quantity: 1 }],
+      }),
+    ]);
+  });
+
+  it("only looks up in-stock items on this restaurant's orderable menu", async () => {
+    const { run, findMany } = price({}, []);
+    await expect(run).rejects.toThrow('Pho is no longer available');
+    expect(findMany.mock.calls[0][0].where).toEqual({
+      id: { in: ['m1'] },
+      status: 'ACTIVE',
+      archivedAt: null,
+      categories: { some: { category: { restaurantId: 'r1', isActive: true, isOrderable: true } } },
+    });
+  });
+
+  it('rejects items without a menu id', async () => {
+    await expect(price({ menuItemId: undefined }).run).rejects.toThrow('no longer available');
+  });
+
+  it('rejects unknown or out-of-stock options', async () => {
+    await expect(price({ modifiers: [{ ...large, modifierId: 'gone' }] }).run).rejects.toThrow('no longer available');
+  });
+
+  it('rejects missing required choices and too many choices', async () => {
+    await expect(price({ modifiers: [] }).run).rejects.toThrow('Size');
+    await expect(price({ modifiers: [{ ...large, quantity: 2 }] }).run).rejects.toThrow('Size');
+  });
+});
