@@ -17,6 +17,9 @@ function makeTx() {
     restaurant: {
       findUniqueOrThrow: vi.fn().mockResolvedValue({ organizationId: 'org_1', province: 'ON', collectsTax: false }),
     },
+    menuItem: {
+      findMany: vi.fn().mockResolvedValue([{ id: 'm1', name: 'Pho', priceInCents: 1500, modifierGroups: [] }]),
+    },
     customer: {
       findUnique: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: 'c1', accountId: 'acct_1' }),
@@ -95,6 +98,76 @@ describe('DispatchService.createOrder — loyalty redemption', () => {
 
     expect(loyalty.quoteRedemption).not.toHaveBeenCalled();
     expect(tx.order.create.mock.calls[0][0].data.loyaltyRewardId).toBeNull();
+  });
+});
+
+describe('DispatchService.createOrder — totals', () => {
+  // The $25.50 example: 3 × $8.50 at 5% (AB).
+  async function order(dto: object, quote?: { discountInCents: number }) {
+    const tx = makeTx();
+    tx.restaurant.findUniqueOrThrow.mockResolvedValue({ organizationId: 'org_1', province: 'AB', collectsTax: true });
+    tx.menuItem.findMany.mockResolvedValue([{ id: 'm1', name: 'Pho', priceInCents: 850, modifierGroups: [] }]);
+    const coupon = {
+      quote: vi.fn().mockResolvedValue({ coupon: { id: 'cp_1' }, ...quote }),
+      recordUsage: vi.fn(),
+    };
+    const service = await build({
+      prisma: { $transaction: vi.fn().mockImplementation((cb) => cb(tx)) },
+      loyalty: {},
+      coupon,
+    });
+    const items = [{ menuItemId: 'm1', name: 'Pho', quantity: 3, unitPriceInCents: 850 }];
+    const run = service.createOrder({ ...baseDto, items, subtotalInCents: 2550, ...dto });
+    return { run, tx };
+  }
+
+  it('taxes the full subtotal when there is no discount', async () => {
+    const { run } = await order({});
+    expect(await run).toMatchObject({ taxInCents: 128, totalInCents: 2678 });
+  });
+
+  it('takes the discount off before tax', async () => {
+    const { run } = await order({ couponCode: 'TEN' }, { discountInCents: 255 });
+    expect(await run).toMatchObject({ discountInCents: 255, taxInCents: 115, totalInCents: 2410 });
+  });
+
+  it('ignores a client-sent discount without a coupon', async () => {
+    const { run } = await order({ discountInCents: 2000 });
+    expect(await run).toMatchObject({ discountInCents: 0, totalInCents: 2678 });
+  });
+
+  it('rejects a subtotal that does not match the menu', async () => {
+    const { run, tx } = await order({ subtotalInCents: 3 });
+    await expect(run).rejects.toThrow('Menu prices have changed');
+    expect(tx.order.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('DispatchService.updateOrderItem — extras', () => {
+  it('scales extras with the quantity', async () => {
+    const prisma = {
+      order: {
+        findUnique: vi.fn().mockResolvedValue({ id: 'o1', status: 'PENDING', restaurant: { organizationId: 'org_1' } }),
+        findUniqueOrThrow: vi.fn().mockResolvedValue({ id: 'o1' }),
+      },
+      orderItem: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'i1',
+          orderId: 'o1',
+          quantity: 3,
+          unitPriceInCents: 1000,
+          totalInCents: 3300,
+          modifiers: [{ priceInCents: 100, quantity: 1 }],
+        }),
+        update: vi.fn(),
+      },
+    };
+    const service = await build({ prisma, loyalty: {}, coupon: {} });
+    (service as any).events = { record: vi.fn() };
+
+    await service.updateOrderItem('o1', 'i1', 'org_1', { quantity: 2, reason: 'x' });
+
+    expect(prisma.orderItem.update.mock.calls[0][0].data).toEqual({ quantity: 2, totalInCents: 2200 });
   });
 });
 

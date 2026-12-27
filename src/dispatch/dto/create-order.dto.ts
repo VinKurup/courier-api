@@ -1,7 +1,9 @@
 import {
   IsString,
   IsNotEmpty,
+  IsInt,
   IsNumber,
+  Min,
   IsArray,
   IsOptional,
   IsEnum,
@@ -26,7 +28,8 @@ export class OrderItemModifierDto {
   @IsNumber()
   priceInCents: number;
 
-  @IsNumber()
+  @IsInt()
+  @Min(1)
   @IsOptional()
   quantity?: number;
 }
@@ -40,7 +43,8 @@ export class OrderItemDto {
   @IsNotEmpty()
   name: string;
 
-  @IsNumber()
+  @IsInt()
+  @Min(1)
   quantity: number;
 
   @IsNumber()
@@ -116,7 +120,8 @@ export class CreateOrderDto {
   @IsNumber()
   taxInCents: number;
 
-  @IsNumber()
+  @IsInt()
+  @Min(0)
   @IsOptional()
   deliveryFeeInCents?: number;
 
@@ -125,7 +130,8 @@ export class CreateOrderDto {
   @IsOptional()
   courierCostInCents?: number;
 
-  @IsNumber()
+  @IsInt()
+  @Min(0)
   @IsOptional()
   tipInCents?: number;
 

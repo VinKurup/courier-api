@@ -163,10 +163,13 @@ export class PaymentsService {
     }
 
     // Scheduled pickup: later today, >= now + 20 min, before close. ASAP leaves it unset.
+    const now = new Date();
+    const open = await this.restaurantAvailability.isOpenAt(restaurant.id, now);
     if (dto.scheduledFor) {
-      const now = new Date();
-      const at = validatePickupTime(dto.scheduledFor, now, await this.restaurantAvailability.isOpenAt(restaurant.id, now));
+      const at = validatePickupTime(dto.scheduledFor, now, open);
       dto = { ...dto, scheduledFor: at!.toISOString() };
+    } else if (!open.isOpen) {
+      throw new BadRequestException("We're closed right now, so we can't take your order");
     }
 
     const order = await this.dispatchService.createOrder(dto, { accountId: opts?.accountId });

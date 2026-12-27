@@ -50,6 +50,46 @@ function succeededEvent(orderId: string | undefined) {
   return { type: 'payment_intent.succeeded', data: { object: { id: 'pi_1', metadata: { orderId } } } } as never;
 }
 
+describe('PaymentsService — checkout opening hours', () => {
+  async function checkout(isOpen: boolean) {
+    const createOrder = vi.fn().mockResolvedValue({ id: 'o1', totalInCents: 100, discountInCents: 0 });
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        PaymentsService,
+        {
+          provide: PrismaService,
+          useValue: {
+            restaurant: {
+              findUnique: vi
+                .fn()
+                .mockResolvedValue({ id: 'r1', acceptedPaymentMethods: ['IN_STORE'], organization: {} }),
+            },
+          },
+        },
+        { provide: DispatchService, useValue: { createOrder, dispatchOrder: vi.fn() } },
+        { provide: LoyaltyService, useValue: {} },
+        { provide: OrderEventsService, useValue: {} },
+        { provide: RealtimeService, useValue: {} },
+        { provide: RestaurantAvailabilityService, useValue: { isOpenAt: vi.fn().mockResolvedValue({ isOpen }) } },
+        { provide: STRIPE_CLIENT, useValue: {} },
+      ],
+    }).compile();
+    const run = moduleRef.get(PaymentsService).checkout({ restaurantId: 'r1', paymentMethod: 'IN_STORE' } as never);
+    return { run, createOrder };
+  }
+
+  it('rejects an ASAP order while closed', async () => {
+    const { run, createOrder } = await checkout(false);
+    await expect(run).rejects.toThrow("We're closed right now");
+    expect(createOrder).not.toHaveBeenCalled();
+  });
+
+  it('accepts an ASAP order while open', async () => {
+    const { run } = await checkout(true);
+    await expect(run).resolves.toMatchObject({ orderId: 'o1' });
+  });
+});
+
 describe('PaymentsService — capture idempotency', () => {
   let deps: ReturnType<typeof makeDeps>;
 
