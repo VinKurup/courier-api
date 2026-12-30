@@ -4,6 +4,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { StorefrontCacheService } from 'src/storefronts/storefront-cache.service';
 import { applyPosMenu, POS_MENU_TX } from './apply-pos-menu';
 import { parsePosMenu } from './dto/pos-menu.dto';
+import type { PosOrderingDto, PosStockDto } from './dto/pos-stock.dto';
 
 @Injectable()
 export class PosMenuService {
@@ -35,5 +36,26 @@ export class PosMenuService {
     }, POS_MENU_TX);
     if (organizationId) await this.storefrontCache.invalidateOrg(organizationId);
     return { savedAt: receivedAt };
+  }
+
+  /** Replaces the whole list of what is out of stock. */
+  async replaceStock(restaurantId: string, { dishes, options }: PosStockDto): Promise<{ savedAt: Date }> {
+    const pick = ({ id, until }: PosStockDto['dishes'][number]) => ({ id, until });
+    const stock = { dishes: dishes.map(pick), options: options.map(pick) };
+    await this.prisma.posStock.upsert({
+      where: { restaurantId },
+      create: { restaurantId, stock },
+      update: { stock },
+    });
+    return { savedAt: new Date() };
+  }
+
+  async setOrdering(restaurantId: string, dto: PosOrderingDto): Promise<{ savedAt: Date }> {
+    await this.prisma.restaurant.update({
+      where: { id: restaurantId },
+      data: { posAccepting: dto.accepting, posMinPickupMinutes: dto.minPickupMinutes },
+      select: { id: true },
+    });
+    return { savedAt: new Date() };
   }
 }

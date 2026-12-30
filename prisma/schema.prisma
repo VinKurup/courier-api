@@ -231,8 +231,11 @@ model Restaurant {
 
   // Orders go to the restaurant's own point of sale (see src/pos). Online
   // ordering pauses when the POS hasn't asked for orders recently.
-  posEnabled    Boolean   @default(false)
-  posLastSeenAt DateTime? @db.Timestamptz
+  posEnabled          Boolean   @default(false)
+  posLastSeenAt       DateTime? @db.Timestamptz
+  // Set by the POS. No online orders until it has said that it accepts them.
+  posAccepting        Boolean   @default(false)
+  posMinPickupMinutes Int?
 
   updatedAt DateTime @updatedAt @db.Timestamptz
   createdAt DateTime @default(now()) @db.Timestamptz
@@ -246,6 +249,7 @@ model Restaurant {
   reviews             Review[]
   apiKeys             ApiKey[]
   posMenu             PosMenu?
+  posStock            PosStock?
 
   @@unique([organizationId, slug])
   @@index([organizationId])
@@ -267,6 +271,15 @@ model PosMenu {
   restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   menu         Json
   receivedAt   DateTime   @db.Timestamptz
+}
+
+// What a POS last said is out of stock, by its own ids: { dishes, options }, each
+// { id, until }. Read when needed (pos/out-of-stock.ts), so `until` needs no job
+// and ids that aren't on the menu yet are remembered.
+model PosStock {
+  restaurantId String     @id
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  stock        Json
 }
 
 model MenuCategory {

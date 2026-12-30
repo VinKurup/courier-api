@@ -1,5 +1,5 @@
 import { APP_GUARD } from '@nestjs/core';
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import request from 'supertest';
@@ -12,6 +12,7 @@ import { PosService } from './pos.service.js';
 
 describe('PosController', () => {
   let app: INestApplication;
+  const upsert = vi.fn();
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
@@ -21,12 +22,13 @@ describe('PosController', () => {
         { provide: APP_GUARD, useClass: ThrottlerGuard },
         { provide: PosService, useValue: { getOrders: vi.fn().mockResolvedValue({ orders: [] }) } },
         PosMenuService,
-        { provide: PrismaService, useValue: {} },
+        { provide: PrismaService, useValue: { posStock: { upsert } } },
         { provide: StorefrontCacheService, useValue: {} },
         { provide: ApiKeysService, useValue: { validatePosKey: vi.fn().mockResolvedValue('r1') } },
       ],
     }).compile();
     app = moduleRef.createNestApplication();
+    app.useGlobalPipes(new ValidationPipe());
     await app.init();
   });
   afterAll(() => app.close());
@@ -43,6 +45,22 @@ describe('PosController', () => {
       message: 'The menu was not changed',
       errors: [{ path: 'dishes', message: 'The menu has no dishes' }],
     });
+  });
+
+  it('stores the out of stock list, and refuses one with a wrong entry', async () => {
+    const put = (key: string, path: string, body: object) =>
+      request(app.getHttpServer()).put(`/pos/${path}`).set('Authorization', `Bearer ${key}`).send(body);
+    const dishes = [{ id: 'xp-1', until: '2026-12-30T17:00:00Z' }];
+    await put('s1', 'stock', { dishes, options: [{ id: 'xp-2', until: null, later: 1 }] }).expect(200);
+    expect(upsert).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ update: { stock: { dishes, options: [{ id: 'xp-2', until: null }] } } }),
+    );
+    for (const entry of [{ id: 'xp-1' }, { until: null }, { id: 'xp-1', until: '2026-12-30' }]) {
+      const res = await put(JSON.stringify(entry), 'stock', { dishes: [entry], options: [] }).expect(400);
+      expect(res.body.code).toBe('invalid_request');
+    }
+    await put('o1', 'ordering', { accepting: 'yes', minPickupMinutes: 25 }).expect(400);
+    await put('o1', 'ordering', { accepting: true }).expect(400);
   });
 
   it('counts each key separately, even from the same IP', async () => {

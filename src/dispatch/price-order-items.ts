@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { MenuItemStatus, Prisma } from 'src/generated/prisma/client';
+import { getOutOfStock } from 'src/pos/out-of-stock';
 import { taxRateForDish } from 'src/tax/order-tax';
 import type { OrderItemDto } from './dto/create-order.dto';
 
@@ -48,6 +49,16 @@ export async function priceOrderItems(
     },
   });
   const menuItemById = new Map(menuItems.map((m) => [m.id, m]));
+
+  if (restaurant.posEnabled) {
+    const out = await getOutOfStock(tx, { id: restaurant.id });
+    for (const m of menuItems) {
+      if (m.externalId && out.dishIds.includes(m.externalId)) menuItemById.delete(m.id);
+      for (const { group } of m.modifierGroups) {
+        group.modifiers = group.modifiers.filter((o) => !o.externalId || !out.optionIds.includes(o.externalId));
+      }
+    }
+  }
 
   return items.map((item) => {
     const menuItem = item.menuItemId ? menuItemById.get(item.menuItemId) : undefined;

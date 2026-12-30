@@ -3,6 +3,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { OperatingException, OperatingHour, Prisma, Restaurant } from 'src/generated/prisma/client';
 import { StorefrontCacheService } from 'src/storefronts/storefront-cache.service';
 import { assertMenuEditable } from 'src/menu/menu-lock';
+import { getOutOfStock, type OutOfStock } from 'src/pos/out-of-stock';
 import { applyPosMenu, lockPosMenu, POS_MENU_TX } from 'src/pos/apply-pos-menu';
 import type { CreateOperatingExceptionDto, OperatingHourInput } from './dto/operating-hours.dto';
 
@@ -172,6 +173,11 @@ export class RestaurantsService {
     await this.storefrontCache.invalidateOrg(organizationId);
   }
 
+  /** By the POS's ids. Always empty without a POS, where the menu itself says what is out. */
+  async getOutOfStock(restaurantId: string): Promise<OutOfStock> {
+    return getOutOfStock(this.prisma, { id: restaurantId });
+  }
+
   async updateMenuItemStatus(itemId: string, organizationId: string, status: 'ACTIVE' | 'OUT_OF_STOCK') {
     const item = await this.prisma.menuItem.findFirst({
       where: { id: itemId, organizationId },
@@ -179,6 +185,7 @@ export class RestaurantsService {
     if (!item) {
       throw new NotFoundException(`Menu item ${itemId} not found`);
     }
+    await assertMenuEditable(this.prisma, organizationId);
     const updated = await this.prisma.menuItem.update({
       where: { id: itemId },
       data: { status },
