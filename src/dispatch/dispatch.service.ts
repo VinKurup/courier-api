@@ -57,7 +57,6 @@ export interface DeliveryQuoteResult {
   reason?: 'delivery_disabled' | 'out_of_range' | 'courier_unavailable';
 }
 
-export const EXPIRE_ORDER_JOB = 'expire-order';
 /** How long a restaurant has to accept an order on its POS before we cancel it. */
 const POS_ACCEPT_WINDOW_MS = 10 * 60_000;
 
@@ -191,7 +190,7 @@ export class DispatchService {
       return await this.prisma.$transaction(async (tx) => {
         const restaurant = await tx.restaurant.findUniqueOrThrow({
           where: { id: dto.restaurantId },
-          select: { organizationId: true, province: true, collectsTax: true },
+          select: { organizationId: true, province: true, collectsTax: true, posEnabled: true },
         });
 
         const items = await priceOrderItems(tx, dto.restaurantId, dto.items);
@@ -344,8 +343,12 @@ export class DispatchService {
           subtotalInCents + taxInCents + (dto.deliveryFeeInCents ?? 0) + (dto.tipInCents ?? 0) - discountInCents,
         );
 
+        const forPos = restaurant.posEnabled && dto.paymentMethod === PaymentMethod.IN_STORE;
+
         const order = await tx.order.create({
           data: {
+            // Saved with the order, so a crash can't leave it out of the POS's queue.
+            ...(forPos && { acceptBy: new Date(Date.now() + POS_ACCEPT_WINDOW_MS), posPendingVersion: 1 }),
             orderNumber,
             restaurantId: dto.restaurantId,
             type: dto.type ?? OrderType.DELIVERY,
@@ -396,6 +399,15 @@ export class DispatchService {
             amountInCents: discountInCents,
           });
         }
+        // The POS sees the order as soon as this commits, so the points must come off with it.
+        if (forPos && loyaltyRewardId) {
+          await this.loyalty.applyRedemptionInTx(tx, {
+            customerId: customer.id,
+            rewardId: loyaltyRewardId,
+            orderId: order.id,
+            pointCost: loyaltyPointsSpent,
+          });
+        }
 
         return order;
       });
@@ -423,11 +435,12 @@ export class DispatchService {
   async dispatchOrder(orderId: string): Promise<void> {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
-      include: { restaurant: { select: { posEnabled: true } } },
     });
     if (!order) return;
-    if (order.restaurant.posEnabled && order.paymentMethod === PaymentMethod.IN_STORE) {
-      await this.sendToPos(order);
+    // createOrder already queued it for the POS. The customer is emailed when
+    // the restaurant accepts, not now.
+    if (order.acceptBy) {
+      if (order.status === OrderStatus.PENDING) await this.realtime.emitOrderNew(orderId);
       return;
     }
     if (order.type === OrderType.DELIVERY) {
@@ -442,31 +455,26 @@ export class DispatchService {
   }
 
   /**
-   * Put an order in the POS's queue and start the clock on accepting it. The
-   * customer is emailed when the restaurant accepts, not now. Safe to repeat:
-   * a retried checkout neither re-queues the order nor adds a second job.
+   * Cancel every POS order whose accept window has ended without an answer.
+   * Runs every minute from the database, so no order depends on its own timer.
    */
-  private async sendToPos(order: Order): Promise<void> {
-    const acceptBy = new Date(order.createdAt.getTime() + POS_ACCEPT_WINDOW_MS);
-    await this.dispatchQueue.add(
-      EXPIRE_ORDER_JOB,
-      { orderId: order.id },
-      {
-        jobId: `${EXPIRE_ORDER_JOB}-${order.id}`,
-        delay: Math.max(0, acceptBy.getTime() - Date.now()),
-        attempts: 5,
-        backoff: { type: 'exponential', delay: 5_000 },
-      },
-    );
-    const { count } = await this.prisma.order.updateMany({
-      where: { id: order.id, acceptBy: null },
-      data: { acceptBy, posPendingVersion: 1 },
+  async cancelExpiredPosOrders(): Promise<void> {
+    const expired = await this.prisma.order.findMany({
+      where: { status: OrderStatus.PENDING, acceptBy: { lte: new Date() } },
+      select: { id: true },
     });
-    if (count > 0) await this.realtime.emitOrderNew(order.id);
+    for (const { id } of expired) {
+      try {
+        await this.cancelUnacceptedOrder(id);
+      } catch (err) {
+        // Still PENDING, so the next run tries again. Don't hold up the others.
+        this.logger.error(`Could not cancel expired order ${id}: ${(err as Error).message}`);
+      }
+    }
   }
 
-  /** Runs when the accept window ends. Does nothing if the restaurant has answered. */
-  async cancelUnacceptedOrder(orderId: string): Promise<void> {
+  /** Does nothing if the restaurant has answered. */
+  private async cancelUnacceptedOrder(orderId: string): Promise<void> {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
       include: { restaurant: { select: { organizationId: true } } },

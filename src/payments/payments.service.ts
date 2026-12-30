@@ -185,7 +185,8 @@ export class PaymentsService {
     if (dto.paymentMethod === PaymentMethod.IN_STORE) {
       // No payment capture to wait for, so the points come off now. A failure
       // rejects the checkout before dispatch; a retry finds the same order.
-      if (order.loyaltyRewardId && order.customerId && order.loyaltyPointsSpent > 0) {
+      // For POS orders (acceptBy is set), createOrder has already taken them.
+      if (!order.acceptBy && order.loyaltyRewardId && order.customerId && order.loyaltyPointsSpent > 0) {
         await this.loyalty.applyRedemption({
           customerId: order.customerId,
           rewardId: order.loyaltyRewardId,

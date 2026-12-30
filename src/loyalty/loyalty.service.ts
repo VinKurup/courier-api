@@ -70,6 +70,13 @@ const DRAFT_KEY_PREFIX = 'loyalty-draft:';
 
 type DraftValues = Omit<LoyaltyDraft, 'draftId' | 'organizationId' | 'summary'>;
 
+interface RedemptionParams {
+  customerId: string;
+  rewardId: string;
+  orderId: string;
+  pointCost: number;
+}
+
 @Injectable()
 export class LoyaltyService {
   private readonly logger = new Logger(LoyaltyService.name);
@@ -305,28 +312,9 @@ export class LoyaltyService {
    * swallow, so points are never double-debited. Called from the
    * payment_intent.succeeded handler.
    */
-  async applyRedemption(params: {
-    customerId: string;
-    rewardId: string;
-    orderId: string;
-    pointCost: number;
-  }): Promise<void> {
+  async applyRedemption(params: RedemptionParams): Promise<void> {
     try {
-      await this.prisma.$transaction([
-        this.prisma.customer.update({
-          where: { id: params.customerId },
-          data: { loyaltyPoints: { decrement: params.pointCost } },
-        }),
-        this.prisma.loyaltyTransaction.create({
-          data: {
-            customerId: params.customerId,
-            delta: -params.pointCost,
-            reason: LoyaltyTransactionReason.REDEMPTION,
-            orderId: params.orderId,
-            rewardId: params.rewardId,
-          },
-        }),
-      ]);
+      await this.prisma.$transaction((tx) => this.applyRedemptionInTx(tx, params));
       this.logger.log(`Redeemed ${params.pointCost} pt from customer ${params.customerId} for order ${params.orderId}`);
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
@@ -335,6 +323,23 @@ export class LoyaltyService {
       }
       throw err;
     }
+  }
+
+  /** The debit itself, for callers that create the order in the same transaction. */
+  async applyRedemptionInTx(tx: Prisma.TransactionClient, params: RedemptionParams): Promise<void> {
+    await tx.customer.update({
+      where: { id: params.customerId },
+      data: { loyaltyPoints: { decrement: params.pointCost } },
+    });
+    await tx.loyaltyTransaction.create({
+      data: {
+        customerId: params.customerId,
+        delta: -params.pointCost,
+        reason: LoyaltyTransactionReason.REDEMPTION,
+        orderId: params.orderId,
+        rewardId: params.rewardId,
+      },
+    });
   }
 
   /**

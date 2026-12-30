@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Req, UseFilters, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { Public } from 'src/auth/public.decorator';
 import { PosReceivedDto, PosStatusDto } from './dto/pos-order.dto';
@@ -9,6 +10,8 @@ import { PosService } from './pos.service';
 /** API for a restaurant's own point of sale. @Public skips operator auth; PosGuard checks the key. */
 @Controller('pos')
 @Public()
+// Counted per key, not per IP: one POS server may poll for many restaurants.
+@Throttle({ default: { getTracker: (req) => req.headers.authorization ?? req.ip } })
 @UseGuards(PosGuard)
 @UseFilters(PosExceptionFilter)
 export class PosController {
