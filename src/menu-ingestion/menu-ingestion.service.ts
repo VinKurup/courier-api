@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CrawlerService } from 'src/storefronts/ingestion/crawler.service';
+import { assertMenuEditable } from 'src/menu/menu-lock';
 import { StorefrontCacheService } from 'src/storefronts/storefront-cache.service';
 import { MenuExtractorService, type ExtractedMenu } from './menu-extractor.service';
 
@@ -94,6 +95,8 @@ export class MenuIngestionService {
 
     const proposed = job.proposedCategories as ProposedCategory[] | null;
     if (!proposed || proposed.length === 0) throw new Error('Job has no proposed categories');
+
+    await assertMenuEditable(this.prisma, orgId);
 
     const existing = await this.prisma.menuCategory.findMany({
       where: { restaurantId: job.restaurantId },

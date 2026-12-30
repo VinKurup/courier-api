@@ -12,7 +12,7 @@ function buildService() {
   const prisma = {
     menuItem: { findFirst: vi.fn() },
     menuCategory: { findFirst: vi.fn() },
-    restaurant: { findFirst: vi.fn() },
+    restaurant: { findFirst: vi.fn(), count: vi.fn().mockResolvedValue(0) },
     modifierGroup: { findFirst: vi.fn() },
     modifier: { findFirst: vi.fn() },
   };
@@ -41,6 +41,18 @@ function buildService() {
 }
 
 describe('menu staging tools', () => {
+  it('refuses menu changes when the menu comes from a POS, except photos and descriptions', async () => {
+    const { handlers, prisma, changeSet } = buildService();
+    prisma.restaurant.count.mockResolvedValue(1);
+    prisma.menuItem.findFirst.mockResolvedValue({ id: 'i1', name: 'Pho' });
+    const update = handlers.get('StageUpdateMenuItem')!;
+    await expect(update({ item_id: 'i1', name: 'Pho 2' }, ctx)).rejects.toThrow("restaurant's POS");
+    await expect(handlers.get('CreateMenuItem')!({ name: 'New' }, ctx)).rejects.toThrow("restaurant's POS");
+    expect(changeSet.appendOp).not.toHaveBeenCalled();
+    await update({ item_id: 'i1', description: 'Slow-cooked broth' }, ctx);
+    expect(changeSet.appendOp).toHaveBeenCalledOnce();
+  });
+
   let h: ReturnType<typeof buildService>;
   beforeEach(() => {
     h = buildService();

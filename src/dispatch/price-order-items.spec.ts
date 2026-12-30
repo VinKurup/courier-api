@@ -19,14 +19,23 @@ const menuItem = {
   ],
 };
 
+const restaurant = { id: 'r1', province: 'AB', collectsTax: true, posEnabled: true };
+
 function price(item: object, found: unknown[] = [menuItem]) {
   const findMany = vi.fn().mockResolvedValue(found);
   const dto = { menuItemId: 'm1', name: 'Pho', quantity: 2, unitPriceInCents: 1, ...item };
-  return { run: priceOrderItems({ menuItem: { findMany } } as never, 'r1', [dto]), findMany };
+  return { run: priceOrderItems({ menuItem: { findMany } } as never, restaurant, [dto]), findMany };
 }
 const large = { modifierId: 'lg', name: 'Large', priceInCents: 1 };
 
 describe('priceOrderItems', () => {
+  it("charges the POS's rate on POS dishes and the restaurant's rate on others", async () => {
+    const rate = async (externalId: string | null) =>
+      (await price({ modifiers: [large] }, [{ ...menuItem, externalId, taxRatePercent: 12 }]).run)[0].taxRatePercent;
+    expect(await rate('xp-1')).toBe(12);
+    expect(await rate(null)).toBe(5);
+  });
+
   it('uses menu prices, not client prices, and charges extras for every unit', async () => {
     const { run } = price({ modifiers: [large] });
     expect(await run).toEqual([

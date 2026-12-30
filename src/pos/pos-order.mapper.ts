@@ -1,6 +1,7 @@
 import { Prisma } from 'src/generated/prisma/client';
 import { lineUnitPriceInCents } from 'src/dispatch/price-order-items';
 import { taxRateForRestaurant } from 'src/tax/canadian-tax';
+import { computeOrderTaxes } from 'src/tax/order-tax';
 
 export const posOrderInclude = {
   restaurant: { select: { province: true, collectsTax: true } },
@@ -20,7 +21,9 @@ type PosOrder = Prisma.OrderGetPayload<{ include: typeof posOrderInclude }>;
 
 /** Order in the documented POS format: full prices, with every discount listed apart. */
 export function toPosOrder(order: PosOrder) {
-  const taxPercent = taxRateForRestaurant(order.restaurant);
+  // Orders from before the rate was stored on each line have one rate.
+  const taxPercent = (item: { taxRatePercent: number | null }) =>
+    item.taxRatePercent ?? taxRateForRestaurant(order.restaurant);
   const coupon = order.couponUsages[0]?.coupon;
   const couponDiscount = (lineId: string | null, amount: number) => ({
     lineId,
@@ -50,7 +53,7 @@ export function toPosOrder(order: PosOrder) {
         price: m.priceInCents,
       })),
       note: item.notes,
-      taxPercent,
+      taxPercent: taxPercent(item),
       total: lineUnitPriceInCents({ unitPriceInCents: unitPrice, modifiers: item.modifiers }) * item.quantity,
     };
   });
@@ -79,7 +82,10 @@ export function toPosOrder(order: PosOrder) {
     ],
     subtotal: order.subtotalInCents + rewardPrice,
     discountTotal: order.discountInCents + rewardPrice,
-    taxes: [{ percent: taxPercent, taxable: order.subtotalInCents - order.discountInCents, amount: order.taxInCents }],
+    taxes: computeOrderTaxes(
+      order.items.map((i) => ({ ...i, taxRatePercent: taxPercent(i) })),
+      orderDiscount,
+    ),
     total: order.totalInCents,
     cancellation: order.cancelledAt
       ? {

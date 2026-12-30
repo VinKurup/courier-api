@@ -6,11 +6,12 @@ import { OrderEventsModule } from 'src/order-events/order-events.module';
 import { PrismaModule } from 'src/prisma/prisma.module';
 import { RealtimeModule } from 'src/realtime/realtime.module';
 import { PosController } from './pos.controller';
+import { PosMenuService } from './pos-menu.service';
 import { PosService } from './pos.service';
 
 @Module({
   imports: [PrismaModule, ApiKeysModule, DispatchModule, NotificationsModule, OrderEventsModule, RealtimeModule],
   controllers: [PosController],
-  providers: [PosService],
+  providers: [PosService, PosMenuService],
 })
 export class PosModule {}

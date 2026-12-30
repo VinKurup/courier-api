@@ -24,7 +24,7 @@ function makePrismaMock() {
     menuItem: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
     menuCategory: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), delete: vi.fn() },
     menuCategoryItem: { deleteMany: vi.fn(), create: vi.fn() },
-    restaurant: { findFirst: vi.fn() },
+    restaurant: { findFirst: vi.fn(), count: vi.fn().mockResolvedValue(0) },
     modifierGroup: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), delete: vi.fn() },
     modifier: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), delete: vi.fn(), aggregate: vi.fn() },
     menuItemModifierGroup: { findUnique: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
@@ -111,6 +111,17 @@ describe('MenuChangeSetService — confirm', () => {
 
   it('throws when there is nothing to confirm', async () => {
     await expect(service.confirm('org_1')).rejects.toThrow('No pending menu changes');
+  });
+
+  it('with a POS, only applies new photos and descriptions', async () => {
+    prisma.restaurant.count.mockResolvedValue(1);
+    prisma.menuItem.findFirst.mockResolvedValue({ id: 'item_9' });
+    const stage = (args: object) =>
+      service.appendOp('org_1', { type: 'updateItem', args: { item_id: 'item_9', ...args }, summary: '' });
+    await stage({ description: 'Slow-cooked broth', image_url: 'https://img' });
+    expect(await service.confirm('org_1')).toEqual({ applied: 1 });
+    await stage({ description: 'x', price_in_cents: 900 });
+    await expect(service.confirm('org_1')).rejects.toThrow("restaurant's POS");
   });
 
   it('applies a createItem op and clears the set', async () => {

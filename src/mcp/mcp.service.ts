@@ -16,6 +16,7 @@ import { MenuChangeSetService } from '../menu/menu-change-set.service';
 import type { McpRequestContext, McpToolKit, ToolHandler } from './tools/tool-kit';
 import { registerMenuIngestionTools } from './tools/menu-ingestion.tools';
 import { registerMenuTools } from './tools/menu.tools';
+import { assertMenuEditable, onlyPhotoOrDescription } from '../menu/menu-lock';
 import { registerMenuStagingTools } from './tools/menu-staging.tools';
 import { registerRestaurantTools } from './tools/restaurant.tools';
 import { registerStorefrontTools } from './tools/storefront.tools';
@@ -120,9 +121,19 @@ export class McpService implements OnModuleInit {
       menuIngestionService: this.menuIngestionService,
       menuChangeSetService: this.menuChangeSetService,
     };
-    registerMenuIngestionTools(kit);
-    registerMenuTools(kit);
-    registerMenuStagingTools(kit);
+    // Tools that change the menu are refused when it comes from a POS.
+    const menuKit: McpToolKit = {
+      ...kit,
+      register: (name, description, inputSchema, handler) =>
+        kit.register(name, description, inputSchema, async (args, ctx) => {
+          const allowed = /^(List|Get)/.test(name) || (/^(Stage)?Update/.test(name) && onlyPhotoOrDescription(args));
+          if (!allowed) await assertMenuEditable(this.prisma, ctx.organization.id);
+          return handler(args, ctx);
+        }),
+    };
+    registerMenuIngestionTools(menuKit);
+    registerMenuTools(menuKit);
+    registerMenuStagingTools(menuKit);
     registerRestaurantTools(kit);
     registerStorefrontTools(kit);
     registerPromoTools(kit);
