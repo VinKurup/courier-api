@@ -5,7 +5,7 @@ import { DispatchService } from 'src/dispatch/dispatch.service';
 import { RestaurantAvailabilityService } from 'src/restaurants/restaurant-availability.service';
 import { validatePickupTime } from './pickup-time';
 import { CreateOrderDto } from 'src/dispatch/dto/create-order.dto';
-import { Order, OrderStatus, PaymentMethod, PaymentStatus } from 'src/generated/prisma/client';
+import { Order, OrderStatus, OrderType, PaymentMethod, PaymentStatus } from 'src/generated/prisma/client';
 import { STRIPE_CLIENT } from 'src/stripe/stripe.module';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
 import { OrderEventsService } from 'src/order-events/order-events.service';
@@ -152,7 +152,12 @@ export class PaymentsService {
     });
     if (!restaurant) throw new NotFoundException('Restaurant not found');
 
-    if (!restaurant.acceptedPaymentMethods.includes(dto.paymentMethod)) {
+    // Orders for a POS are pickup only and paid at the counter.
+    if (restaurant.posEnabled && dto.type !== OrderType.PICKUP) {
+      throw new BadRequestException('This restaurant only takes pickup orders');
+    }
+    const acceptedMethods = restaurant.posEnabled ? [PaymentMethod.IN_STORE] : restaurant.acceptedPaymentMethods;
+    if (!acceptedMethods.includes(dto.paymentMethod)) {
       throw new BadRequestException(`This restaurant does not accept ${dto.paymentMethod} payments`);
     }
 
@@ -165,6 +170,9 @@ export class PaymentsService {
     // Scheduled pickup: later today, >= now + 20 min, before close. ASAP leaves it unset.
     const now = new Date();
     const open = await this.restaurantAvailability.isOpenAt(restaurant.id, now);
+    if (open.paused) {
+      throw new BadRequestException('Online ordering is paused. Please try again in a few minutes');
+    }
     if (dto.scheduledFor) {
       const at = validatePickupTime(dto.scheduledFor, now, open);
       dto = { ...dto, scheduledFor: at!.toISOString() };

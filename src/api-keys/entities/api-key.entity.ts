@@ -10,6 +10,9 @@ export class ApiKey {
   /** Organization this key belongs to */
   organizationId: string;
 
+  /** Set for POS keys: the one restaurant the key works for. Null = full admin key. */
+  restaurantId: string | null;
+
   /** User who created this key */
   createdById: string;
 

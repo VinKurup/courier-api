@@ -57,6 +57,10 @@ export interface DeliveryQuoteResult {
   reason?: 'delivery_disabled' | 'out_of_range' | 'courier_unavailable';
 }
 
+export const EXPIRE_ORDER_JOB = 'expire-order';
+/** How long a restaurant has to accept an order on its POS before we cancel it. */
+const POS_ACCEPT_WINDOW_MS = 10 * 60_000;
+
 @Injectable()
 export class DispatchService {
   private readonly logger = new Logger(DispatchService.name);
@@ -283,6 +287,7 @@ export class DispatchService {
         const orderNumber = (lastOrder?.orderNumber ?? 0) + 1;
 
         let couponId: string | null = null;
+        let lineDiscountsInCents: number[] = [];
         let discountInCents = 0;
         if (dto.couponCode) {
           const quote = await this.couponRedemption.quote(
@@ -297,6 +302,7 @@ export class DispatchService {
           );
           couponId = quote.coupon.id;
           discountInCents = quote.discountInCents;
+          lineDiscountsInCents = quote.lineDiscountsInCents;
         }
         // Discounts come off before tax.
         const taxInCents = computeTaxInCents(subtotalInCents - discountInCents, taxRateForRestaurant(restaurant));
@@ -368,7 +374,11 @@ export class DispatchService {
             paymentMethod: dto.paymentMethod,
             items: {
               create: [
-                ...items.map((item) => ({ ...item, modifiers: { create: item.modifiers } })),
+                ...items.map((item, i) => ({
+                  ...item,
+                  discountInCents: lineDiscountsInCents[i] ?? 0,
+                  modifiers: { create: item.modifiers },
+                })),
                 ...(rewardLine ? [rewardLine] : []),
               ],
             },
@@ -411,8 +421,15 @@ export class DispatchService {
    * skip the courier queue but still get the email.
    */
   async dispatchOrder(orderId: string): Promise<void> {
-    const order = await this.prisma.order.findUnique({ where: { id: orderId } });
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: { restaurant: { select: { posEnabled: true } } },
+    });
     if (!order) return;
+    if (order.restaurant.posEnabled && order.paymentMethod === PaymentMethod.IN_STORE) {
+      await this.sendToPos(order);
+      return;
+    }
     if (order.type === OrderType.DELIVERY) {
       await this.dispatchQueue.add(
         'create-delivery',
@@ -422,6 +439,50 @@ export class DispatchService {
     }
     await this.email.sendOrderConfirmed(orderId);
     await this.realtime.emitOrderNew(orderId);
+  }
+
+  /**
+   * Put an order in the POS's queue and start the clock on accepting it. The
+   * customer is emailed when the restaurant accepts, not now. Safe to repeat:
+   * a retried checkout neither re-queues the order nor adds a second job.
+   */
+  private async sendToPos(order: Order): Promise<void> {
+    const acceptBy = new Date(order.createdAt.getTime() + POS_ACCEPT_WINDOW_MS);
+    await this.dispatchQueue.add(
+      EXPIRE_ORDER_JOB,
+      { orderId: order.id },
+      {
+        jobId: `${EXPIRE_ORDER_JOB}-${order.id}`,
+        delay: Math.max(0, acceptBy.getTime() - Date.now()),
+        attempts: 5,
+        backoff: { type: 'exponential', delay: 5_000 },
+      },
+    );
+    const { count } = await this.prisma.order.updateMany({
+      where: { id: order.id, acceptBy: null },
+      data: { acceptBy, posPendingVersion: 1 },
+    });
+    if (count > 0) await this.realtime.emitOrderNew(order.id);
+  }
+
+  /** Runs when the accept window ends. Does nothing if the restaurant has answered. */
+  async cancelUnacceptedOrder(orderId: string): Promise<void> {
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: { restaurant: { select: { organizationId: true } } },
+    });
+    if (order?.status !== OrderStatus.PENDING) return;
+    try {
+      await this.cancelOrder(orderId, order.restaurant.organizationId, {
+        reason: 'The restaurant did not answer in time',
+        refundMode: 'none',
+        onlyIfStatus: OrderStatus.PENDING,
+      });
+    } catch (err) {
+      // P2025: the restaurant accepted it in the same moment, so there's nothing to cancel.
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') return;
+      throw err;
+    }
   }
 
   /**
@@ -443,6 +504,7 @@ export class DispatchService {
     }
     if (order.status === OrderStatus.READY) return order;
     if (order.status === OrderStatus.PICKED_UP) return order;
+    if (order.status === OrderStatus.CANCELLED) throw new BadRequestException('This order was cancelled');
 
     const updated = await this.prisma.order.update({
       where: { id: orderId },
@@ -454,7 +516,8 @@ export class DispatchService {
       actorId: operatorId,
       payload: { previousStatus: order.status },
     });
-    await this.creditLoyaltyOnPickupReady(orderId);
+    // Already set when a POS marked the order ready and then undid it.
+    if (!order.readyAt) await this.creditLoyaltyOnPickupReady(orderId);
     await this.email.sendOrderReady(orderId);
     await this.realtime.emitOrderStatusById(orderId, OrderStatus.READY);
     return updated;
@@ -526,6 +589,10 @@ export class DispatchService {
       refundMode: 'full' | 'partial' | 'none';
       refundAmountInCents?: number;
       operatorId?: string;
+      /** The POS cancelled it, so the cancellation isn't sent back to the POS. */
+      cancelledByPos?: boolean;
+      /** Fail with P2025 instead of cancelling if the status has changed. */
+      onlyIfStatus?: OrderStatus;
     },
   ): Promise<Order> {
     const order = await this.prisma.order.findUnique({
@@ -582,12 +649,13 @@ export class DispatchService {
     }
 
     const updated = await this.prisma.order.update({
-      where: { id: orderId },
+      where: { id: orderId, status: opts.onlyIfStatus },
       data: {
         status: OrderStatus.CANCELLED,
         cancelledAt: new Date(),
         cancellationReason: opts.reason,
         cancelledBy: opts.operatorId ?? null,
+        ...(order.acceptBy && { posPendingVersion: opts.cancelledByPos ? null : 2 }),
       },
     });
 
@@ -597,6 +665,7 @@ export class DispatchService {
     // path already reversed).
     await this.loyalty.reverseOrderEarn(orderId);
     await this.loyalty.reverseRedemption(orderId);
+    await this.couponRedemption.releaseUsage(orderId);
 
     await this.events.record({
       orderId,
@@ -756,6 +825,9 @@ export class DispatchService {
     if (!order || order.restaurant.organizationId !== organizationId) {
       throw new NotFoundException('Order not found');
     }
+    if (order.acceptBy) {
+      throw new BadRequestException("This order is on the restaurant's POS and can't be edited. Cancel it instead.");
+    }
     const editable: OrderStatus[] = [OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.PREPARING];
     if (!editable.includes(order.status)) {
       throw new BadRequestException(
@@ -822,7 +894,7 @@ export class DispatchService {
    * points on pickup orders, mirroring the delivered-order webhook flow in
    * DoorDash/UberDirect services. Guests (no accountId) skip.
    */
-  private async creditLoyaltyOnPickupReady(orderId: string): Promise<void> {
+  async creditLoyaltyOnPickupReady(orderId: string): Promise<void> {
     const fresh = await this.prisma.order.findUnique({
       where: { id: orderId },
       select: {
@@ -917,6 +989,7 @@ export class DispatchService {
         });
         await this.loyalty.reverseOrderEarn(order.id);
         await this.loyalty.reverseRedemption(order.id);
+        await this.couponRedemption.releaseUsage(order.id);
         this.logger.error(
           `Order ${order.id} cancelled — ${this.courierProvider} rejected delivery: ${(err as Error).message}`,
         );

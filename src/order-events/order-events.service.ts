@@ -12,6 +12,7 @@ export type OrderEventType =
   | 'MARKED_READY'
   | 'MARKED_PICKED_UP'
   | 'CANCELLED'
+  | 'POS_STATUS'
   | 'REFUND_ISSUED'
   | 'ITEM_REMOVED'
   | 'ITEM_UPDATED'

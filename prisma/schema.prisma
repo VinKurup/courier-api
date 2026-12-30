@@ -107,6 +107,9 @@ model ApiKey {
   hashedKey      String       @unique
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  // Set = POS key: only this restaurant's /pos routes. Null = full org-admin key.
+  restaurantId   String?
+  restaurant     Restaurant?  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   createdById    String
   createdBy      Operator     @relation(fields: [createdById], references: [id])
   updatedAt      DateTime     @updatedAt @db.Timestamptz
@@ -226,6 +229,11 @@ model Restaurant {
   // = show all. Lets a restaurant proudly show everything or curate to top stars.
   reviewDisplayMinRating Int @default(1)
 
+  // Orders go to the restaurant's own point of sale (see src/pos). Online
+  // ordering pauses when the POS hasn't asked for orders recently.
+  posEnabled    Boolean   @default(false)
+  posLastSeenAt DateTime? @db.Timestamptz
+
   updatedAt DateTime @updatedAt @db.Timestamptz
   createdAt DateTime @default(now()) @db.Timestamptz
 
@@ -236,6 +244,7 @@ model Restaurant {
   reservations        Reservation[]
   reservationBuckets  ReservationBucket[]
   reviews             Review[]
+  apiKeys             ApiKey[]
 
   @@unique([organizationId, slug])
   @@index([organizationId])
@@ -475,6 +484,11 @@ model Order {
   acknowledgedAt DateTime? @db.Timestamptz
   acknowledgedBy String?
 
+  // Set only on orders handed to a POS: cancelled if not accepted by then.
+  acceptBy          DateTime? @db.Timestamptz
+  // What the POS still has to confirm: 1 = the order, 2 = its cancellation, null = nothing.
+  posPendingVersion Int?
+
   items               OrderItem[]
   events              OrderEvent[]
   couponUsages        CouponUsage[]
@@ -519,6 +533,8 @@ model OrderItem {
   quantity         Int
   unitPriceInCents Int
   totalInCents     Int
+  // Part of the order's coupon discount that belongs to this line. 0 when it's on the whole order.
+  discountInCents  Int       @default(0)
   notes            String?
   createdAt        DateTime  @default(now()) @db.Timestamptz
 
@@ -811,14 +827,16 @@ model Coupon {
 }
 
 model CouponUsage {
-  id            String   @id @default(cuid())
+  id            String    @id @default(cuid())
   couponId      String
-  coupon        Coupon   @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  coupon        Coupon    @relation(fields: [couponId], references: [id], onDelete: Cascade)
   orderId       String
-  order         Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order         Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
   customerId    String?
   amountInCents Int
-  createdAt     DateTime @default(now()) @db.Timestamptz
+  // Set when the order was cancelled: the use no longer counts against the coupon's limits.
+  releasedAt    DateTime? @db.Timestamptz
+  createdAt     DateTime  @default(now()) @db.Timestamptz
 
   @@index([couponId])
   @@index([orderId])

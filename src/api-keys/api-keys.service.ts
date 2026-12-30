@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { createHash, randomBytes } from 'crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { ApiKey, Organization, Prisma, Operator } from 'src/generated/prisma/client';
@@ -17,7 +17,11 @@ function generateRawKey(): string {
 export class ApiKeysService {
   constructor(private prisma: PrismaService) {}
 
-  async create(organizationId: string, createdById: string): Promise<ApiKey & { rawKey: string }> {
+  async create(
+    organizationId: string,
+    createdById: string,
+    restaurantId?: string,
+  ): Promise<ApiKey & { rawKey: string }> {
     const rawKey = generateRawKey();
     const hashedKey = hashKey(rawKey);
     const prefix = rawKey.slice(0, 12) + '...';
@@ -28,10 +32,25 @@ export class ApiKeysService {
         hashedKey,
         organizationId,
         createdById,
+        restaurantId,
       },
     });
 
     return { ...apiKey, rawKey };
+  }
+
+  /** Key for one restaurant's point of sale. It only works on the /pos routes. */
+  async createPosKey(
+    organizationId: string,
+    createdById: string,
+    restaurantId: string,
+  ): Promise<ApiKey & { rawKey: string }> {
+    const restaurant = await this.prisma.restaurant.findFirst({
+      where: { id: restaurantId, organizationId },
+      select: { id: true },
+    });
+    if (!restaurant) throw new NotFoundException('Restaurant not found');
+    return this.create(organizationId, createdById, restaurant.id);
   }
 
   async findOne(id: string, organizationId: string): Promise<ApiKey | null> {
@@ -57,10 +76,21 @@ export class ApiKeysService {
       include: { organization: true, createdBy: true },
     });
 
-    if (!apiKey) {
+    // A POS key must never work as an org admin.
+    if (!apiKey || apiKey.restaurantId) {
       throw new UnauthorizedException('Invalid API key');
     }
 
     return apiKey;
+  }
+
+  /** Returns the restaurant a POS key belongs to. Not cached, so deleting a key cuts it off immediately. */
+  async validatePosKey(rawKey: string): Promise<string> {
+    const apiKey = await this.prisma.apiKey.findUnique({
+      where: { hashedKey: hashKey(rawKey) },
+      select: { restaurantId: true },
+    });
+    if (!apiKey?.restaurantId) throw new UnauthorizedException('Invalid key');
+    return apiKey.restaurantId;
   }
 }
