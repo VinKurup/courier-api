@@ -13,6 +13,10 @@ function generateRawKey(): string {
   return KEY_PREFIX + randomBytes(32).toString('hex');
 }
 
+/** What the API returns: never the hash. */
+type ApiKeyInfo = Omit<ApiKey, 'hashedKey'>;
+const omit = { hashedKey: true } as const;
+
 @Injectable()
 export class ApiKeysService {
   constructor(private prisma: PrismaService) {}
@@ -21,7 +25,7 @@ export class ApiKeysService {
     organizationId: string,
     createdById: string,
     restaurantId?: string,
-  ): Promise<ApiKey & { rawKey: string }> {
+  ): Promise<ApiKeyInfo & { rawKey: string }> {
     const rawKey = generateRawKey();
     const hashedKey = hashKey(rawKey);
     const prefix = rawKey.slice(0, 12) + '...';
@@ -34,6 +38,7 @@ export class ApiKeysService {
         createdById,
         restaurantId,
       },
+      omit,
     });
 
     return { ...apiKey, rawKey };
@@ -44,7 +49,7 @@ export class ApiKeysService {
     organizationId: string,
     createdById: string,
     restaurantId: string,
-  ): Promise<ApiKey & { rawKey: string }> {
+  ): Promise<ApiKeyInfo & { rawKey: string }> {
     const restaurant = await this.prisma.restaurant.findFirst({
       where: { id: restaurantId, organizationId },
       select: { id: true },
@@ -53,19 +58,20 @@ export class ApiKeysService {
     return this.create(organizationId, createdById, restaurant.id);
   }
 
-  async findOne(id: string, organizationId: string): Promise<ApiKey | null> {
-    return this.prisma.apiKey.findUnique({ where: { id, organizationId } });
+  async findOne(id: string, organizationId: string): Promise<ApiKeyInfo | null> {
+    return this.prisma.apiKey.findUnique({ where: { id, organizationId }, omit });
   }
 
-  async findAll(organizationId: string): Promise<ApiKey[]> {
+  async findAll(organizationId: string): Promise<ApiKeyInfo[]> {
     return this.prisma.apiKey.findMany({
       where: { organizationId },
       orderBy: { createdAt: 'desc' },
+      omit,
     });
   }
 
-  async remove(where: Prisma.ApiKeyWhereUniqueInput): Promise<ApiKey> {
-    return this.prisma.apiKey.delete({ where });
+  async remove(where: Prisma.ApiKeyWhereUniqueInput): Promise<ApiKeyInfo> {
+    return this.prisma.apiKey.delete({ where, omit });
   }
 
   async validate(rawKey: string): Promise<ApiKey & { organization: Organization; createdBy: Operator }> {

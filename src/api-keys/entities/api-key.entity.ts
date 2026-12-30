@@ -1,5 +1,3 @@
-import { ApiHideProperty } from '@nestjs/swagger';
-
 export class ApiKey {
   /** API key ID */
   id: string;
@@ -19,7 +17,6 @@ export class ApiKey {
   /** When the key was created */
   createdAt: Date;
 
-  @ApiHideProperty() hashedKey: string;
   updatedAt: Date;
 }
 
