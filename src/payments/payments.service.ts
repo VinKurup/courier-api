@@ -175,6 +175,16 @@ export class PaymentsService {
     const order = await this.dispatchService.createOrder(dto, { accountId: opts?.accountId });
 
     if (dto.paymentMethod === PaymentMethod.IN_STORE) {
+      // No payment capture to wait for, so the points come off now. A failure
+      // rejects the checkout before dispatch; a retry finds the same order.
+      if (order.loyaltyRewardId && order.customerId && order.loyaltyPointsSpent > 0) {
+        await this.loyalty.applyRedemption({
+          customerId: order.customerId,
+          rewardId: order.loyaltyRewardId,
+          orderId: order.id,
+          pointCost: order.loyaltyPointsSpent,
+        });
+      }
       await this.dispatchService.dispatchOrder(order.id);
       return {
         orderId: order.id,

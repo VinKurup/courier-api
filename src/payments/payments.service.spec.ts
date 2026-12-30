@@ -90,6 +90,51 @@ describe('PaymentsService — checkout opening hours', () => {
   });
 });
 
+describe('PaymentsService — in-store reward redemption', () => {
+  async function checkout(paymentMethod: string, order: object, applyRedemption = vi.fn()) {
+    const dispatchOrder = vi.fn();
+    const createOrder = vi.fn().mockResolvedValue({ id: 'o1', customerId: 'c1', totalInCents: 100, ...order });
+    const restaurant = {
+      id: 'r1',
+      acceptedPaymentMethods: ['IN_STORE', 'ONLINE'],
+      organization: { stripeConnectAccountId: 'acct' },
+    };
+    const service = await build({
+      ...makeDeps(),
+      prisma: { restaurant: { findUnique: vi.fn().mockResolvedValue(restaurant) }, order: { update: vi.fn() } },
+      dispatch: { createOrder, dispatchOrder },
+      loyalty: { applyRedemption },
+      stripe: { paymentIntents: { create: vi.fn().mockResolvedValue({ id: 'pi_1', client_secret: 's' }) } },
+    } as never);
+    (service as any).restaurantAvailability.isOpenAt.mockResolvedValue({ isOpen: true });
+    return { run: service.checkout({ restaurantId: 'r1', paymentMethod } as never), applyRedemption, dispatchOrder };
+  }
+  const reward = { loyaltyRewardId: 'rw_1', loyaltyPointsSpent: 200 };
+
+  it('debits the points at checkout', async () => {
+    const { run, applyRedemption, dispatchOrder } = await checkout('IN_STORE', reward);
+    await run;
+    expect(applyRedemption).toHaveBeenCalledWith({ customerId: 'c1', rewardId: 'rw_1', orderId: 'o1', pointCost: 200 });
+    expect(dispatchOrder).toHaveBeenCalledWith('o1');
+  });
+
+  it('does not dispatch when the debit fails', async () => {
+    const failing = vi.fn().mockRejectedValue(new Error('db down'));
+    const { run, dispatchOrder } = await checkout('IN_STORE', reward, failing);
+    await expect(run).rejects.toThrow('db down');
+    expect(dispatchOrder).not.toHaveBeenCalled();
+  });
+
+  it('debits nothing without a reward, or before an online payment is captured', async () => {
+    const noReward = await checkout('IN_STORE', { loyaltyRewardId: null, loyaltyPointsSpent: 0 });
+    await noReward.run;
+    expect(noReward.applyRedemption).not.toHaveBeenCalled();
+    const online = await checkout('ONLINE', reward);
+    await online.run;
+    expect(online.applyRedemption).not.toHaveBeenCalled();
+  });
+});
+
 describe('PaymentsService — capture idempotency', () => {
   let deps: ReturnType<typeof makeDeps>;
 
