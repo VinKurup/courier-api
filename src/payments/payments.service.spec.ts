@@ -118,6 +118,13 @@ describe('PaymentsService — in-store reward redemption', () => {
     expect(dispatchOrder).toHaveBeenCalledWith('o1');
   });
 
+  it('leaves the points alone on a POS order, where createOrder took them', async () => {
+    const { run, applyRedemption, dispatchOrder } = await checkout('IN_STORE', { ...reward, acceptBy: new Date() });
+    await run;
+    expect(applyRedemption).not.toHaveBeenCalled();
+    expect(dispatchOrder).toHaveBeenCalledWith('o1');
+  });
+
   it('does not dispatch when the debit fails', async () => {
     const failing = vi.fn().mockRejectedValue(new Error('db down'));
     const { run, dispatchOrder } = await checkout('IN_STORE', reward, failing);

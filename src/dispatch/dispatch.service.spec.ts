@@ -458,3 +458,69 @@ describe('DispatchService.createCourierDelivery — 4xx auto-cancel loyalty reve
     expect(email.sendOrderCancelled).toHaveBeenCalledWith('o1');
   });
 });
+
+describe('DispatchService — POS orders', () => {
+  async function create(dto: object, posEnabled = true, applyRedemptionInTx = vi.fn()) {
+    const tx = makeTx();
+    tx.restaurant.findUniqueOrThrow.mockResolvedValue({
+      organizationId: 'org_1',
+      province: 'AB',
+      collectsTax: true,
+      posEnabled,
+    });
+    const quoteRedemption = vi
+      .fn()
+      .mockResolvedValue({ rewardId: 'rw_1', menuItemId: 'mi_free', menuItemName: 'Bread', pointCost: 200 });
+    const service = await build({
+      prisma: { $transaction: vi.fn().mockImplementation((cb) => cb(tx)) },
+      loyalty: { quoteRedemption, applyRedemptionInTx },
+      coupon: {},
+    });
+    const run = service.createOrder({ ...baseDto, paymentMethod: 'IN_STORE', ...dto } as never);
+    return { run, tx, applyRedemptionInTx };
+  }
+
+  it('queues the order for the POS in the same write that creates it', async () => {
+    const { run, tx } = await create({});
+    await run;
+    const { acceptBy, posPendingVersion } = tx.order.create.mock.calls[0][0].data;
+    expect(posPendingVersion).toBe(1);
+    expect(Math.abs(acceptBy.getTime() - Date.now() - 10 * 60_000)).toBeLessThan(5_000);
+  });
+
+  it('does not queue orders for a restaurant without a POS, or paid online', async () => {
+    for (const { run, tx } of [await create({}, false), await create({ paymentMethod: 'ONLINE' })]) {
+      await run;
+      expect(tx.order.create.mock.calls[0][0].data).not.toHaveProperty('posPendingVersion');
+    }
+  });
+
+  it('takes reward points in the same transaction, and fails the order if that fails', async () => {
+    const { run, tx, applyRedemptionInTx } = await create({ loyaltyRewardId: 'rw_1' });
+    await run;
+    const params = { customerId: 'c1', rewardId: 'rw_1', orderId: 'o1', pointCost: 200 };
+    expect(applyRedemptionInTx).toHaveBeenCalledExactlyOnceWith(tx, params);
+    const failed = await create({ loyaltyRewardId: 'rw_1' }, true, vi.fn().mockRejectedValue(new Error('db down')));
+    await expect(failed.run).rejects.toThrow('db down');
+  });
+
+  it('cancels every expired order, even if one of them fails', async () => {
+    const prisma = {
+      order: {
+        findMany: vi.fn().mockResolvedValue([{ id: 'o1' }, { id: 'o2' }]),
+        findUnique: vi.fn().mockResolvedValue({ status: 'PENDING', restaurant: { organizationId: 'org_1' } }),
+      },
+    };
+    const service = await build({ prisma, loyalty: {}, coupon: {} });
+    const cancel = vi
+      .spyOn(service, 'cancelOrder')
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValue({} as never);
+    await service.cancelExpiredPosOrders();
+    expect(prisma.order.findMany.mock.calls[0][0].where).toEqual({
+      status: 'PENDING',
+      acceptBy: { lte: expect.any(Date) },
+    });
+    expect(cancel).toHaveBeenLastCalledWith('o2', 'org_1', expect.objectContaining({ onlyIfStatus: 'PENDING' }));
+  });
+});
