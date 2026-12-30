@@ -174,7 +174,7 @@ export class CreateOrderDto {
   /**
    * Optional loyalty reward to redeem. Server re-validates against the signed-in
    * customer's balance; the reward's menu item is added as a $0 line and the
-   * points are debited on payment capture.
+   * points are debited on payment capture, or at checkout when paying in store.
    */
   @IsString()
   @IsOptional()

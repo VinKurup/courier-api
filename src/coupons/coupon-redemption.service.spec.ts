@@ -62,6 +62,34 @@ describe('CouponRedemptionService', () => {
       expect(discountInCents).toBe(400); // 20% of 2000
     });
 
+    it('PERCENTAGE includes extras for every unit', async () => {
+      prisma.coupon.findUnique.mockResolvedValue(couponDefaults({ discountType: 'PERCENTAGE', discountValue: 10 }));
+      const { discountInCents } = await service.quote({
+        organizationId: 'org_1',
+        code: 'TEST',
+        items: [
+          { menuItemId: 'm1', quantity: 2, unitPriceInCents: 1200, modifiers: [{ priceInCents: 100, quantity: 1 }] },
+        ],
+        subtotalInCents: 2600,
+      });
+      expect(discountInCents).toBe(260);
+    });
+
+    it('BOGO does not discount extras', async () => {
+      prisma.coupon.findUnique.mockResolvedValue(
+        couponDefaults({ discountType: 'BOGO', discountValue: 100, freeItem: { menuItemId: 'm1', quantity: 1 } }),
+      );
+      const { discountInCents } = await service.quote({
+        organizationId: 'org_1',
+        code: 'TEST',
+        items: [
+          { menuItemId: 'm1', quantity: 2, unitPriceInCents: 1200, modifiers: [{ priceInCents: 100, quantity: 1 }] },
+        ],
+        subtotalInCents: 2600,
+      });
+      expect(discountInCents).toBe(1200);
+    });
+
     it('FIXED_AMOUNT applies the value, capped at subtotal', async () => {
       prisma.coupon.findUnique.mockResolvedValue(couponDefaults({ discountType: 'FIXED_AMOUNT', discountValue: 500 }));
       const { discountInCents } = await service.quote({

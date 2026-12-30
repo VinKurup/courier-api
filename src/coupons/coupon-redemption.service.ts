@@ -1,13 +1,16 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { Prisma, type Coupon } from 'src/generated/prisma/client';
+import { lineUnitPriceInCents } from 'src/dispatch/price-order-items';
 import { isCouponLive } from './coupons.service';
 import type { CouponItemRestrictions, CouponFreeItem, CouponCustomerEligibility } from './entities/coupon.entity';
 
 export interface CouponQuoteItem {
   menuItemId?: string;
   quantity: number;
+  /** Without extras. */
   unitPriceInCents: number;
+  modifiers?: { priceInCents: number; quantity: number }[];
 }
 
 export interface CouponQuoteInput {
@@ -167,6 +170,9 @@ export class CouponRedemptionService {
   }
 
   private async computeEligibleSubtotal(db: PrismaLike, coupon: Coupon, items: CouponQuoteItem[]): Promise<number> {
+    const lineTotal = (it: CouponQuoteItem) =>
+      lineUnitPriceInCents({ unitPriceInCents: it.unitPriceInCents, modifiers: it.modifiers ?? [] }) * it.quantity;
+
     const restrictions = coupon.itemRestrictions as CouponItemRestrictions | null;
     const noRestrictions =
       !restrictions ||
@@ -174,7 +180,7 @@ export class CouponRedemptionService {
         (!restrictions.categoryIds || restrictions.categoryIds.length === 0));
 
     if (noRestrictions) {
-      return items.reduce((sum, it) => sum + it.unitPriceInCents * it.quantity, 0);
+      return items.reduce((sum, it) => sum + lineTotal(it), 0);
     }
 
     const allowedItemIds = new Set(restrictions?.menuItemIds ?? []);
@@ -190,7 +196,7 @@ export class CouponRedemptionService {
 
     return items
       .filter((it) => it.menuItemId && allowedItemIds.has(it.menuItemId))
-      .reduce((sum, it) => sum + it.unitPriceInCents * it.quantity, 0);
+      .reduce((sum, it) => sum + lineTotal(it), 0);
   }
 
   private computeBogoDiscount(coupon: Coupon, items: CouponQuoteItem[]): number {
