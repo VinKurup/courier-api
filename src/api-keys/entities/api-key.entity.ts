@@ -1,5 +1,3 @@
-import { ApiHideProperty } from '@nestjs/swagger';
-
 export class ApiKey {
   /** API key ID */
   id: string;
@@ -10,13 +8,15 @@ export class ApiKey {
   /** Organization this key belongs to */
   organizationId: string;
 
+  /** Set for POS keys: the one restaurant the key works for. Null = full admin key. */
+  restaurantId: string | null;
+
   /** User who created this key */
   createdById: string;
 
   /** When the key was created */
   createdAt: Date;
 
-  @ApiHideProperty() hashedKey: string;
   updatedAt: Date;
 }
 

@@ -87,6 +87,25 @@ export class EmailService {
     });
   }
 
+  /**
+   * The restaurant's POS accepted the order, or changed its pickup time. The
+   * caller only sends this on a real change, so every call is a new email.
+   */
+  async sendOrderAccepted(orderId: string): Promise<void> {
+    const ctx = await this.loadOrderContext(orderId);
+    if (!ctx) return;
+    const { orderNumber, pickupTimeFormatted } = ctx.order;
+    await this.renderAndEnqueue({
+      ctx,
+      template: 'order-confirmed',
+      subject: `Order #${orderNumber} accepted, pickup at ${pickupTimeFormatted} — ${ctx.restaurant.name}`,
+      preheader: `Your pickup time is ${pickupTimeFormatted}.`,
+      tag: 'order-accepted',
+      idempotencyKey: `order-accepted:${orderId}:${Date.now()}`,
+      extraVars: { accepted: true },
+    });
+  }
+
   async sendOrderReady(orderId: string): Promise<void> {
     const ctx = await this.loadOrderContext(orderId);
     if (!ctx) return;
@@ -602,6 +621,9 @@ export class EmailService {
 
     const firstName = (order.customer.firstName || order.customerName.split(/\s+/)[0] || 'there').trim();
 
+    // estimatedReadyAt is the time a POS accepted the order for.
+    const pickupTime = order.estimatedReadyAt ?? order.scheduledFor;
+
     const pointsToEarn = order.customer.accountId
       ? await this.loyalty.previewEarn(order.restaurant.organizationId, order.subtotalInCents)
       : 0;
@@ -626,8 +648,8 @@ export class EmailService {
         cancellationReason: order.cancellationReason,
         courierTrackingUrl: order.courierTrackingUrl,
         notes: order.notes,
-        pickupTimeFormatted: order.scheduledFor
-          ? formatInTimeZone(order.scheduledFor, order.restaurant.timezone || 'UTC', 'h:mm a')
+        pickupTimeFormatted: pickupTime
+          ? formatInTimeZone(pickupTime, order.restaurant.timezone || 'UTC', 'h:mm a')
           : null,
         items: order.items.map((it) => ({
           name: it.name,

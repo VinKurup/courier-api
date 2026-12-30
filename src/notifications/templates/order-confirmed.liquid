@@ -1,6 +1,6 @@
 <p style="margin:0 0 16px;">Hi {{ customerFirstName }},</p>
 
-<p style="margin:0 0 16px;">Thanks for your order at <strong>{{ restaurant.name }}</strong>{% if order.type == 'DINE_IN' %} (dine in){% elsif order.type == 'PICKUP' %} for pickup{% else %} for delivery{% endif %}. We've received it{% if order.paymentMethod == 'ONLINE' %} and your payment was processed successfully{% endif %}.</p>
+<p style="margin:0 0 16px;">Thanks for your order at <strong>{{ restaurant.name }}</strong>{% if order.type == 'DINE_IN' %} (dine in){% elsif order.type == 'PICKUP' %} for pickup{% else %} for delivery{% endif %}. {% if accepted %}The restaurant has accepted it{% else %}We've received it{% endif %}{% if order.paymentMethod == 'ONLINE' %} and your payment was processed successfully{% endif %}.</p>
 
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #eee;border-radius:6px;margin:16px 0;">
   <tr><td style="padding:14px 16px;border-bottom:1px solid #eee;font-size:13px;color:#666;">Order #{{ order.orderNumber }}</td></tr>

@@ -1,7 +1,8 @@
-import { Controller, Get, Post, Delete, Param, Req, NotFoundException } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Param, Body, Req, NotFoundException } from '@nestjs/common';
 import type { Request } from 'express';
 import { ApiKeysService } from './api-keys.service';
 import { ApiKey, ApiKeyCreated } from './entities/api-key.entity';
+import { CreatePosKeyDto } from './dto/create-pos-key.dto';
 import { Roles } from 'src/auth/roles.decorator';
 
 @Controller('api-keys')
@@ -13,6 +14,12 @@ export class ApiKeysController {
   @Post()
   create(@Req() req: Request): Promise<ApiKeyCreated> {
     return this.apiKeysService.create(req.organization!.id, req.user!.id);
+  }
+
+  /** Create a key for one restaurant's point of sale */
+  @Post('pos')
+  createPosKey(@Req() req: Request, @Body() dto: CreatePosKeyDto): Promise<ApiKeyCreated> {
+    return this.apiKeysService.createPosKey(req.organization!.id, req.user!.id, dto.restaurantId);
   }
 
   /** List all API keys for the active organization */

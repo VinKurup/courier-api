@@ -90,6 +90,42 @@ describe('CouponRedemptionService', () => {
       expect(discountInCents).toBe(1200);
     });
 
+    it('splits a restricted discount over its lines without losing a cent', async () => {
+      prisma.coupon.findUnique.mockResolvedValue(
+        couponDefaults({
+          discountType: 'FIXED_AMOUNT',
+          discountValue: 100,
+          itemRestrictions: { menuItemIds: ['a', 'b', 'c'] },
+        }),
+      );
+      const line = (menuItemId: string) => ({ menuItemId, quantity: 1, unitPriceInCents: 500 });
+      const quote = await service.quote({
+        organizationId: 'org_1',
+        code: 'TEST',
+        items: [line('a'), line('other'), line('b'), line('c')],
+        subtotalInCents: 2000,
+      });
+      expect(quote.lineDiscountsInCents).toEqual([33, 0, 33, 34]);
+    });
+
+    it('puts a BOGO discount on its line and a cart-wide discount on none', async () => {
+      const args = {
+        organizationId: 'org_1',
+        code: 'TEST',
+        items: [
+          { menuItemId: 'a', quantity: 1, unitPriceInCents: 500 },
+          { menuItemId: 'm1', quantity: 2, unitPriceInCents: 1000 },
+        ],
+        subtotalInCents: 2500,
+      };
+      prisma.coupon.findUnique.mockResolvedValue(
+        couponDefaults({ discountType: 'BOGO', discountValue: 100, freeItem: { menuItemId: 'm1', quantity: 1 } }),
+      );
+      expect((await service.quote(args)).lineDiscountsInCents).toEqual([0, 1000]);
+      prisma.coupon.findUnique.mockResolvedValue(couponDefaults({}));
+      expect((await service.quote(args)).lineDiscountsInCents).toEqual([0, 0]);
+    });
+
     it('FIXED_AMOUNT applies the value, capped at subtotal', async () => {
       prisma.coupon.findUnique.mockResolvedValue(couponDefaults({ discountType: 'FIXED_AMOUNT', discountValue: 500 }));
       const { discountInCents } = await service.quote({
@@ -180,6 +216,10 @@ describe('CouponRedemptionService', () => {
           customerId: 'cust_1',
         }),
       ).rejects.toThrow(/per-customer/);
+      // Uses released by a cancelled order don't count.
+      expect(prisma.couponUsage.count).toHaveBeenCalledWith({
+        where: { couponId: 'cpn_1', customerId: 'cust_1', releasedAt: null },
+      });
     });
 
     it('PERCENTAGE with itemRestrictions discounts only eligible items', async () => {

@@ -108,7 +108,7 @@ describe('DispatchService.createOrder — totals', () => {
     tx.restaurant.findUniqueOrThrow.mockResolvedValue({ organizationId: 'org_1', province: 'AB', collectsTax: true });
     tx.menuItem.findMany.mockResolvedValue([{ id: 'm1', name: 'Pho', priceInCents: 850, modifierGroups: [] }]);
     const coupon = {
-      quote: vi.fn().mockResolvedValue({ coupon: { id: 'cp_1' }, ...quote }),
+      quote: vi.fn().mockResolvedValue({ coupon: { id: 'cp_1' }, lineDiscountsInCents: [0], ...quote }),
       recordUsage: vi.fn(),
     };
     const service = await build({
@@ -281,6 +281,8 @@ describe('DispatchService.getTodayOrders — loyalty reward include', () => {
   });
 });
 
+const releaseUsage = vi.fn();
+
 describe('DispatchService.cancelOrder — loyalty reversal', () => {
   async function buildCancel(deps: {
     prisma: any;
@@ -295,7 +297,7 @@ describe('DispatchService.cancelOrder — loyalty reversal', () => {
         DispatchService,
         { provide: PrismaService, useValue: deps.prisma },
         { provide: LoyaltyService, useValue: deps.loyalty },
-        { provide: CouponRedemptionService, useValue: {} },
+        { provide: CouponRedemptionService, useValue: { releaseUsage } },
         { provide: EmailService, useValue: deps.email },
         { provide: RealtimeService, useValue: deps.realtime },
         { provide: OrderEventsService, useValue: deps.events },
@@ -343,6 +345,7 @@ describe('DispatchService.cancelOrder — loyalty reversal', () => {
     expect(payments.refundOrder).not.toHaveBeenCalled();
     expect(loyalty.reverseOrderEarn).toHaveBeenCalledWith('o1');
     expect(loyalty.reverseRedemption).toHaveBeenCalledWith('o1');
+    expect(releaseUsage).toHaveBeenCalledWith('o1');
   });
 });
 
@@ -365,7 +368,7 @@ describe('DispatchService.markOrderPickedUp — review email', () => {
         DispatchService,
         { provide: PrismaService, useValue: prisma },
         { provide: LoyaltyService, useValue: {} },
-        { provide: CouponRedemptionService, useValue: {} },
+        { provide: CouponRedemptionService, useValue: { releaseUsage } },
         { provide: EmailService, useValue: email },
         { provide: RealtimeService, useValue: realtime },
         { provide: OrderEventsService, useValue: events },
@@ -433,7 +436,7 @@ describe('DispatchService.createCourierDelivery — 4xx auto-cancel loyalty reve
         DispatchService,
         { provide: PrismaService, useValue: prisma },
         { provide: LoyaltyService, useValue: loyalty },
-        { provide: CouponRedemptionService, useValue: {} },
+        { provide: CouponRedemptionService, useValue: { releaseUsage } },
         { provide: EmailService, useValue: email },
         { provide: RealtimeService, useValue: realtime },
         { provide: OrderEventsService, useValue: { record: vi.fn() } },

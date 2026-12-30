@@ -26,6 +26,8 @@ export interface CouponQuoteInput {
 export interface CouponQuoteResult {
   coupon: Coupon;
   discountInCents: number;
+  /** The discount per item, in the order of `items`. All 0 when it's on the whole order. */
+  lineDiscountsInCents: number[];
 }
 
 /**
@@ -35,6 +37,19 @@ export interface CouponQuoteResult {
  * the createOrder transaction.
  */
 type PrismaLike = PrismaService | Prisma.TransactionClient;
+
+/** Split an amount over lines by their size. The parts always add up to the amount. */
+function splitInProportion(amount: number, weights: number[]): number[] {
+  const total = weights.reduce((sum, w) => sum + w, 0);
+  let weightSoFar = 0;
+  let given = 0;
+  return weights.map((weight) => {
+    weightSoFar += weight;
+    const part = Math.floor((amount * weightSoFar) / total) - given;
+    given += part;
+    return part;
+  });
+}
 
 /**
  * Validates a coupon code against a cart and computes the discount. Pure
@@ -63,7 +78,7 @@ export class CouponRedemptionService {
     }
     if (coupon.perCustomerLimit != null && args.customerId) {
       const used = await db.couponUsage.count({
-        where: { couponId: coupon.id, customerId: args.customerId },
+        where: { couponId: coupon.id, customerId: args.customerId, releasedAt: null },
       });
       if (used >= coupon.perCustomerLimit) {
         throw new BadRequestException('You have reached the per-customer limit on this promo');
@@ -75,7 +90,8 @@ export class CouponRedemptionService {
       throw new BadRequestException(`Order must be at least $${min} to use this promo`);
     }
 
-    const eligibleSubtotal = await this.computeEligibleSubtotal(db, coupon, args.items);
+    const { lineTotals, restricted } = await this.computeEligibleLineTotals(db, coupon, args.items);
+    const eligibleSubtotal = lineTotals.reduce((sum, t) => sum + t, 0);
     if (eligibleSubtotal === 0 && coupon.discountType !== 'BOGO') {
       throw new BadRequestException('Promo does not apply to any items in your cart');
     }
@@ -94,7 +110,16 @@ export class CouponRedemptionService {
       throw new BadRequestException('Promo does not produce a discount on this order');
     }
 
-    return { coupon, discountInCents };
+    let lineDiscountsInCents = args.items.map(() => 0);
+    if (coupon.discountType === 'BOGO') {
+      const freeItem = coupon.freeItem as CouponFreeItem | null;
+      const line = args.items.findIndex((it) => it.menuItemId === freeItem?.menuItemId);
+      lineDiscountsInCents[line] = discountInCents;
+    } else if (restricted) {
+      lineDiscountsInCents = splitInProportion(discountInCents, lineTotals);
+    }
+
+    return { coupon, discountInCents, lineDiscountsInCents };
   }
 
   async recordUsage(
@@ -112,6 +137,21 @@ export class CouponRedemptionService {
     await tx.coupon.update({
       where: { id: args.couponId },
       data: { usageCount: { increment: 1 } },
+    });
+  }
+
+  /** Give the code back after a cancelled order. Safe to repeat: a use is only released once. */
+  async releaseUsage(orderId: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const usage = await tx.couponUsage.findFirst({ where: { orderId, releasedAt: null } });
+      if (!usage) return;
+      const { count } = await tx.couponUsage.updateMany({
+        where: { id: usage.id, releasedAt: null },
+        data: { releasedAt: new Date() },
+      });
+      if (count > 0) {
+        await tx.coupon.update({ where: { id: usage.couponId }, data: { usageCount: { decrement: 1 } } });
+      }
     });
   }
 
@@ -169,7 +209,12 @@ export class CouponRedemptionService {
     }
   }
 
-  private async computeEligibleSubtotal(db: PrismaLike, coupon: Coupon, items: CouponQuoteItem[]): Promise<number> {
+  /** Each item's total, or 0 where the coupon doesn't apply to it. */
+  private async computeEligibleLineTotals(
+    db: PrismaLike,
+    coupon: Coupon,
+    items: CouponQuoteItem[],
+  ): Promise<{ lineTotals: number[]; restricted: boolean }> {
     const lineTotal = (it: CouponQuoteItem) =>
       lineUnitPriceInCents({ unitPriceInCents: it.unitPriceInCents, modifiers: it.modifiers ?? [] }) * it.quantity;
 
@@ -180,7 +225,7 @@ export class CouponRedemptionService {
         (!restrictions.categoryIds || restrictions.categoryIds.length === 0));
 
     if (noRestrictions) {
-      return items.reduce((sum, it) => sum + lineTotal(it), 0);
+      return { lineTotals: items.map(lineTotal), restricted: false };
     }
 
     const allowedItemIds = new Set(restrictions?.menuItemIds ?? []);
@@ -194,9 +239,10 @@ export class CouponRedemptionService {
       for (const m of fromCategories) allowedItemIds.add(m.id);
     }
 
-    return items
-      .filter((it) => it.menuItemId && allowedItemIds.has(it.menuItemId))
-      .reduce((sum, it) => sum + lineTotal(it), 0);
+    return {
+      lineTotals: items.map((it) => (it.menuItemId && allowedItemIds.has(it.menuItemId) ? lineTotal(it) : 0)),
+      restricted: true,
+    };
   }
 
   private computeBogoDiscount(coupon: Coupon, items: CouponQuoteItem[]): number {
