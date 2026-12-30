@@ -74,9 +74,12 @@ export function taxRateForRestaurant(restaurant: { province: string; collectsTax
   return RESTAURANT_FOOD_TAX_RATE_PERCENT[code] ?? GST_ONLY_PERCENT;
 }
 
-/** Tax owed (in cents) on a subtotal, given a rate percent. Rounds to the cent. */
+/**
+ * Tax owed (in cents) on a subtotal, given a rate percent. Half a cent goes up.
+ * The rate (up to 3 decimals) is made whole first, so 14.975 can't lose half a cent.
+ */
 export function computeTaxInCents(subtotalInCents: number, ratePercent: number): number {
-  return Math.round((subtotalInCents * ratePercent) / 100);
+  return Math.round((subtotalInCents * Math.round(ratePercent * 1000)) / 100_000);
 }
 
 /**

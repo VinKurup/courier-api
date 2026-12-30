@@ -245,6 +245,7 @@ model Restaurant {
   reservationBuckets  ReservationBucket[]
   reviews             Review[]
   apiKeys             ApiKey[]
+  posMenu             PosMenu?
 
   @@unique([organizationId, slug])
   @@index([organizationId])
@@ -258,6 +259,15 @@ enum DeliveryOffsetMode {
 }
 
 // ─── Menu Domain ────────────────────────────────────────────────────────────
+
+// The last menu a POS sent, as it was sent. Goes online at once when posEnabled
+// is on; until then it waits here and guests keep seeing the old menu.
+model PosMenu {
+  restaurantId String     @id
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  menu         Json
+  receivedAt   DateTime   @db.Timestamptz
+}
 
 model MenuCategory {
   id           String     @id @default(cuid())
@@ -273,11 +283,14 @@ model MenuCategory {
 
   availableFrom String?
   availableTo   String?
+  // The POS's own id.
+  externalId    String?
   updatedAt     DateTime @updatedAt @db.Timestamptz
   createdAt     DateTime @default(now()) @db.Timestamptz
 
   items MenuCategoryItem[]
 
+  @@unique([restaurantId, externalId])
   @@index([restaurantId])
 }
 
@@ -298,6 +311,7 @@ model MenuItem {
   compareAtPriceInCents Int?
   imageUrl              String?
   status                MenuItemStatus @default(ACTIVE)
+  // Only charged on dishes from a POS menu (see tax/order-tax.ts).
   taxRatePercent        Float          @default(0) // 5.0 = 5% GST
   calories              Int?
   prepTimeMin           Int?
@@ -357,6 +371,8 @@ model Modifier {
   priceInCents Int           @default(0)
   isDefault    Boolean       @default(false)
   isAvailable  Boolean       @default(true)
+  // Left out of the POS's menu. Kept, so orders that have it keep their option id.
+  archivedAt   DateTime?     @db.Timestamptz
   sortOrder    Int           @default(0)
   updatedAt    DateTime      @updatedAt @db.Timestamptz
   createdAt    DateTime      @default(now()) @db.Timestamptz
@@ -535,6 +551,8 @@ model OrderItem {
   totalInCents     Int
   // Part of the order's coupon discount that belongs to this line. 0 when it's on the whole order.
   discountInCents  Int       @default(0)
+  // The rate this line was taxed at. Null on orders from before it was stored.
+  taxRatePercent   Float?
   notes            String?
   createdAt        DateTime  @default(now()) @db.Timestamptz
 

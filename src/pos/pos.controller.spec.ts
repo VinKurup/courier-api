@@ -4,10 +4,13 @@ import { Test } from '@nestjs/testing';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import request from 'supertest';
 import { ApiKeysService } from '../api-keys/api-keys.service.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { StorefrontCacheService } from '../storefronts/storefront-cache.service.js';
 import { PosController } from './pos.controller.js';
+import { PosMenuService } from './pos-menu.service.js';
 import { PosService } from './pos.service.js';
 
-describe('PosController rate limit', () => {
+describe('PosController', () => {
   let app: INestApplication;
 
   beforeAll(async () => {
@@ -17,6 +20,9 @@ describe('PosController rate limit', () => {
       providers: [
         { provide: APP_GUARD, useClass: ThrottlerGuard },
         { provide: PosService, useValue: { getOrders: vi.fn().mockResolvedValue({ orders: [] }) } },
+        PosMenuService,
+        { provide: PrismaService, useValue: {} },
+        { provide: StorefrontCacheService, useValue: {} },
         { provide: ApiKeysService, useValue: { validatePosKey: vi.fn().mockResolvedValue('r1') } },
       ],
     }).compile();
@@ -24,6 +30,20 @@ describe('PosController rate limit', () => {
     await app.init();
   });
   afterAll(() => app.close());
+
+  it('answers a wrong menu with everything there is to fix', async () => {
+    const res = await request(app.getHttpServer())
+      .put('/pos/menu')
+      .set('Authorization', 'Bearer menu')
+      .send({ taxRates: [], groups: [], optionGroups: [], dishes: [] })
+      .expect(400);
+    expect(res.body).toEqual({
+      statusCode: 400,
+      code: 'invalid_menu',
+      message: 'The menu was not changed',
+      errors: [{ path: 'dishes', message: 'The menu has no dishes' }],
+    });
+  });
 
   it('counts each key separately, even from the same IP', async () => {
     const poll = (key: string) => request(app.getHttpServer()).get('/pos/orders').set('Authorization', `Bearer ${key}`);

@@ -31,6 +31,7 @@ export interface RedemptionQuote {
   rewardId: string;
   menuItemId: string;
   menuItemName: string;
+  menuItem: { externalId: string | null; taxRatePercent: number };
   pointCost: number;
 }
 
@@ -272,7 +273,9 @@ export class LoyaltyService {
       where: { id: params.rewardId },
       include: {
         program: { select: { organizationId: true } },
-        menuItem: { select: { id: true, name: true, status: true } },
+        menuItem: {
+          select: { id: true, name: true, status: true, archivedAt: true, externalId: true, taxRatePercent: true },
+        },
       },
     });
     if (!reward || reward.program.organizationId !== params.organizationId) {
@@ -281,7 +284,7 @@ export class LoyaltyService {
     if (!reward.isActive) {
       throw new BadRequestException('This reward is no longer available.');
     }
-    if (!reward.menuItem || reward.menuItem.status !== MenuItemStatus.ACTIVE) {
+    if (!reward.menuItem || reward.menuItem.status !== MenuItemStatus.ACTIVE || reward.menuItem.archivedAt) {
       throw new BadRequestException('This reward is currently unavailable.');
     }
 
@@ -300,6 +303,7 @@ export class LoyaltyService {
       rewardId: reward.id,
       menuItemId: reward.menuItem.id,
       menuItemName: reward.menuItem.name,
+      menuItem: reward.menuItem,
       pointCost: reward.pointCost,
     };
   }

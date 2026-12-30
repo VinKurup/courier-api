@@ -1,7 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { OperatingException, OperatingHour, Prisma, Restaurant } from 'src/generated/prisma/client';
 import { StorefrontCacheService } from 'src/storefronts/storefront-cache.service';
+import { assertMenuEditable } from 'src/menu/menu-lock';
+import { applyPosMenu, lockPosMenu, POS_MENU_TX } from 'src/pos/apply-pos-menu';
 import type { CreateOperatingExceptionDto, OperatingHourInput } from './dto/operating-hours.dto';
 
 // Edmonton city center — placeholder for the pilot until we add geocoding.
@@ -21,6 +23,8 @@ function slugify(s: string): string {
 
 @Injectable()
 export class RestaurantsService {
+  private readonly logger = new Logger(RestaurantsService.name);
+
   constructor(
     private prisma: PrismaService,
     private readonly storefrontCache: StorefrontCacheService,
@@ -114,7 +118,11 @@ export class RestaurantsService {
               include: {
                 modifierGroups: {
                   include: {
-                    group: { include: { modifiers: { where: { isAvailable: true }, orderBy: { sortOrder: 'asc' } } } },
+                    group: {
+                      include: {
+                        modifiers: { where: { isAvailable: true, archivedAt: null }, orderBy: { sortOrder: 'asc' } },
+                      },
+                    },
                   },
                   orderBy: { sortOrder: 'asc' },
                 },
@@ -132,6 +140,7 @@ export class RestaurantsService {
     await this.prisma.restaurant.findFirstOrThrow({
       where: { id: restaurantId, organizationId },
     });
+    await assertMenuEditable(this.prisma, organizationId);
     await this.prisma.$transaction(
       categoryIds.map((id, index) =>
         this.prisma.menuCategory.update({
@@ -151,6 +160,7 @@ export class RestaurantsService {
     if (category.restaurant.organizationId !== organizationId) {
       throw new Error('Unauthorized');
     }
+    await assertMenuEditable(this.prisma, organizationId);
     await this.prisma.$transaction(
       itemIds.map((itemId, index) =>
         this.prisma.menuCategoryItem.updateMany({
@@ -185,12 +195,27 @@ export class RestaurantsService {
 
   async update(id: string, organizationId: string, data: Prisma.RestaurantUpdateInput): Promise<Restaurant> {
     // Ensure the restaurant belongs to this org
-    await this.prisma.restaurant.findFirstOrThrow({
+    const restaurant = await this.prisma.restaurant.findFirstOrThrow({
       where: { id, organizationId },
     });
-    const updated = await this.prisma.restaurant.update({ where: { id }, data });
+    const turnsPosOn = data.posEnabled === true && !restaurant.posEnabled;
+    const updated = turnsPosOn
+      ? await this.turnPosOn(id, organizationId, data)
+      : await this.prisma.restaurant.update({ where: { id }, data });
     await this.storefrontCache.invalidateOrg(organizationId);
     return updated;
+  }
+
+  /** Orders start going to the POS and its menu goes online, both at the same moment. */
+  private async turnPosOn(id: string, organizationId: string, data: Prisma.RestaurantUpdateInput): Promise<Restaurant> {
+    return this.prisma.$transaction(async (tx) => {
+      const menu = await lockPosMenu(tx, id);
+      if (!menu) throw new BadRequestException("The POS hasn't sent its menu yet");
+      const updated = await tx.restaurant.update({ where: { id }, data });
+      const offline = await applyPosMenu(tx, updated, menu);
+      this.logger.log(`POS menu is online for ${id}. Old dishes without a match: ${offline.join(', ') || 'none'}`);
+      return updated;
+    }, POS_MENU_TX);
   }
 
   async remove(id: string, organizationId: string): Promise<Restaurant> {

@@ -30,7 +30,8 @@ import { CouponRedemptionService } from 'src/coupons/coupon-redemption.service';
 import { RealtimeService } from 'src/realtime/realtime.service';
 import { OrderEventsService } from 'src/order-events/order-events.service';
 import { PaymentsService } from 'src/payments/payments.service';
-import { computeTaxInCents, taxRateForRestaurant, todayStartInTimezone } from 'src/tax/canadian-tax';
+import { todayStartInTimezone } from 'src/tax/canadian-tax';
+import { computeOrderTaxes, taxRateForDish } from 'src/tax/order-tax';
 import { Prisma } from 'src/generated/prisma/client';
 
 /**
@@ -190,10 +191,10 @@ export class DispatchService {
       return await this.prisma.$transaction(async (tx) => {
         const restaurant = await tx.restaurant.findUniqueOrThrow({
           where: { id: dto.restaurantId },
-          select: { organizationId: true, province: true, collectsTax: true, posEnabled: true },
+          select: { id: true, organizationId: true, province: true, collectsTax: true, posEnabled: true },
         });
 
-        const items = await priceOrderItems(tx, dto.restaurantId, dto.items);
+        const items = await priceOrderItems(tx, restaurant, dto.items);
         const subtotalInCents = items.reduce((sum, item) => sum + item.totalInCents, 0);
         // The cart was built from an outdated menu. Never charge a price the customer didn't see.
         if (subtotalInCents !== dto.subtotalInCents) {
@@ -304,7 +305,9 @@ export class DispatchService {
           lineDiscountsInCents = quote.lineDiscountsInCents;
         }
         // Discounts come off before tax.
-        const taxInCents = computeTaxInCents(subtotalInCents - discountInCents, taxRateForRestaurant(restaurant));
+        const lines = items.map((item, i) => ({ ...item, discountInCents: lineDiscountsInCents[i] ?? 0 }));
+        const orderDiscountInCents = discountInCents - lines.reduce((sum, l) => sum + l.discountInCents, 0);
+        const taxInCents = computeOrderTaxes(lines, orderDiscountInCents).reduce((sum, t) => sum + t.amount, 0);
 
         let loyaltyRewardId: string | null = null;
         let loyaltyPointsSpent = 0;
@@ -314,6 +317,7 @@ export class DispatchService {
           quantity: number;
           unitPriceInCents: number;
           totalInCents: number;
+          taxRatePercent: number;
           modifiers: { create: [] };
         } | null = null;
         if (dto.loyaltyRewardId) {
@@ -334,6 +338,7 @@ export class DispatchService {
             quantity: 1,
             unitPriceInCents: 0,
             totalInCents: 0,
+            taxRatePercent: taxRateForDish(restaurant, quote.menuItem),
             modifiers: { create: [] },
           };
         }
@@ -377,11 +382,7 @@ export class DispatchService {
             paymentMethod: dto.paymentMethod,
             items: {
               create: [
-                ...items.map((item, i) => ({
-                  ...item,
-                  discountInCents: lineDiscountsInCents[i] ?? 0,
-                  modifiers: { create: item.modifiers },
-                })),
+                ...lines.map((line) => ({ ...line, modifiers: { create: line.modifiers } })),
                 ...(rewardLine ? [rewardLine] : []),
               ],
             },

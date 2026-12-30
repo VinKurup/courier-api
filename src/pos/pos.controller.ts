@@ -1,10 +1,11 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Req, UseFilters, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Put, Req, UseFilters, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { Public } from 'src/auth/public.decorator';
 import { PosReceivedDto, PosStatusDto } from './dto/pos-order.dto';
 import { PosExceptionFilter } from './pos-exception.filter';
 import { PosGuard } from './pos.guard';
+import { PosMenuService } from './pos-menu.service';
 import { PosService } from './pos.service';
 
 /** API for a restaurant's own point of sale. @Public skips operator auth; PosGuard checks the key. */
@@ -15,7 +16,10 @@ import { PosService } from './pos.service';
 @UseGuards(PosGuard)
 @UseFilters(PosExceptionFilter)
 export class PosController {
-  constructor(private readonly pos: PosService) {}
+  constructor(
+    private readonly pos: PosService,
+    private readonly menu: PosMenuService,
+  ) {}
 
   /** Orders and cancellations the POS hasn't confirmed yet. Polled every 5 seconds; also the POS's sign of life. */
   @Get('orders')
@@ -34,5 +38,11 @@ export class PosController {
   @HttpCode(200)
   updateStatus(@Req() req: Request, @Param('id') id: string, @Body() dto: PosStatusDto) {
     return this.pos.updateStatus(req.posRestaurantId!, id, dto);
+  }
+
+  /** The whole menu. The service checks it, to answer with the path of everything that is wrong. */
+  @Put('menu')
+  replaceMenu(@Req() req: Request, @Body() body: unknown) {
+    return this.menu.replaceMenu(req.posRestaurantId!, body);
   }
 }

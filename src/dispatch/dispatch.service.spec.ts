@@ -68,9 +68,13 @@ describe('DispatchService.createOrder — loyalty redemption', () => {
     const tx = makeTx();
     const prisma = { $transaction: vi.fn().mockImplementation((cb) => cb(tx)) };
     const loyalty = {
-      quoteRedemption: vi
-        .fn()
-        .mockResolvedValue({ rewardId: 'rw_1', menuItemId: 'mi_free', menuItemName: 'Garlic Bread', pointCost: 200 }),
+      quoteRedemption: vi.fn().mockResolvedValue({
+        rewardId: 'rw_1',
+        menuItemId: 'mi_free',
+        menuItemName: 'Garlic Bread',
+        menuItem: {},
+        pointCost: 200,
+      }),
     };
     const service = await build({ prisma, loyalty, coupon: { quote: vi.fn(), recordUsage: vi.fn() } });
 
@@ -468,9 +472,13 @@ describe('DispatchService — POS orders', () => {
       collectsTax: true,
       posEnabled,
     });
-    const quoteRedemption = vi
-      .fn()
-      .mockResolvedValue({ rewardId: 'rw_1', menuItemId: 'mi_free', menuItemName: 'Bread', pointCost: 200 });
+    const quoteRedemption = vi.fn().mockResolvedValue({
+      rewardId: 'rw_1',
+      menuItemId: 'mi_free',
+      menuItemName: 'Bread',
+      menuItem: {},
+      pointCost: 200,
+    });
     const service = await build({
       prisma: { $transaction: vi.fn().mockImplementation((cb) => cb(tx)) },
       loyalty: { quoteRedemption, applyRedemptionInTx },

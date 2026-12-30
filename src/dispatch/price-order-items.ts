@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { MenuItemStatus, Prisma } from 'src/generated/prisma/client';
+import { taxRateForDish } from 'src/tax/order-tax';
 import type { OrderItemDto } from './dto/create-order.dto';
 
 export interface PricedOrderItem {
@@ -8,6 +9,7 @@ export interface PricedOrderItem {
   quantity: number;
   unitPriceInCents: number;
   totalInCents: number;
+  taxRatePercent: number;
   notes?: string;
   modifiers: { modifierId: string; name: string; priceInCents: number; quantity: number }[];
 }
@@ -27,7 +29,7 @@ export function lineUnitPriceInCents(line: {
  */
 export async function priceOrderItems(
   tx: Prisma.TransactionClient,
-  restaurantId: string,
+  restaurant: { id: string; province: string; collectsTax: boolean; posEnabled: boolean },
   items: OrderItemDto[],
 ): Promise<PricedOrderItem[]> {
   if (items.length === 0) throw new BadRequestException('Your cart is empty');
@@ -37,10 +39,12 @@ export async function priceOrderItems(
       id: { in: items.flatMap((i) => i.menuItemId ?? []) },
       status: MenuItemStatus.ACTIVE,
       archivedAt: null,
-      categories: { some: { category: { restaurantId, isActive: true, isOrderable: true } } },
+      categories: { some: { category: { restaurantId: restaurant.id, isActive: true, isOrderable: true } } },
     },
     include: {
-      modifierGroups: { include: { group: { include: { modifiers: { where: { isAvailable: true } } } } } },
+      modifierGroups: {
+        include: { group: { include: { modifiers: { where: { isAvailable: true, archivedAt: null } } } } },
+      },
     },
   });
   const menuItemById = new Map(menuItems.map((m) => [m.id, m]));
@@ -76,6 +80,7 @@ export async function priceOrderItems(
       name: menuItem.name,
       quantity: item.quantity,
       totalInCents: lineUnitPriceInCents(line) * item.quantity,
+      taxRatePercent: taxRateForDish(restaurant, menuItem),
       notes: item.notes,
     };
   });

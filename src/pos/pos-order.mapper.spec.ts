@@ -6,6 +6,8 @@ const line = (over: object) => ({
   name: 'Pho',
   quantity: 2,
   unitPriceInCents: 1200,
+  totalInCents: 2600,
+  taxRatePercent: null,
   discountInCents: 0,
   notes: null,
   menuItem: { externalId: 'xp-dish-17', priceInCents: 1200 },
@@ -25,6 +27,7 @@ const order = (over: object = {}) =>
         menuItemId: 'm2',
         quantity: 1,
         unitPriceInCents: 0,
+        totalInCents: 0,
         menuItem: { externalId: 'xp-dish-4', priceInCents: 650 },
         modifiers: [],
       }),
@@ -56,6 +59,16 @@ describe('toPosOrder', () => {
       taxes: [{ percent: 5, taxable: 2100, amount: 105 }],
       total: 2205,
     });
+  });
+
+  it('lists each tax rate, with the order discount shared between them', () => {
+    const beer = { id: 'l3', menuItemId: 'm3', totalInCents: 1300, taxRatePercent: 15 };
+    const o = order({ items: [line({ taxRatePercent: 5 }), line(beer)], loyaltyReward: null, discountInCents: 300 });
+    expect(o.lines.map((l) => l.taxPercent)).toEqual([5, 15]);
+    expect(o.taxes).toEqual([
+      { percent: 5, taxable: 2400, amount: 120 },
+      { percent: 15, taxable: 1200, amount: 180 },
+    ]);
   });
 
   it('puts a dish discount on its line', () => {

@@ -26,6 +26,8 @@ async function bootstrap() {
   const prisma = app.get(PrismaService);
 
   app.set('trust proxy', 1);
+  // A whole menu from a POS can be over the default 100 kB.
+  app.useBodyParser('json', { limit: '2mb' });
   app.enableShutdownHooks();
   app.enableCors({
     origin: buildCorsOriginChecker(prisma),

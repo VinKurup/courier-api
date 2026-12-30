@@ -8,13 +8,14 @@ const CODE_BY_STATUS: Record<number, string> = {
   429: 'too_many_requests',
 };
 
-/** Gives every POS error the documented { statusCode, code, message } shape. */
+/** Gives every POS error the documented { statusCode, code, message } shape, plus `errors` for a menu. */
 @Catch(HttpException)
 export class PosExceptionFilter implements ExceptionFilter {
   catch(exception: HttpException, host: ArgumentsHost) {
     const statusCode = exception.getStatus();
-    const body = exception.getResponse() as string | { code?: string; message?: string | string[] };
-    const { code, message } = typeof body === 'string' ? { code: undefined, message: body } : body;
+    const body = exception.getResponse() as string | { code?: string; message?: string | string[]; errors?: unknown };
+    const { code, message, errors } =
+      typeof body === 'string' ? { code: undefined, message: body, errors: undefined } : body;
     host
       .switchToHttp()
       .getResponse<Response>()
@@ -23,6 +24,7 @@ export class PosExceptionFilter implements ExceptionFilter {
         statusCode,
         code: code ?? CODE_BY_STATUS[statusCode],
         message: Array.isArray(message) ? message.join('; ') : message,
+        errors,
       });
   }
 }

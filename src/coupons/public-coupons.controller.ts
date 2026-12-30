@@ -33,7 +33,7 @@ export class PublicCouponsController {
     });
     if (!restaurant) throw new NotFoundException('Restaurant not found');
 
-    const { coupon, discountInCents } = await this.redemption.quote({
+    const { coupon, discountInCents, lineDiscountsInCents } = await this.redemption.quote({
       organizationId: restaurant.organizationId,
       code: dto.code,
       items: dto.items,
@@ -43,6 +43,8 @@ export class PublicCouponsController {
     return {
       code: coupon.code,
       discountInCents,
+      // In the order of the items sent. The cart needs it to tax each dish at its own rate.
+      lineDiscountsInCents,
       summary: this.describe(coupon, discountInCents),
     };
   }

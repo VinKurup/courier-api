@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { Prisma, type Coupon } from 'src/generated/prisma/client';
 import { lineUnitPriceInCents } from 'src/dispatch/price-order-items';
+import { splitInProportion } from 'src/tax/order-tax';
 import { isCouponLive } from './coupons.service';
 import type { CouponItemRestrictions, CouponFreeItem, CouponCustomerEligibility } from './entities/coupon.entity';
 
@@ -37,19 +38,6 @@ export interface CouponQuoteResult {
  * the createOrder transaction.
  */
 type PrismaLike = PrismaService | Prisma.TransactionClient;
-
-/** Split an amount over lines by their size. The parts always add up to the amount. */
-function splitInProportion(amount: number, weights: number[]): number[] {
-  const total = weights.reduce((sum, w) => sum + w, 0);
-  let weightSoFar = 0;
-  let given = 0;
-  return weights.map((weight) => {
-    weightSoFar += weight;
-    const part = Math.floor((amount * weightSoFar) / total) - given;
-    given += part;
-    return part;
-  });
-}
 
 /**
  * Validates a coupon code against a cart and computes the discount. Pure

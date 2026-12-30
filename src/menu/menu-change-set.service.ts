@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import type { Prisma } from 'src/generated/prisma/client';
 import { StorefrontCacheService } from 'src/storefronts/storefront-cache.service';
+import { assertMenuEditable, onlyPhotoOrDescription } from './menu-lock';
 import { validateAvailabilityWindow } from './menu-availability';
 
 /** Spec parks longer than coupons' 10 min: a half-built menu set shouldn't expire mid-review. */
@@ -100,6 +101,10 @@ export class MenuChangeSetService {
     const set = await this.getActive(organizationId);
     if (!set || set.ops.length === 0) {
       throw new UnprocessableEntityException('No pending menu changes to confirm');
+    }
+    const isUpdate = (op: MenuChangeOp) => op.type === 'updateItem' || op.type === 'updateCategory';
+    if (!set.ops.every((op) => isUpdate(op) && onlyPhotoOrDescription(op.args))) {
+      await assertMenuEditable(this.prisma, organizationId);
     }
     await this.prisma.$transaction(async (tx) => {
       const idMap = new Map<string, string>();
