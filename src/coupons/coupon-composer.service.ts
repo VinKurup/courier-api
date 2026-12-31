@@ -2,12 +2,12 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CouponsService, type CouponDraft } from './coupons.service';
 import { buildPromoComposerSystemPrompt } from 'src/agent/prompts/promo.prompt';
-import { COMPOSER_MODEL } from 'src/agent/composer-model';
+import { COMPOSER_MODEL, COMPOSER_REASONING } from 'src/agent/composer-model';
 import type { DiscountType } from 'src/generated/prisma/client';
 
 // ---------------------------------------------------------------------------
 // validateParsedDraft — pure hard validation + clamping after parseLLMResponse.
-// kimi-k2 can't emit json_object, so the parsed object is untrusted: every
+// The model's JSON is only asked for in the prompt, so it is untrusted: every
 // field is checked, out-of-range numbers are clamped, and references must
 // resolve. Returns a new object (never mutates the input) on success, or a
 // DraftValidationError with clarifying text on failure. Exported for
@@ -278,10 +278,9 @@ export class CouponComposerService {
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        // No response_format: kimi-k2's OpenRouter providers don't support
-        // json_object. The system prompt demands JSON-only and parseLLMResponse
-        // recovers wrapped/prose output, so we rely on prompting.
-        temperature: 0.2,
+        // No response_format: the system prompt demands JSON-only and
+        // parseLLMResponse recovers wrapped/prose output.
+        reasoning: COMPOSER_REASONING,
         max_tokens: 1024,
       }),
       signal,

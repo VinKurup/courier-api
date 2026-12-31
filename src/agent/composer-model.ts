@@ -3,7 +3,10 @@
  * promo agent. Schema-translation work doesn't need a frontier model, and
  * we don't want to bill operators Sonnet rates for "make a 20% off coupon."
  */
-export const COMPOSER_MODEL = 'moonshotai/kimi-k2';
+export const COMPOSER_MODEL = 'anthropic/claude-haiku-5.5';
+
+/** Thinking counts against max_tokens, and a cut-off answer isn't valid JSON. */
+export const COMPOSER_REASONING = { effort: 'none' };
 
 /**
  * Multi-turn tool-calling model for the agentic engines (menu, storefront).
