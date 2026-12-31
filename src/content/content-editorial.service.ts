@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from 'src/generated/prisma/client';
-import { EDITORIAL_MODEL, EDITORIAL_WEB_SEARCH_SUFFIX } from 'src/agent/composer-model';
+import { CAPABLE_REQUEST, EDITORIAL_WEB_SEARCH_SUFFIX } from 'src/agent/composer-model';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { validateTextParams } from './compiler/compiler';
 import { buildEditorialSystemPrompt } from './prompts/editorial.prompt';
@@ -283,7 +283,8 @@ export class ContentEditorialService {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: `${EDITORIAL_MODEL}${EDITORIAL_WEB_SEARCH_SUFFIX}`,
+        ...CAPABLE_REQUEST,
+        models: CAPABLE_REQUEST.models.map((model) => `${model}${EDITORIAL_WEB_SEARCH_SUFFIX}`),
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },

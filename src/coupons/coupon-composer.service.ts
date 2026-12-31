@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CouponsService, type CouponDraft } from './coupons.service';
 import { buildPromoComposerSystemPrompt } from 'src/agent/prompts/promo.prompt';
-import { COMPOSER_MODEL, COMPOSER_REASONING } from 'src/agent/composer-model';
+import { COMPOSER_REQUEST } from 'src/agent/composer-model';
 import type { DiscountType } from 'src/generated/prisma/client';
 
 // ---------------------------------------------------------------------------
@@ -273,14 +273,13 @@ export class CouponComposerService {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: COMPOSER_MODEL,
+        ...COMPOSER_REQUEST,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
         // No response_format: the system prompt demands JSON-only and
         // parseLLMResponse recovers wrapped/prose output.
-        reasoning: COMPOSER_REASONING,
         max_tokens: 1024,
       }),
       signal,

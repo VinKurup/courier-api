@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { LoyaltyService, type DraftReward, type LoyaltyDraft } from './loyalty.service';
 import { buildLoyaltyComposerSystemPrompt } from 'src/agent/prompts/loyalty.prompt';
-import { COMPOSER_MODEL, COMPOSER_REASONING } from 'src/agent/composer-model';
+import { COMPOSER_REQUEST } from 'src/agent/composer-model';
 import { LoyaltyEarnMode } from 'src/generated/prisma/client';
 
 // ---------------------------------------------------------------------------
@@ -210,14 +210,13 @@ export class LoyaltyComposerService {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: COMPOSER_MODEL,
+        ...COMPOSER_REQUEST,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
         // No response_format: rely on the system prompt's JSON-only instruction
         // and recover wrapped output.
-        reasoning: COMPOSER_REASONING,
         max_tokens: 1024,
       }),
       signal,

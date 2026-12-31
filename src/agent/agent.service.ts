@@ -7,7 +7,7 @@ import type { Organization, ChatMessage as PrismaChatMessage } from 'src/generat
 import { buildStorefrontSystemPrompt, STOREFRONT_AGENT_TOOLS } from './prompts/storefront.prompt';
 import { buildPromoSystemPrompt, PROMO_AGENT_TOOLS } from './prompts/promo.prompt';
 import { buildMenuSystemPrompt, MENU_AGENT_TOOLS } from './prompts/menu.prompt';
-import { modelForAgentType } from './composer-model';
+import { modelRequestForAgentType } from './composer-model';
 
 // ============ Types ============
 
@@ -36,6 +36,9 @@ export type AgentEvent =
         llmDurationMs: number;
       };
     };
+
+/** Anthropic only caches when asked to. Kept for 5 minutes after each use. */
+const CACHE = { type: 'ephemeral' };
 
 interface ORUsage {
   prompt_tokens: number;
@@ -120,7 +123,7 @@ export class AgentService {
 
       // Model is server-owned, keyed on agentType. The client-supplied `model`
       // arg is ignored (kept in the signature for now to avoid a wider refactor).
-      const effectiveModel = modelForAgentType(opts.agentType);
+      const modelRequest = modelRequestForAgentType(opts.agentType);
 
       let storefrontTools = STOREFRONT_AGENT_TOOLS;
       let orderingOnlyNotice: string | null = null;
@@ -172,10 +175,11 @@ export class AgentService {
         let iterationContent = '';
         let iterationToolCalls: ORToolCall[] = [];
         let iterationUsage: ORUsage | null = null;
+        let iterationModel = modelRequest.models[0];
         let firstTextInIteration = true;
 
         const llmStart = performance.now();
-        for await (const chunk of this.streamOpenRouter(messages, apiKey, effectiveModel, orTools, opts?.abortSignal)) {
+        for await (const chunk of this.streamOpenRouter(messages, apiKey, modelRequest, orTools, opts?.abortSignal)) {
           if (chunk.type === 'text_delta') {
             if (firstTextInIteration && priorIterationHadText) {
               yield { event: 'text', data: { content: '\n\n' } };
@@ -186,6 +190,7 @@ export class AgentService {
             iterationContent = chunk.content;
             iterationToolCalls = chunk.toolCalls;
             iterationUsage = chunk.usage;
+            iterationModel = chunk.model ?? iterationModel;
           }
         }
         const llmDurationMs = Math.round(performance.now() - llmStart);
@@ -205,7 +210,7 @@ export class AgentService {
 
         if (iterationToolCalls.length === 0) {
           if (opts?.sessionId) {
-            await this.persistIteration(opts.sessionId, effectiveModel, i, {
+            await this.persistIteration(opts.sessionId, iterationModel, i, {
               content: iterationContent,
               usage: iterationUsage,
               llmDurationMs,
@@ -291,7 +296,7 @@ export class AgentService {
         }
 
         if (opts?.sessionId) {
-          await this.persistIteration(opts.sessionId, effectiveModel, i, {
+          await this.persistIteration(opts.sessionId, iterationModel, i, {
             content: iterationContent,
             toolCalls: toolCallMetas,
             toolResults: toolResultRows,
@@ -316,7 +321,7 @@ export class AgentService {
   private async *streamOpenRouter(
     messages: ORMessage[],
     apiKey: string,
-    model: string,
+    modelRequest: ReturnType<typeof modelRequestForAgentType>,
     tools: ORTool[],
     abortSignal?: AbortSignal,
   ): AsyncGenerator<
@@ -326,8 +331,11 @@ export class AgentService {
         content: string;
         toolCalls: ORToolCall[];
         usage: ORUsage | null;
+        /** The model that answered: the backup's name if the first one couldn't. */
+        model: string | null;
       }
   > {
+    const [system, ...rest] = messages;
     const timeout = AbortSignal.timeout(120_000);
     const signal = abortSignal ? AbortSignal.any([abortSignal, timeout]) : timeout;
 
@@ -338,8 +346,15 @@ export class AgentService {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model,
-        messages,
+        ...modelRequest,
+        // Resent text costs a tenth from the cache. The first mark covers the
+        // tools and system prompt, which every chat shares. The second covers the
+        // whole request, for the next call of this tool loop.
+        messages: [
+          { role: 'system', content: [{ type: 'text', text: system.content, cache_control: CACHE }] },
+          ...rest,
+        ],
+        cache_control: CACHE,
         tools,
         stream: true,
         max_tokens: 16384,
@@ -358,6 +373,7 @@ export class AgentService {
     let buffer = '';
     let fullContent = '';
     let usage: ORUsage | null = null;
+    let model: string | null = null;
     const toolCallsMap = new Map<number, { id: string; name: string; arguments: string }>();
 
     while (true) {
@@ -380,6 +396,7 @@ export class AgentService {
           continue;
         }
 
+        if (parsed.model) model = parsed.model;
         if (parsed.usage) {
           usage = parsed.usage;
         }
@@ -416,7 +433,7 @@ export class AgentService {
         function: { name: tc.name, arguments: tc.arguments },
       }));
 
-    yield { type: 'done' as const, content: fullContent, toolCalls, usage };
+    yield { type: 'done' as const, content: fullContent, toolCalls, usage, model };
   }
 
   private buildBrandContext(organization: Organization): string | null {
