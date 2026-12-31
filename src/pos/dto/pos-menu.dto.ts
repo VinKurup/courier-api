@@ -71,8 +71,9 @@ class PosDish extends PosNamed {
   @Max(MAX_INT)
   price: number;
 
-  @IsString()
-  taxRateId: string;
+  @IsArray()
+  @IsString({ each: true })
+  taxRateIds: string[];
 
   @IsArray()
   @IsString({ each: true })
@@ -169,7 +170,11 @@ function checkReferences(menu: PosMenuDto): PosMenuError[] {
   menu.dishes.forEach((dish, i) => {
     const path = `dishes[${i}]`;
     if (!groupIds.has(dish.groupId)) add(`${path}.groupId`, `Group ${dish.groupId} is not in groups`);
-    if (!taxRateIds.has(dish.taxRateId)) add(`${path}.taxRateId`, `Tax rate ${dish.taxRateId} is not in taxRates`);
+    dish.taxRateIds.forEach((id, j) => {
+      const at = `${path}.taxRateIds[${j}]`;
+      if (!taxRateIds.has(id)) add(at, `Tax rate ${id} is not in taxRates`);
+      if (dish.taxRateIds.indexOf(id) !== j) add(at, `Tax rate ${id} is listed twice`);
+    });
     dish.optionGroupIds.forEach((id, j) => {
       const at = `${path}.optionGroupIds[${j}]`;
       if (!optionGroupIds.has(id)) add(at, `Option group ${id} is not in optionGroups`);

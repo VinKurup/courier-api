@@ -36,11 +36,12 @@ function price(item: object, found: unknown[] = [menuItem], stock?: object) {
 const large = { modifierId: 'lg', name: 'Large', priceInCents: 1 };
 
 describe('priceOrderItems', () => {
-  it("charges the POS's rate on POS dishes and the restaurant's rate on others", async () => {
-    const rate = async (externalId: string | null) =>
-      (await price({ modifiers: [large] }, [{ ...menuItem, externalId, taxRatePercent: 12 }]).run)[0].taxRatePercent;
-    expect(await rate('xp-1')).toBe(12);
-    expect(await rate(null)).toBe(5);
+  it("keeps the POS's taxes on POS dishes and the restaurant's rate on others", async () => {
+    const pst = { id: 'pst', name: 'PST', percent: 7 };
+    const taxes = async (externalId: string | null) =>
+      (await price({ modifiers: [large] }, [{ ...menuItem, externalId, taxes: [pst] }]).run)[0].taxes;
+    expect(await taxes('xp-1')).toEqual([pst]);
+    expect(await taxes(null)).toEqual([{ id: null, name: 'Tax', percent: 5 }]);
   });
 
   it('uses menu prices, not client prices, and charges extras for every unit', async () => {

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { MenuItemStatus, Prisma } from 'src/generated/prisma/client';
 import type { PosMenuDto } from './dto/pos-menu.dto';
 
@@ -6,7 +7,7 @@ export const POS_MENU_TX = { timeout: 30_000, maxWait: 10_000 };
 
 const nameKey = (name: string) => name.trim().toLowerCase();
 const differs = (row: object, data: object) =>
-  Object.entries(data).some(([key, value]) => (row as Record<string, unknown>)[key] !== value);
+  Object.entries(data).some(([key, value]) => !isDeepStrictEqual((row as Record<string, unknown>)[key], value));
 
 /**
  * Finds our row for each POS entry: by the POS's id, or else by name among rows
@@ -112,7 +113,7 @@ export async function applyPosMenu(
   });
 
   // ── Dishes ──
-  const percentById = new Map(menu.taxRates.map((t) => [t.id, t.percent]));
+  const taxById = new Map(menu.taxRates.map(({ id, name, percent }) => [id, { id, name, percent }]));
   const dishRows = await tx.menuItem.findMany({ where: { organizationId } });
   const dishMatches = matchRows(dishRows, menu.dishes);
   const dishIds = new Map<string, string>();
@@ -123,7 +124,7 @@ export async function applyPosMenu(
       name: dish.name,
       priceInCents: dish.price,
       compareAtPriceInCents: null,
-      taxRatePercent: percentById.get(dish.taxRateId)!,
+      taxes: dish.taxRateIds.map((id) => taxById.get(id)!),
       // What is out of stock is kept apart, in PosStock.
       status: MenuItemStatus.ACTIVE,
       archivedAt: null,

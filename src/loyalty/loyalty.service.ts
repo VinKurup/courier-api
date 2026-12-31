@@ -32,7 +32,7 @@ export interface RedemptionQuote {
   rewardId: string;
   menuItemId: string;
   menuItemName: string;
-  menuItem: { externalId: string | null; taxRatePercent: number };
+  menuItem: { externalId: string | null; taxes: Prisma.JsonValue };
   pointCost: number;
 }
 
@@ -275,7 +275,7 @@ export class LoyaltyService {
       include: {
         program: { select: { organizationId: true } },
         menuItem: {
-          select: { id: true, name: true, status: true, archivedAt: true, externalId: true, taxRatePercent: true },
+          select: { id: true, name: true, status: true, archivedAt: true, externalId: true, taxes: true },
         },
       },
     });

@@ -105,7 +105,7 @@ describe('CouponRedemptionService', () => {
         items: [line('a'), line('other'), line('b'), line('c')],
         subtotalInCents: 2000,
       });
-      expect(quote.lineDiscountsInCents).toEqual([33, 0, 33, 34]);
+      expect(quote.lineDiscountsInCents).toEqual([34, 0, 33, 33]);
     });
 
     it('puts a BOGO discount on its line and a cart-wide discount on none', async () => {

@@ -7,7 +7,7 @@ const menu = () => ({
   taxRates: [{ ...named('gst'), percent: 14.975 }],
   groups: [named('soups')],
   optionGroups: [{ ...named('size'), min: 1, max: 1, options: [option('regular', true), option('large')] }],
-  dishes: [{ ...named('pho'), groupId: 'soups', price: 1200, taxRateId: 'gst', optionGroupIds: ['size'] }],
+  dishes: [{ ...named('pho'), groupId: 'soups', price: 1200, taxRateIds: ['gst'], optionGroupIds: ['size'] }],
 });
 const errors = (change: (m: ReturnType<typeof menu>) => unknown) => {
   const m = menu();
@@ -42,7 +42,9 @@ describe('parsePosMenu', () => {
       { path: 'dishes[0].optionGroupIds[0]', message: 'Option group nope is not in optionGroups' },
     ]);
     expect(errors((m) => (m.dishes[0].groupId = 'nope'))[0].path).toBe('dishes[0].groupId');
-    expect(errors((m) => (m.dishes[0].taxRateId = 'nope'))[0].path).toBe('dishes[0].taxRateId');
+    expect(errors((m) => (m.dishes[0].taxRateIds = ['gst', 'nope']))[0].path).toBe('dishes[0].taxRateIds[1]');
+    expect(errors((m) => m.dishes[0].taxRateIds.push('gst'))[0].path).toBe('dishes[0].taxRateIds[1]');
+    expect(errors((m) => (m.dishes[0].taxRateIds = []))).toEqual([]);
     expect(errors((m) => m.dishes[0].optionGroupIds.push('size'))[0].path).toBe('dishes[0].optionGroupIds[1]');
   });
 
