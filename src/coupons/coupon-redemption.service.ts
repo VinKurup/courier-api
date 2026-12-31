@@ -41,6 +41,16 @@ export interface CouponQuoteResult {
  */
 type PrismaLike = PrismaService | Prisma.TransactionClient;
 
+/** Whether checkout refuses this promo for guests: its gates read the shopper's account or history. */
+export function requiresSignIn(eligibility: CouponCustomerEligibility | null): boolean {
+  return (
+    !!eligibility?.requireMember ||
+    eligibility?.minLifetimeOrders != null ||
+    eligibility?.minLoyaltyPoints != null ||
+    !!eligibility?.hasReviewed
+  );
+}
+
 /**
  * Validates a coupon code against a cart and computes the discount. Pure
  * read-only on `quote()`. Side effects (CouponUsage insert + usageCount
@@ -180,9 +190,7 @@ export class CouponRedemptionService {
       throw new BadRequestException('This promo is for members — sign in to use it');
     }
     // The gates below read the customer's history, and a guest's row was found by a typed email.
-    const needsHistory =
-      eligibility.minLifetimeOrders != null || eligibility.minLoyaltyPoints != null || eligibility.hasReviewed;
-    if (needsHistory && !isSignedIn) {
+    if (requiresSignIn(eligibility) && !isSignedIn) {
       throw new BadRequestException('Sign in to use this promo');
     }
     if (eligibility.minLifetimeOrders != null && customer.totalOrders < eligibility.minLifetimeOrders) {
