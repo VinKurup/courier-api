@@ -22,6 +22,8 @@ export interface CouponQuoteInput {
   /** Pass when known (signed-in checkout or after customer resolution in createOrder).
    *  Null/undefined skips perCustomerLimit. */
   customerId?: string | null;
+  /** The signed-in shopper. Without it, promos for members or past customers are refused at checkout. */
+  accountId?: string;
 }
 
 export interface CouponQuoteResult {
@@ -72,7 +74,7 @@ export class CouponRedemptionService {
         throw new BadRequestException('You have reached the per-customer limit on this promo');
       }
     }
-    await this.checkCustomerEligibility(db, coupon, args.customerId);
+    await this.checkCustomerEligibility(db, coupon, args.customerId, args.accountId);
     if (coupon.minOrderInCents != null && args.subtotalInCents < coupon.minOrderInCents) {
       const min = (coupon.minOrderInCents / 100).toFixed(2);
       throw new BadRequestException(`Order must be at least $${min} to use this promo`);
@@ -153,6 +155,7 @@ export class CouponRedemptionService {
     db: PrismaLike,
     coupon: Coupon,
     customerId: string | null | undefined,
+    accountId: string | undefined,
   ): Promise<void> {
     const eligibility = coupon.customerEligibility as CouponCustomerEligibility | null;
     if (!eligibility) return;
@@ -172,8 +175,15 @@ export class CouponRedemptionService {
     // "Member" = has an account with this restaurant (accountId is the signed-in
     // shopper's Clerk id, stamped on the Customer row at checkout). A guest who
     // has ordered before still has no account, so gate on accountId, not orders.
-    if (eligibility.requireMember && !customer.accountId) {
+    const isSignedIn = !!accountId && customer.accountId === accountId;
+    if (eligibility.requireMember && !isSignedIn) {
       throw new BadRequestException('This promo is for members — sign in to use it');
+    }
+    // The gates below read the customer's history, and a guest's row was found by a typed email.
+    const needsHistory =
+      eligibility.minLifetimeOrders != null || eligibility.minLoyaltyPoints != null || eligibility.hasReviewed;
+    if (needsHistory && !isSignedIn) {
+      throw new BadRequestException('Sign in to use this promo');
     }
     if (eligibility.minLifetimeOrders != null && customer.totalOrders < eligibility.minLifetimeOrders) {
       throw new BadRequestException(

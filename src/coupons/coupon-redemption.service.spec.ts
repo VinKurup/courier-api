@@ -294,9 +294,31 @@ describe('CouponRedemptionService', () => {
         items: [{ menuItemId: 'm1', quantity: 1, unitPriceInCents: 1000 }],
         subtotalInCents: 1000,
         customerId: 'cust_1',
+        accountId: 'user_clerk_1',
       });
       expect(discountInCents).toBe(100);
     });
+
+    it.each([{ requireMember: true }, { minLifetimeOrders: 1 }, { minLoyaltyPoints: 1 }, { hasReviewed: true }])(
+      "refuses %o to a guest who typed a member's email",
+      async (customerEligibility) => {
+        prisma.coupon.findUnique.mockResolvedValue(couponDefaults({ customerEligibility }));
+        prisma.customer.findUnique.mockResolvedValue({ totalOrders: 9, loyaltyPoints: 900, accountId: 'acct_victim' });
+        prisma.review.count.mockResolvedValue(1);
+        for (const accountId of [undefined, 'acct_other']) {
+          await expect(
+            service.quote({
+              organizationId: 'org_1',
+              code: 'TEST',
+              items: [{ menuItemId: 'm1', quantity: 1, unitPriceInCents: 1000 }],
+              subtotalInCents: 1000,
+              customerId: 'cust_1',
+              accountId,
+            }),
+          ).rejects.toThrow(/sign in/i);
+        }
+      },
+    );
 
     it('firstOrderOnly rejects returning customer', async () => {
       prisma.coupon.findUnique.mockResolvedValue(couponDefaults({ customerEligibility: { firstOrderOnly: true } }));
@@ -314,7 +336,7 @@ describe('CouponRedemptionService', () => {
 
     it('minLifetimeOrders enforces threshold', async () => {
       prisma.coupon.findUnique.mockResolvedValue(couponDefaults({ customerEligibility: { minLifetimeOrders: 5 } }));
-      prisma.customer.findUnique.mockResolvedValue({ totalOrders: 3, loyaltyPoints: 0 });
+      prisma.customer.findUnique.mockResolvedValue({ totalOrders: 3, loyaltyPoints: 0, accountId: 'acc_1' });
       await expect(
         service.quote({
           organizationId: 'org_1',
@@ -322,13 +344,14 @@ describe('CouponRedemptionService', () => {
           items: [{ menuItemId: 'm1', quantity: 1, unitPriceInCents: 1000 }],
           subtotalInCents: 1000,
           customerId: 'cust_1',
+          accountId: 'acc_1',
         }),
       ).rejects.toThrow(/5\+ prior orders/);
     });
 
     it('minLoyaltyPoints enforces threshold', async () => {
       prisma.coupon.findUnique.mockResolvedValue(couponDefaults({ customerEligibility: { minLoyaltyPoints: 100 } }));
-      prisma.customer.findUnique.mockResolvedValue({ totalOrders: 10, loyaltyPoints: 50 });
+      prisma.customer.findUnique.mockResolvedValue({ totalOrders: 10, loyaltyPoints: 50, accountId: 'acc_1' });
       await expect(
         service.quote({
           organizationId: 'org_1',
@@ -336,6 +359,7 @@ describe('CouponRedemptionService', () => {
           items: [{ menuItemId: 'm1', quantity: 1, unitPriceInCents: 1000 }],
           subtotalInCents: 1000,
           customerId: 'cust_1',
+          accountId: 'acc_1',
         }),
       ).rejects.toThrow(/100\+ loyalty points/);
     });
@@ -370,9 +394,9 @@ describe('CouponRedemptionService', () => {
       prisma.customer.findUnique.mockResolvedValue({ totalOrders: 3, loyaltyPoints: 0, accountId: 'acc_1' });
       prisma.review.count.mockResolvedValue(0);
 
-      await expect(
-        (service as any).checkCustomerEligibility(prisma, coupon, 'cust_1'),
-      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect((service as any).checkCustomerEligibility(prisma, coupon, 'cust_1', 'acc_1')).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
 
       expect(prisma.review.count).toHaveBeenCalledWith({
         where: { customerId: 'cust_1', organizationId: 'org_1' },
@@ -384,14 +408,19 @@ describe('CouponRedemptionService', () => {
       prisma.review.count.mockResolvedValue(1);
 
       await expect(
-        (service as any).checkCustomerEligibility(prisma, coupon, 'cust_1'),
+        (service as any).checkCustomerEligibility(prisma, coupon, 'cust_1', 'acc_1'),
       ).resolves.toBeUndefined();
     });
 
     it('does not query reviews when the gate is unset', async () => {
       prisma.customer.findUnique.mockResolvedValue({ totalOrders: 3, loyaltyPoints: 0, accountId: 'acc_1' });
 
-      await (service as any).checkCustomerEligibility(prisma, { ...coupon, customerEligibility: {} }, 'cust_1');
+      await (service as any).checkCustomerEligibility(
+        prisma,
+        { ...coupon, customerEligibility: {} },
+        'cust_1',
+        'acc_1',
+      );
       expect(prisma.review.count).not.toHaveBeenCalled();
     });
   });

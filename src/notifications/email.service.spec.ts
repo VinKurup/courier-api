@@ -64,3 +64,30 @@ describe('EmailService.buildReviewUrl', () => {
     expect(await (service as any).buildReviewUrl('org_1', 'order_1')).toBeNull();
   });
 });
+
+describe('order emails to an address the customer row does not have', () => {
+  const load = (addressOwner: object | null) => {
+    const order = {
+      customerEmail: 'other@example.com',
+      customerName: 'Jo',
+      customer: { id: 'c1', firstName: 'Jo', email: 'me@example.com', emailOptOut: false, accountId: null },
+      restaurant: { name: 'Pho', organizationId: 'org_1' },
+      items: [],
+    };
+    const service = Object.create(EmailService.prototype);
+    service.logger = { debug: vi.fn(), warn: vi.fn() };
+    service.prisma = {
+      order: { findUnique: vi.fn().mockResolvedValue(order) },
+      customer: { findUnique: vi.fn().mockResolvedValue(addressOwner) },
+    };
+    return service.loadOrderContext('o1');
+  };
+
+  it('skips the email when the owner of that address opted out', async () => {
+    await expect(load({ id: 'c2', emailOptOut: true })).resolves.toBeNull();
+  });
+
+  it.each([null, { id: 'c2', emailOptOut: false }])('sends it otherwise: %o', async (owner) => {
+    await expect(load(owner)).resolves.toMatchObject({ toEmail: 'other@example.com' });
+  });
+});

@@ -29,6 +29,12 @@ export class ShopperService {
     };
   }
 
+  /** Null unless Clerk has checked that the shopper owns the address. Only this may link a customer row. */
+  async getVerifiedEmail(accountId: string): Promise<string | null> {
+    const { primaryEmailAddress: email } = await this.clerk.users.getUser(accountId);
+    return email?.verification?.status === 'verified' ? email.emailAddress : null;
+  }
+
   /** Orders across every restaurant the shopper has placed an order at. */
   async getOrders(accountId: string) {
     return this.prisma.order.findMany({
@@ -78,13 +84,13 @@ export class ShopperService {
       return { ok: true, customerId: existingByAccount.id };
     }
 
-    const profile = await this.getProfile(accountId);
-    if (!profile.email) {
-      throw new Error('Cannot opt in — no email on file with auth provider');
+    const [profile, email] = await Promise.all([this.getProfile(accountId), this.getVerifiedEmail(accountId)]);
+    if (!email) {
+      throw new Error('Cannot opt in — no verified email on file with auth provider');
     }
 
     const existingByEmail = await this.prisma.customer.findUnique({
-      where: { organizationId_email: { organizationId, email: profile.email } },
+      where: { organizationId_email: { organizationId, email } },
       select: { id: true, marketingOptIn: true },
     });
     if (existingByEmail) {
@@ -108,7 +114,7 @@ export class ShopperService {
       data: {
         organizationId,
         accountId,
-        email: profile.email,
+        email,
         firstName: profile.firstName ?? 'there',
         lastName: profile.lastName ?? null,
         marketingOptIn: true,
@@ -154,6 +160,7 @@ export class ShopperService {
         totalOrders: true,
         totalSpentInCents: true,
       },
+      orderBy: { createdAt: 'asc' },
     });
     if (!customer) return [];
     return [
@@ -182,6 +189,7 @@ export class ShopperService {
     const customer = await this.prisma.customer.findFirst({
       where: { accountId, organizationId },
       select: { loyaltyPoints: true },
+      orderBy: { createdAt: 'asc' },
     });
     const loyaltyPoints = customer?.loyaltyPoints ?? 0;
 

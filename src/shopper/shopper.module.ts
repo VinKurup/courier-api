@@ -9,5 +9,6 @@ import { ShopperClerkProvider } from './shopper-clerk.provider';
   imports: [PrismaModule],
   controllers: [ShopperController, ShopperBridgedController],
   providers: [ShopperService, ShopperClerkProvider],
+  exports: [ShopperService],
 })
 export class ShopperModule {}
