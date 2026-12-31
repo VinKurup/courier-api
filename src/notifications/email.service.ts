@@ -596,7 +596,7 @@ export class EmailService {
       include: {
         restaurant: true,
         customer: {
-          select: { id: true, firstName: true, emailOptOut: true, email: true, accountId: true },
+          select: { id: true, emailOptOut: true, email: true, accountId: true },
         },
         items: { include: { modifiers: true } },
       },
@@ -630,7 +630,8 @@ export class EmailService {
       }
     }
 
-    const firstName = (order.customer.firstName || order.customerName.split(/\s+/)[0] || 'there').trim();
+    // The typed name: the customer row can be someone else's, matched by a typed phone.
+    const firstName = order.customerName.trim().split(/\s+/)[0] || 'there';
 
     // estimatedReadyAt is the time a POS accepted the order for.
     const pickupTime = order.estimatedReadyAt ?? order.scheduledFor;
@@ -687,7 +688,7 @@ export class EmailService {
       where: { id: reservationId },
       include: {
         restaurant: true,
-        customer: { select: { id: true, firstName: true, emailOptOut: true, email: true } },
+        customer: { select: { id: true, emailOptOut: true, email: true } },
       },
     });
     if (!reservation) {
@@ -708,7 +709,8 @@ export class EmailService {
       return null;
     }
 
-    const firstName = (reservation.customer.firstName || reservation.customerName.split(/\s+/)[0] || 'there').trim();
+    // The typed name: the customer row can be someone else's, matched by a typed phone.
+    const firstName = reservation.customerName.trim().split(/\s+/)[0] || 'there';
     const tz = reservation.restaurant.timezone || 'UTC';
     const reservedAt = reservation.reservedAt;
 
