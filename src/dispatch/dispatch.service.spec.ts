@@ -513,6 +513,17 @@ describe('DispatchService — POS orders', () => {
     await expect(failed.run).rejects.toThrow('db down');
   });
 
+  it('refuses to mark an order ready or picked up from the dashboard', async () => {
+    const order = { id: 'o1', type: 'PICKUP', acceptBy: new Date(), restaurant: { organizationId: 'org_1' } };
+    const prisma = { order: { findUnique: vi.fn(), update: vi.fn() } };
+    const service = await build({ prisma, loyalty: {}, coupon: {} });
+    prisma.order.findUnique.mockResolvedValue({ ...order, status: 'PENDING' });
+    await expect(service.markOrderReady('o1', 'org_1')).rejects.toThrow("restaurant's POS");
+    prisma.order.findUnique.mockResolvedValue({ ...order, status: 'READY' });
+    await expect(service.markOrderPickedUp('o1', 'org_1')).rejects.toThrow("restaurant's POS");
+    expect(prisma.order.update).not.toHaveBeenCalled();
+  });
+
   it('cancels every expired order, even if one of them fails', async () => {
     const prisma = {
       order: {
