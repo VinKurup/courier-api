@@ -5,8 +5,8 @@ import { randomBytes } from 'node:crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { RestaurantsService } from 'src/restaurants/restaurants.service';
 import { buildOperatingExceptionComposerSystemPrompt } from 'src/agent/prompts/operating-exception.prompt';
+import { COMPOSER_MODEL, COMPOSER_REASONING } from 'src/agent/composer-model';
 
-const COMPOSER_MODEL = 'moonshotai/kimi-k2';
 const COMPOSER_TIMEOUT_MS = 30_000;
 const DRAFT_TTL_MS = 10 * 60 * 1000;
 const DRAFT_KEY_PREFIX = 'exception-draft:';
@@ -251,7 +251,7 @@ export class OperatingExceptionsComposerService {
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        temperature: 0.2,
+        reasoning: COMPOSER_REASONING,
         max_tokens: 512,
       }),
       signal,

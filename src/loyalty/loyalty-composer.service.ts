@@ -2,12 +2,12 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { LoyaltyService, type DraftReward, type LoyaltyDraft } from './loyalty.service';
 import { buildLoyaltyComposerSystemPrompt } from 'src/agent/prompts/loyalty.prompt';
-import { COMPOSER_MODEL } from 'src/agent/composer-model';
+import { COMPOSER_MODEL, COMPOSER_REASONING } from 'src/agent/composer-model';
 import { LoyaltyEarnMode } from 'src/generated/prisma/client';
 
 // ---------------------------------------------------------------------------
 // validateParsedLoyaltyDraft — pure hard validation after parseLLMResponse.
-// kimi-k2 can't emit json_object, so the parsed object is untrusted: earn mode
+// The model's JSON is only asked for in the prompt, so it is untrusted: earn mode
 // must be a known enum, earn values sane, and every reward must reference a
 // real menu item with a positive point cost. Pure: never mutates its input.
 // Exported for unit-testing without the full NestJS module.
@@ -24,7 +24,7 @@ export interface LoyaltyDraftValidationError {
 
 /**
  * Hard validation for the parsed loyalty draft (same untrusted-parse posture as
- * the coupon composer — kimi-k2 can't emit json_object). Pure: never mutates
+ * the coupon composer). Pure: never mutates
  * its input. Earn mode must be a known enum, earn values sane, and every reward
  * must reference a real menu item with a positive point cost.
  */
@@ -215,9 +215,9 @@ export class LoyaltyComposerService {
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        // kimi-k2's OpenRouter providers don't support json_object response_format;
-        // rely on the system prompt's JSON-only instruction and recover wrapped output.
-        temperature: 0.2,
+        // No response_format: rely on the system prompt's JSON-only instruction
+        // and recover wrapped output.
+        reasoning: COMPOSER_REASONING,
         max_tokens: 1024,
       }),
       signal,

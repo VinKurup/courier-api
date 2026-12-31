@@ -1,12 +1,12 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { buildReservationSettingsComposerSystemPrompt } from 'src/agent/prompts/reservation.prompt';
+import { COMPOSER_MODEL, COMPOSER_REASONING } from 'src/agent/composer-model';
 
 /**
  * Same model / budget knobs as CouponComposerService. Schema translation
  * doesn't need a frontier model.
  */
-const COMPOSER_MODEL = 'moonshotai/kimi-k2';
 const COMPOSER_TIMEOUT_MS = 30_000;
 
 const ALLOWED_WINDOWS = new Set([15, 20, 30, 45, 60]);
@@ -128,7 +128,7 @@ export class ReservationComposerService {
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        temperature: 0.2,
+        reasoning: COMPOSER_REASONING,
         max_tokens: 1024,
       }),
       signal,
