@@ -66,6 +66,7 @@ describe('ShopperService.getRedeemableRewardsForOrg', () => {
       loyaltyProgram: { findUnique: vi.fn() },
       customer: { findFirst: vi.fn() },
       loyaltyReward: { findMany: vi.fn() },
+      posStock: { findFirst: vi.fn().mockResolvedValue(null) },
     };
   }
   async function buildRewards(prisma: ReturnType<typeof makeRewardsPrisma>) {

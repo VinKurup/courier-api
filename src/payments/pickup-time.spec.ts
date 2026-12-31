@@ -24,6 +24,11 @@ describe('validatePickupTime', () => {
     expect(() => validatePickupTime(plus(10), NOW, OPEN)).toThrow(BadRequestException);
   });
 
+  it("uses the POS's shortest time to pickup when it has set one", () => {
+    expect(() => validatePickupTime(plus(30), NOW, { ...OPEN, minPickupMinutes: 45 })).toThrow(/45 minutes/);
+    expect(validatePickupTime(plus(5), NOW, { ...OPEN, minPickupMinutes: 0 })).not.toBeNull();
+  });
+
   it('accepts closing time, rejects after close', () => {
     expect(validatePickupTime(OPEN.closesAt, NOW, OPEN)).not.toBeNull();
     expect(() => validatePickupTime(plus(5 * 60 + 1), NOW, OPEN)).toThrow(/before we close/);

@@ -32,7 +32,7 @@ function matchRows<T extends { name: string; externalId: string | null; archived
 /**
  * Makes the restaurant's online menu equal to the POS's menu. What the POS left
  * out is hidden, not deleted, so it can come back with its photo and description.
- * Never touches photos, descriptions or what is out of stock.
+ * Never touches photos and descriptions, or what the POS says is out of stock.
  *
  * Dish and option group ids are unique per organization, so only one restaurant
  * of an organization can have a POS.
@@ -94,6 +94,7 @@ export async function applyPosMenu(
         name: option.name,
         priceInCents: option.price,
         isDefault: option.preselected,
+        isAvailable: true,
         sortOrder,
         archivedAt: null,
       };
@@ -123,6 +124,8 @@ export async function applyPosMenu(
       priceInCents: dish.price,
       compareAtPriceInCents: null,
       taxRatePercent: percentById.get(dish.taxRateId)!,
+      // What is out of stock is kept apart, in PosStock.
+      status: MenuItemStatus.ACTIVE,
       archivedAt: null,
     };
     const row = dishMatches.get(dish.id);
@@ -130,11 +133,7 @@ export async function applyPosMenu(
       newDishes.push({ ...data, organizationId });
       continue;
     }
-    // Keep OUT_OF_STOCK as it is; only undo an old archive.
-    const status = row.status === MenuItemStatus.ARCHIVED ? MenuItemStatus.ACTIVE : row.status;
-    if (differs(row, { ...data, status })) {
-      await tx.menuItem.update({ where: { id: row.id }, data: { ...data, status } });
-    }
+    if (differs(row, data)) await tx.menuItem.update({ where: { id: row.id }, data });
     dishIds.set(dish.id, row.id);
   }
   const created = await tx.menuItem.createManyAndReturn({ data: newDishes, select: { id: true, externalId: true } });

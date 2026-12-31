@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { getOutOfStock } from 'src/pos/out-of-stock';
 import { SHOPPER_CLERK_CLIENT, ShopperClerkClient } from './shopper-clerk.provider';
 
 export interface ShopperProfile {
@@ -168,7 +169,7 @@ export class ShopperService {
 
   /**
    * Active, redeemable rewards for the checkout UI, scoped to the bridge
-   * session's org. Filters to active rewards whose menu item is still ACTIVE,
+   * session's org. Filters to active rewards whose menu item is on the menu and in stock,
    * and flags affordability against the shopper's balance (0 if no row yet).
    */
   async getRedeemableRewardsForOrg(accountId: string, organizationId: string) {
@@ -184,8 +185,17 @@ export class ShopperService {
     });
     const loyaltyPoints = customer?.loyaltyPoints ?? 0;
 
+    const { dishIds } = await getOutOfStock(this.prisma, { organizationId });
     const rewards = await this.prisma.loyaltyReward.findMany({
-      where: { programId: program.id, isActive: true, menuItem: { status: 'ACTIVE' } },
+      where: {
+        programId: program.id,
+        isActive: true,
+        menuItem: {
+          status: 'ACTIVE',
+          archivedAt: null,
+          OR: [{ externalId: null }, { externalId: { notIn: dishIds } }],
+        },
+      },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
       select: { id: true, name: true, pointCost: true, menuItemId: true },
     });

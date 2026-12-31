@@ -3,6 +3,7 @@ import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { Public } from 'src/auth/public.decorator';
 import { PosReceivedDto, PosStatusDto } from './dto/pos-order.dto';
+import { PosOrderingDto, PosStockDto } from './dto/pos-stock.dto';
 import { PosExceptionFilter } from './pos-exception.filter';
 import { PosGuard } from './pos.guard';
 import { PosMenuService } from './pos-menu.service';
@@ -44,5 +45,16 @@ export class PosController {
   @Put('menu')
   replaceMenu(@Req() req: Request, @Body() body: unknown) {
     return this.menu.replaceMenu(req.posRestaurantId!, body);
+  }
+
+  /** Everything that is out of stock now. What isn't listed is in stock. */
+  @Put('stock')
+  replaceStock(@Req() req: Request, @Body() dto: PosStockDto) {
+    return this.menu.replaceStock(req.posRestaurantId!, dto);
+  }
+
+  @Put('ordering')
+  setOrdering(@Req() req: Request, @Body() dto: PosOrderingDto) {
+    return this.menu.setOrdering(req.posRestaurantId!, dto);
   }
 }

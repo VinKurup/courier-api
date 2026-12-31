@@ -28,8 +28,10 @@ export interface IsOpenResult {
   closesAt?: string;
   /** Human-readable reason when an exception is in effect. */
   reason?: string;
-  /** Within opening hours, but not taking orders because the POS is offline. */
+  /** Within opening hours, but the POS paused online orders or is offline. */
   paused?: boolean;
+  /** Shortest time to pickup, if the POS has set one. */
+  minPickupMinutes?: number;
 }
 
 /** Online ordering pauses when a connected POS hasn't asked for orders for this long. */
@@ -100,7 +102,13 @@ export class RestaurantAvailabilityService {
   async isOpenAt(restaurantId: string, instant: Date = new Date()): Promise<IsOpenResult> {
     const restaurant = await this.prisma.restaurant.findUnique({
       where: { id: restaurantId },
-      select: { timezone: true, posEnabled: true, posLastSeenAt: true },
+      select: {
+        timezone: true,
+        posEnabled: true,
+        posLastSeenAt: true,
+        posAccepting: true,
+        posMinPickupMinutes: true,
+      },
     });
     if (!restaurant) throw new NotFoundException('Restaurant not found');
 
@@ -110,12 +118,14 @@ export class RestaurantAvailabilityService {
 
     if (today && instant >= today.openUtc && instant < today.closeUtc) {
       const posLastSeen = restaurant.posLastSeenAt?.getTime() ?? 0;
-      if (restaurant.posEnabled && instant.getTime() - posLastSeen > POS_OFFLINE_AFTER_MS) {
+      const posOffline = instant.getTime() - posLastSeen > POS_OFFLINE_AFTER_MS;
+      if (restaurant.posEnabled && (posOffline || !restaurant.posAccepting)) {
         return { isOpen: false, paused: true, reason: 'Online ordering is paused' };
       }
       return {
         isOpen: true,
         closesAt: today.closeUtc.toISOString(),
+        minPickupMinutes: restaurant.posEnabled ? (restaurant.posMinPickupMinutes ?? undefined) : undefined,
         reason: today.exceptionReason ?? undefined,
       };
     }

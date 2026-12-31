@@ -21,10 +21,17 @@ const menuItem = {
 
 const restaurant = { id: 'r1', province: 'AB', collectsTax: true, posEnabled: true };
 
-function price(item: object, found: unknown[] = [menuItem]) {
+function price(item: object, found: unknown[] = [menuItem], stock?: object) {
   const findMany = vi.fn().mockResolvedValue(found);
   const dto = { menuItemId: 'm1', name: 'Pho', quantity: 2, unitPriceInCents: 1, ...item };
-  return { run: priceOrderItems({ menuItem: { findMany } } as never, restaurant, [dto]), findMany };
+  return {
+    run: priceOrderItems(
+      { menuItem: { findMany }, posStock: { findFirst: vi.fn().mockResolvedValue(stock && { stock }) } } as never,
+      restaurant,
+      [dto],
+    ),
+    findMany,
+  };
 }
 const large = { modifierId: 'lg', name: 'Large', priceInCents: 1 };
 
@@ -56,6 +63,21 @@ describe('priceOrderItems', () => {
       archivedAt: null,
       categories: { some: { category: { restaurantId: 'r1', isActive: true, isOrderable: true } } },
     });
+  });
+
+  it('rejects dishes and options the POS says are out, until they are back', async () => {
+    const dish = {
+      ...menuItem,
+      externalId: 'xp-1',
+      modifierGroups: [
+        { group: { ...menuItem.modifierGroups[0].group, modifiers: [{ ...large, id: 'lg', externalId: 'xp-lg' }] } },
+      ],
+    };
+    const order = (stock: object) =>
+      price({ modifiers: [large] }, [structuredClone(dish)], { dishes: [], options: [], ...stock }).run;
+    await expect(order({ dishes: [{ id: 'xp-1', until: null }] })).rejects.toThrow('Pho is no longer available');
+    await expect(order({ options: [{ id: 'xp-lg', until: null }] })).rejects.toThrow('Large is no longer available');
+    await expect(order({ dishes: [{ id: 'xp-1', until: '2020-01-01T00:00:00Z' }] })).resolves.toHaveLength(1);
   });
 
   it('rejects items without a menu id', async () => {

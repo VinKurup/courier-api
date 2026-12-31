@@ -20,6 +20,7 @@ function makeTx() {
     menuItem: {
       findMany: vi.fn().mockResolvedValue([{ id: 'm1', name: 'Pho', priceInCents: 1500, modifierGroups: [] }]),
     },
+    posStock: { findFirst: vi.fn().mockResolvedValue(null) },
     customer: {
       findUnique: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: 'c1', accountId: 'acct_1' }),

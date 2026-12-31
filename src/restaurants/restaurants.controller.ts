@@ -69,7 +69,12 @@ export class RestaurantsController {
   async isOpenPublic(@Param('id') id: string) {
     const restaurant = await this.restaurantsService.findByIdPublic(id);
     if (!restaurant) throw new NotFoundException();
-    return this.availabilityService.isOpenAt(id);
+    const [open, outOfStock] = await Promise.all([
+      this.availabilityService.isOpenAt(id),
+      this.restaurantsService.getOutOfStock(id),
+    ]);
+    // Here and not in the menu, because the menu is cached and this is polled.
+    return { ...open, outOfStock };
   }
 
   /**

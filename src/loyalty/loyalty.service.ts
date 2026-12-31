@@ -3,6 +3,7 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { getOutOfStock } from 'src/pos/out-of-stock';
 import { StorefrontCacheService } from 'src/storefronts/storefront-cache.service';
 import {
   LoyaltyEarnMode,
@@ -286,6 +287,12 @@ export class LoyaltyService {
     }
     if (!reward.menuItem || reward.menuItem.status !== MenuItemStatus.ACTIVE || reward.menuItem.archivedAt) {
       throw new BadRequestException('This reward is currently unavailable.');
+    }
+    if (reward.menuItem.externalId) {
+      const { dishIds } = await getOutOfStock(tx, { organizationId: params.organizationId });
+      if (dishIds.includes(reward.menuItem.externalId)) {
+        throw new BadRequestException('This reward is currently unavailable.');
+      }
     }
 
     const customer = await tx.customer.findUnique({
