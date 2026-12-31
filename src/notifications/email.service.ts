@@ -618,6 +618,17 @@ export class EmailService {
       this.logger.debug(`skip email: customer ${order.customer.id} opted out`);
       return null;
     }
+    // The typed address can belong to another customer, whose opt-out counts too.
+    if (toEmail !== order.customer.email) {
+      const addressOwner = await this.prisma.customer.findUnique({
+        where: { organizationId_email: { organizationId: order.restaurant.organizationId, email: toEmail } },
+        select: { id: true, emailOptOut: true },
+      });
+      if (addressOwner?.emailOptOut) {
+        this.logger.debug(`skip email: customer ${addressOwner.id} opted out`);
+        return null;
+      }
+    }
 
     const firstName = (order.customer.firstName || order.customerName.split(/\s+/)[0] || 'there').trim();
 
