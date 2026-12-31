@@ -31,7 +31,7 @@ const HELP = `
 const MENU = {
   taxRates: [
     { id: 'tax-gst', name: 'GST', percent: 5 },
-    { id: 'tax-beer', name: 'Beer', percent: 15 },
+    { id: 'tax-pst', name: 'PST', percent: 7 },
   ],
   groups: [
     { id: 'starters', name: 'Starters' },
@@ -58,17 +58,24 @@ const MENU = {
     },
   ],
   dishes: [
-    { id: 'rolls', name: 'Spring rolls', groupId: 'starters', price: 650, taxRateId: 'tax-gst', optionGroupIds: [] },
-    { id: 'pho', name: 'Pho', groupId: 'soups', price: 1200, taxRateId: 'tax-gst', optionGroupIds: ['size', 'extras'] },
+    { id: 'rolls', name: 'Spring rolls', groupId: 'starters', price: 650, taxRateIds: ['tax-gst'], optionGroupIds: [] },
+    {
+      id: 'pho',
+      name: 'Pho',
+      groupId: 'soups',
+      price: 1200,
+      taxRateIds: ['tax-gst'],
+      optionGroupIds: ['size', 'extras'],
+    },
     {
       id: 'pho-half',
       name: 'Pho (half order)',
       groupId: 'soups',
       price: 700,
-      taxRateId: 'tax-gst',
+      taxRateIds: ['tax-gst'],
       optionGroupIds: [],
     },
-    { id: 'beer', name: 'Beer', groupId: 'drinks', price: 800, taxRateId: 'tax-beer', optionGroupIds: [] },
+    { id: 'beer', name: 'Beer', groupId: 'drinks', price: 800, taxRateIds: ['tax-gst', 'tax-pst'], optionGroupIds: [] },
   ],
 };
 const dishIds = MENU.dishes.map((d) => d.id);
@@ -132,7 +139,7 @@ function printOrder(order) {
   }
   if (order.note) console.log(`  Note: ${order.note}`);
   for (const d of order.discounts) console.log(`  ${d.name ?? 'Discount'} ${d.code ?? ''}  -${money(d.amount)}`);
-  for (const t of order.taxes) console.log(`  Tax ${t.percent}% on ${money(t.taxable)}  ${money(t.amount)}`);
+  for (const t of order.taxes) console.log(`  ${t.name} ${t.percent}% on ${money(t.taxable)}  ${money(t.amount)}`);
   console.log(`  Total ${money(order.total)}. Answer before ${time(order.acceptBy)}: accept ${order.code}`);
 
   const sum = (rows, key) => rows.reduce((total, row) => total + row[key], 0);

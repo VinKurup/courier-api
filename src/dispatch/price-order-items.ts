@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { MenuItemStatus, Prisma } from 'src/generated/prisma/client';
 import { getOutOfStock } from 'src/pos/out-of-stock';
-import { taxRateForDish } from 'src/tax/order-tax';
+import { type DishTax, taxesForDish } from 'src/tax/order-tax';
 import type { OrderItemDto } from './dto/create-order.dto';
 
 export interface PricedOrderItem {
@@ -10,7 +10,7 @@ export interface PricedOrderItem {
   quantity: number;
   unitPriceInCents: number;
   totalInCents: number;
-  taxRatePercent: number;
+  taxes: DishTax[];
   notes?: string;
   modifiers: { modifierId: string; name: string; priceInCents: number; quantity: number }[];
 }
@@ -91,7 +91,7 @@ export async function priceOrderItems(
       name: menuItem.name,
       quantity: item.quantity,
       totalInCents: lineUnitPriceInCents(line) * item.quantity,
-      taxRatePercent: taxRateForDish(restaurant, menuItem),
+      taxes: taxesForDish(restaurant, menuItem),
       notes: item.notes,
     };
   });

@@ -31,7 +31,7 @@ import { RealtimeService } from 'src/realtime/realtime.service';
 import { OrderEventsService } from 'src/order-events/order-events.service';
 import { PaymentsService } from 'src/payments/payments.service';
 import { todayStartInTimezone } from 'src/tax/canadian-tax';
-import { computeOrderTaxes, taxRateForDish } from 'src/tax/order-tax';
+import { computeOrderTaxes, type DishTax, taxesForDish } from 'src/tax/order-tax';
 import { Prisma } from 'src/generated/prisma/client';
 
 /**
@@ -317,7 +317,7 @@ export class DispatchService {
           quantity: number;
           unitPriceInCents: number;
           totalInCents: number;
-          taxRatePercent: number;
+          taxes: DishTax[];
           modifiers: { create: [] };
         } | null = null;
         if (dto.loyaltyRewardId) {
@@ -338,7 +338,7 @@ export class DispatchService {
             quantity: 1,
             unitPriceInCents: 0,
             totalInCents: 0,
-            taxRatePercent: taxRateForDish(restaurant, quote.menuItem),
+            taxes: taxesForDish(restaurant, quote.menuItem),
             modifiers: { create: [] },
           };
         }

@@ -7,7 +7,7 @@ const line = (over: object) => ({
   quantity: 2,
   unitPriceInCents: 1200,
   totalInCents: 2600,
-  taxRatePercent: null,
+  taxes: null,
   discountInCents: 0,
   notes: null,
   menuItem: { externalId: 'xp-dish-17', priceInCents: 1200 },
@@ -56,18 +56,20 @@ describe('toPosOrder', () => {
     expect(o).toMatchObject({
       subtotal: 3250,
       discountTotal: 1150,
-      taxes: [{ percent: 5, taxable: 2100, amount: 105 }],
+      taxes: [{ taxRateId: null, name: 'Tax', percent: 5, taxable: 2100, amount: 105 }],
       total: 2205,
     });
   });
 
-  it('lists each tax rate, with the order discount shared between them', () => {
-    const beer = { id: 'l3', menuItemId: 'm3', totalInCents: 1300, taxRatePercent: 15 };
-    const o = order({ items: [line({ taxRatePercent: 5 }), line(beer)], loyaltyReward: null, discountInCents: 300 });
-    expect(o.lines.map((l) => l.taxPercent)).toEqual([5, 15]);
+  it('lists each tax, with the order discount shared between the dishes', () => {
+    const gst = { id: 'gst', name: 'GST', percent: 5 };
+    const pst = { id: 'pst', name: 'PST', percent: 7 };
+    const beer = { id: 'l3', menuItemId: 'm3', totalInCents: 1300, taxes: [gst, pst] };
+    const o = order({ items: [line({ taxes: [gst] }), line(beer)], loyaltyReward: null, discountInCents: 300 });
+    expect(o.lines.map((l) => l.taxRateIds)).toEqual([['gst'], ['gst', 'pst']]);
     expect(o.taxes).toEqual([
-      { percent: 5, taxable: 2400, amount: 120 },
-      { percent: 15, taxable: 1200, amount: 180 },
+      { taxRateId: 'gst', name: 'GST', percent: 5, taxable: 3600, amount: 180 },
+      { taxRateId: 'pst', name: 'PST', percent: 7, taxable: 1200, amount: 84 },
     ]);
   });
 

@@ -324,8 +324,9 @@ model MenuItem {
   compareAtPriceInCents Int?
   imageUrl              String?
   status                MenuItemStatus @default(ACTIVE)
-  // Only charged on dishes from a POS menu (see tax/order-tax.ts).
   taxRatePercent        Float          @default(0) // 5.0 = 5% GST
+  // The taxes of a dish from a POS menu: [{ id, name, percent }] (see tax/order-tax.ts).
+  taxes                 Json           @default("[]")
   calories              Int?
   prepTimeMin           Int?
   tags                  String[]       @default([])
@@ -564,8 +565,10 @@ model OrderItem {
   totalInCents     Int
   // Part of the order's coupon discount that belongs to this line. 0 when it's on the whole order.
   discountInCents  Int       @default(0)
-  // The rate this line was taxed at. Null on orders from before it was stored.
+  // Replaced by taxes. Can be dropped once no running version writes it.
   taxRatePercent   Float?
+  // The taxes this line was charged: [{ id, name, percent }]. Null on older orders.
+  taxes            Json?
   notes            String?
   createdAt        DateTime  @default(now()) @db.Timestamptz
 
