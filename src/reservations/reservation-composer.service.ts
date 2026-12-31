@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { buildReservationSettingsComposerSystemPrompt } from 'src/agent/prompts/reservation.prompt';
-import { COMPOSER_MODEL, COMPOSER_REASONING } from 'src/agent/composer-model';
+import { COMPOSER_REQUEST } from 'src/agent/composer-model';
 
 /**
  * Same model / budget knobs as CouponComposerService. Schema translation
@@ -123,12 +123,11 @@ export class ReservationComposerService {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: COMPOSER_MODEL,
+        ...COMPOSER_REQUEST,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        reasoning: COMPOSER_REASONING,
         max_tokens: 1024,
       }),
       signal,

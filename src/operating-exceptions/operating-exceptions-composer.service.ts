@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { RestaurantsService } from 'src/restaurants/restaurants.service';
 import { buildOperatingExceptionComposerSystemPrompt } from 'src/agent/prompts/operating-exception.prompt';
-import { COMPOSER_MODEL, COMPOSER_REASONING } from 'src/agent/composer-model';
+import { COMPOSER_REQUEST } from 'src/agent/composer-model';
 
 const COMPOSER_TIMEOUT_MS = 30_000;
 const DRAFT_TTL_MS = 10 * 60 * 1000;
@@ -246,12 +246,11 @@ export class OperatingExceptionsComposerService {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: COMPOSER_MODEL,
+        ...COMPOSER_REQUEST,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        reasoning: COMPOSER_REASONING,
         max_tokens: 512,
       }),
       signal,

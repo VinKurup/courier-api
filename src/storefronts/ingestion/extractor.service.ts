@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { CAPABLE_REQUEST } from 'src/agent/composer-model';
 import type { CrawledPage } from './crawler.service';
 
 /**
@@ -60,7 +61,9 @@ export interface ExtractedSite {
   sourceUrls: string[];
 }
 
-const EXTRACTION_MODEL = process.env.INGESTION_MODEL ?? 'anthropic/claude-sonnet-4.6';
+const EXTRACTION_MODELS = process.env.INGESTION_MODEL
+  ? [process.env.INGESTION_MODEL, ...CAPABLE_REQUEST.models]
+  : CAPABLE_REQUEST.models;
 
 // Total content budget across ALL pages in the user message (chars, not tokens).
 // ~150k chars ≈ 40k tokens. Menu extraction is intentionally out of scope here
@@ -210,7 +213,8 @@ export class ExtractorService {
         authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: EXTRACTION_MODEL,
+        ...CAPABLE_REQUEST,
+        models: EXTRACTION_MODELS,
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
           { role: 'user', content: userMessage },

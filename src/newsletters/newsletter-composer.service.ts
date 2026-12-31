@@ -3,7 +3,7 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { NEWSLETTER_MODEL } from 'src/agent/composer-model';
+import { NEWSLETTER_REQUEST } from 'src/agent/composer-model';
 import { buildNewsletterComposerSystemPrompt } from 'src/agent/prompts/newsletter.prompt';
 
 const COMPOSER_TIMEOUT_MS = 30_000;
@@ -188,7 +188,7 @@ export class NewsletterComposerService {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: NEWSLETTER_MODEL,
+        ...NEWSLETTER_REQUEST,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },

@@ -1,10 +1,12 @@
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { Test } from '@nestjs/testing';
 import { NotFoundException } from '@nestjs/common';
 import { AgentService } from './agent.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { McpService } from '../mcp/mcp.service.js';
 import type { AgentEvent } from './agent.service.js';
-import { modelForAgentType, AGENT_MODEL, COMPOSER_MODEL } from './composer-model';
+import { modelRequestForAgentType, withBackup } from './composer-model';
 
 // ============ Helpers ============
 
@@ -245,12 +247,52 @@ describe('AgentService', () => {
   });
 });
 
-describe('modelForAgentType', () => {
-  it('uses the agent model for menu and storefront', () => {
-    expect(modelForAgentType('menu')).toBe(AGENT_MODEL);
-    expect(modelForAgentType('storefront')).toBe(AGENT_MODEL);
+describe('model settings', () => {
+  it('uses Sonnet for menu and storefront, and the cheap model for promo', () => {
+    expect(modelRequestForAgentType('menu').models[0]).toBe('anthropic/claude-sonnet-4.6');
+    expect(modelRequestForAgentType('storefront').models[0]).toBe('anthropic/claude-sonnet-4.6');
+    expect(modelRequestForAgentType('promo').models[0]).toBe('openai/gpt-6-luna');
   });
-  it('uses the composer model for promo', () => {
-    expect(modelForAgentType('promo')).toBe(COMPOSER_MODEL);
+
+  it('caps the price at twice the dearer of the two models', () => {
+    expect(withBackup('anthropic/claude-haiku-4.5', 'openai/gpt-6.2-sol')).toEqual({
+      models: ['anthropic/claude-haiku-4.5', 'openai/gpt-6.2-sol'],
+      provider: { max_price: { prompt: 4, completion: 20 } },
+    });
+  });
+});
+
+describe('chat requests to OpenRouter', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it('marks the prompt for caching and saves the model that answered', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'test');
+    const chunk = {
+      model: 'openai/gpt-6.2-sol',
+      choices: [{ delta: { content: 'Hi' } }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`));
+    vi.stubGlobal('fetch', fetchMock);
+    const prisma = createMockPrisma();
+    const mcpService = {
+      createServer: () => {
+        const server = new Server({ name: 'test', version: '1' }, { capabilities: { tools: {} } });
+        server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [] }));
+        return server;
+      },
+    };
+    const service = new AgentService(prisma as any, mcpService as any);
+
+    await collectEvents(service.chat('Hello', '', fakeOrg, [], { agentType: 'menu', sessionId: 's1' }));
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body).toMatchObject({ ...modelRequestForAgentType('menu'), cache_control: { type: 'ephemeral' } });
+    expect(body.messages[0].content[0].cache_control).toEqual({ type: 'ephemeral' });
+    expect(body.messages.at(-1)).toEqual({ role: 'user', content: 'Hello' });
+    expect(prisma.chatMessage.create.mock.calls[0][0].data.model).toBe('openai/gpt-6.2-sol');
   });
 });

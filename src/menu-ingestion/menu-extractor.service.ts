@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { CAPABLE_REQUEST } from 'src/agent/composer-model';
 import type { CrawledPage } from 'src/storefronts/ingestion/crawler.service';
 
 export interface ExtractedMenu {
@@ -17,7 +18,9 @@ export type MenuExtractionInput =
   | { kind: 'pdf'; dataUrl: string }
   | { kind: 'image'; dataUrl: string };
 
-const MENU_MODEL = process.env.MENU_INGESTION_MODEL ?? 'anthropic/claude-sonnet-4.6';
+const MENU_MODELS = process.env.MENU_INGESTION_MODEL
+  ? [process.env.MENU_INGESTION_MODEL, ...CAPABLE_REQUEST.models]
+  : CAPABLE_REQUEST.models;
 
 const SYSTEM_PROMPT = `You extract a restaurant menu into structured JSON.
 
@@ -72,7 +75,8 @@ export class MenuExtractorService {
         authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: MENU_MODEL,
+        ...CAPABLE_REQUEST,
+        models: MENU_MODELS,
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
           { role: 'user', content: userContent },
