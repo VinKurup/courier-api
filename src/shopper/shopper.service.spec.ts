@@ -107,3 +107,26 @@ describe('ShopperService.getRedeemableRewardsForOrg', () => {
     ]);
   });
 });
+
+describe('ShopperService — which email can link a customer row', () => {
+  function build(status: string) {
+    const prisma = {
+      customer: { findFirst: vi.fn().mockResolvedValue(null), findUnique: vi.fn(), update: vi.fn(), create: vi.fn() },
+    };
+    const primaryEmailAddress = { emailAddress: 'jo@example.com', verification: { status } };
+    const clerk = { users: { getUser: vi.fn().mockResolvedValue({ id: 'acct_1', primaryEmailAddress }) } };
+    return { prisma, service: new ShopperService(prisma as never, clerk as never) };
+  }
+
+  it('returns the email once Clerk has verified it', async () => {
+    await expect(build('verified').service.getVerifiedEmail('acct_1')).resolves.toBe('jo@example.com');
+  });
+
+  it('refuses an unverified email, and marketing opt-in links nothing with it', async () => {
+    const { prisma, service } = build('unverified');
+    await expect(service.getVerifiedEmail('acct_1')).resolves.toBeNull();
+    await expect(service.setMarketingOptIn('acct_1', 'org_1', 'profile')).rejects.toThrow('no verified email');
+    expect(prisma.customer.update).not.toHaveBeenCalled();
+    expect(prisma.customer.create).not.toHaveBeenCalled();
+  });
+});

@@ -25,6 +25,7 @@ import { DISPATCH_QUEUE } from 'src/queues/queues.module';
 import { DoorDashService } from 'src/doordash/doordash.service';
 import { UberDirectService } from 'src/uber-direct/uber-direct.service';
 import { EmailService } from 'src/notifications/email.service';
+import { ShopperService } from 'src/shopper/shopper.service';
 import { LoyaltyService } from 'src/loyalty/loyalty.service';
 import { CouponRedemptionService } from 'src/coupons/coupon-redemption.service';
 import { RealtimeService } from 'src/realtime/realtime.service';
@@ -82,6 +83,7 @@ export class DispatchService {
     private couponRedemption: CouponRedemptionService,
     private realtime: RealtimeService,
     private events: OrderEventsService,
+    private shopper: ShopperService,
     @Inject(forwardRef(() => PaymentsService))
     private payments: PaymentsService,
     @InjectQueue(DISPATCH_QUEUE) private dispatchQueue: Queue,
@@ -174,13 +176,33 @@ export class DispatchService {
   }
 
   /**
+   * The shopper's Clerk-verified email, or null if they already have a customer
+   * row here. If Clerk is down it's also null, and the order goes in as a guest's.
+   */
+  private async verifiedEmailForNewLink(accountId: string, restaurantId: string): Promise<string | null> {
+    const linked = await this.prisma.customer.findFirst({
+      where: { accountId, organization: { restaurants: { some: { id: restaurantId } } } },
+      select: { id: true },
+    });
+    if (linked) return null;
+    try {
+      return await this.shopper.getVerifiedEmail(accountId);
+    } catch (err) {
+      this.logger.warn(`No verified email for shopper ${accountId}, order placed as guest: ${(err as Error).message}`);
+      return null;
+    }
+  }
+
+  /**
    * Create a new order with relational items. Dispatch is triggered separately
    * by `dispatchOrder` after payment confirmation.
    *
-   * Upserts a `Customer` row keyed by email first (the durable identifier),
-   * falling back to phone for legacy guests who only ever provided a phone
-   * number. For a signed-in shopper, `accountId` is set; if a guest row
-   * already exists for that email/phone, it's adopted onto the shopper.
+   * Whose `Customer` row the order goes on: a typed email or phone never proves
+   * who someone is, so only the session decides it.
+   *  - Signed in: the row with their accountId, else an unclaimed row with their
+   *    Clerk-verified email (which is then linked), else a new row.
+   *  - Guest: the row with the typed email, else phone. The order is attached,
+   *    but it can't spend points, use member promos or link an account.
    */
   async createOrder(dto: CreateOrderDto, opts?: { accountId?: string }): Promise<Order> {
     // Idempotency: a retried/double-submitted checkout carries the same
@@ -194,6 +216,9 @@ export class DispatchService {
       });
       if (existingOrder) return existingOrder;
     }
+    const accountId = opts?.accountId;
+    // Before the transaction, so a slow Clerk doesn't hold it open.
+    const verifiedEmail = accountId ? await this.verifiedEmailForNewLink(accountId, dto.restaurantId) : null;
     try {
       return await this.prisma.$transaction(async (tx) => {
         const restaurant = await tx.restaurant.findUniqueOrThrow({
@@ -211,25 +236,6 @@ export class DispatchService {
         const [firstName, ...rest] = dto.customerName.trim().split(/\s+/);
         const lastName = rest.join(' ') || null;
 
-        let existing = await tx.customer.findUnique({
-          where: {
-            organizationId_email: {
-              organizationId: restaurant.organizationId,
-              email: dto.customerEmail,
-            },
-          },
-        });
-        if (!existing && dto.customerPhone) {
-          existing = await tx.customer.findUnique({
-            where: {
-              organizationId_phone: {
-                organizationId: restaurant.organizationId,
-                phone: dto.customerPhone,
-              },
-            },
-          });
-        }
-
         // Checkout marketing checkbox only takes effect on True. Unchecked is
         // not a revocation — that goes through the unsubscribe link / webhook.
         const consentUpdate =
@@ -237,34 +243,32 @@ export class DispatchService {
             ? { marketingOptIn: true, marketingOptInAt: new Date(), marketingOptInSource: 'checkout' }
             : null;
 
+        const { organizationId } = restaurant;
+        const findByEmail = (email: string) =>
+          tx.customer.findUnique({ where: { organizationId_email: { organizationId, email } } });
+        const phoneOwner = dto.customerPhone
+          ? await tx.customer.findUnique({
+              where: { organizationId_phone: { organizationId, phone: dto.customerPhone } },
+            })
+          : null;
+
+        const own = accountId
+          ? await tx.customer.findFirst({ where: { organizationId, accountId }, orderBy: { createdAt: 'asc' } })
+          : null;
+        const verifiedOwner = !own && verifiedEmail ? await findByEmail(verifiedEmail) : null;
+        const isShopper = !!own || !!verifiedEmail;
+        const existing = isShopper
+          ? (own ?? (verifiedOwner?.accountId ? null : verifiedOwner))
+          : ((await findByEmail(dto.customerEmail)) ?? phoneOwner);
+
         let customer;
         if (existing) {
-          const updates: {
-            accountId?: string;
-            email?: string;
-            phone?: string;
-            marketingOptIn?: boolean;
-            marketingOptInAt?: Date;
-            marketingOptInSource?: string;
-          } = {};
-          if (opts?.accountId && !existing.accountId) updates.accountId = opts.accountId;
-          // Opportunistic contact backfill, but never adopt an email/phone that
-          // already belongs to a DIFFERENT customer in this org — the
-          // (organizationId, email)/(organizationId, phone) uniques would throw
-          // P2002 and 500 the whole checkout. Keep what's on the row instead.
-          if (!existing.email && dto.customerEmail) {
-            const emailOwner = await tx.customer.findUnique({
-              where: { organizationId_email: { organizationId: restaurant.organizationId, email: dto.customerEmail } },
-              select: { id: true },
-            });
-            if (!emailOwner || emailOwner.id === existing.id) updates.email = dto.customerEmail;
-          }
-          if (dto.customerPhone && existing.phone !== dto.customerPhone) {
-            const phoneOwner = await tx.customer.findUnique({
-              where: { organizationId_phone: { organizationId: restaurant.organizationId, phone: dto.customerPhone } },
-              select: { id: true },
-            });
-            if (!phoneOwner || phoneOwner.id === existing.id) updates.phone = dto.customerPhone;
+          const updates: Prisma.CustomerUncheckedUpdateInput = {};
+          if (isShopper && !existing.accountId) updates.accountId = accountId;
+          // A guest can't change a member's phone. A phone that belongs to another
+          // customer stays there: it's unique, so taking it would fail the checkout.
+          if (dto.customerPhone && !phoneOwner && (isShopper || !existing.accountId)) {
+            updates.phone = dto.customerPhone;
           }
           // Only stamp opt-in if not already opted in — preserves the original
           // consent timestamp/source for audit.
@@ -275,12 +279,13 @@ export class DispatchService {
         } else {
           customer = await tx.customer.create({
             data: {
-              organizationId: restaurant.organizationId,
-              email: dto.customerEmail,
-              phone: dto.customerPhone ?? null,
+              organizationId,
+              // Another account can already have the shopper's email. The order keeps the typed one.
+              email: isShopper ? (verifiedOwner ? null : verifiedEmail) : dto.customerEmail,
+              phone: phoneOwner ? null : (dto.customerPhone ?? null),
               firstName,
               lastName,
-              accountId: opts?.accountId ?? null,
+              accountId: isShopper ? accountId : null,
               ...(consentUpdate ?? {}),
             },
           });
@@ -304,6 +309,7 @@ export class DispatchService {
               items,
               subtotalInCents,
               customerId: customer.id,
+              accountId,
             },
             tx,
           );
@@ -332,6 +338,7 @@ export class DispatchService {
             {
               organizationId: restaurant.organizationId,
               customerId: customer.id,
+              accountId,
               rewardId: dto.loyaltyRewardId,
               subtotalInCents,
             },

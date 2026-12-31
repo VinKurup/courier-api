@@ -95,3 +95,13 @@ describe('ReservationsService guest self-serve', () => {
     await expect(svc.guestCancel('r1')).rejects.toThrow(/already started/);
   });
 });
+
+describe('customer row for a booking', () => {
+  it("does not put a typed email on another customer's phone-only row", async () => {
+    const { svc } = setup();
+    const customer = { findUnique: vi.fn().mockResolvedValue({ id: 'c1', email: null }), update: vi.fn() };
+    const input = { name: 'Jo', phone: '5551234567', email: 'me@example.com' };
+    await expect((svc as any).upsertCustomer({ customer }, 'org_1', input)).resolves.toBe('c1');
+    expect(customer.update).not.toHaveBeenCalled();
+  });
+});

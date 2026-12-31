@@ -13,6 +13,7 @@ import { LoyaltyModule } from 'src/loyalty/loyalty.module';
 import { CouponsModule } from 'src/coupons/coupons.module';
 import { RealtimeModule } from 'src/realtime/realtime.module';
 import { OrderEventsModule } from 'src/order-events/order-events.module';
+import { ShopperModule } from 'src/shopper/shopper.module';
 import { PaymentsModule } from 'src/payments/payments.module';
 
 @Module({
@@ -28,6 +29,7 @@ import { PaymentsModule } from 'src/payments/payments.module';
     CouponsModule,
     RealtimeModule,
     OrderEventsModule,
+    ShopperModule,
     forwardRef(() => PaymentsModule),
   ],
   controllers: [DispatchController],

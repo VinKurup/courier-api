@@ -48,7 +48,13 @@ describe('LoyaltyService.quoteRedemption', () => {
     service = await build(prisma);
   });
 
-  const params = { organizationId: 'org_1', customerId: 'c1', rewardId: 'rw_1', subtotalInCents: 1500 };
+  const params = {
+    organizationId: 'org_1',
+    customerId: 'c1',
+    accountId: 'acct_1',
+    rewardId: 'rw_1',
+    subtotalInCents: 1500,
+  };
 
   it('returns the reward, menu item, and point cost on the happy path', async () => {
     const quote = await service.quoteRedemption(params);
@@ -91,6 +97,10 @@ describe('LoyaltyService.quoteRedemption', () => {
   it('rejects a guest (no accountId)', async () => {
     prisma.customer.findUnique.mockResolvedValue({ accountId: null, loyaltyPoints: 500 });
     await expect(service.quoteRedemption(params)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it.each([undefined, 'acct_other'])("rejects spending a member's points when the session is %s", async (accountId) => {
+    await expect(service.quoteRedemption({ ...params, accountId })).rejects.toThrow('Sign in to redeem rewards.');
   });
 
   it('rejects when the customer cannot afford the reward', async () => {

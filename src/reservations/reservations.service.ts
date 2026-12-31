@@ -326,13 +326,9 @@ export class ReservationsService {
     const existing = await tx.customer.findUnique({
       where: { organizationId_phone: { organizationId, phone: input.phone } },
     });
-    if (existing) {
-      // Fill in email if the customer record didn't have one yet.
-      if (input.email && !existing.email) {
-        await tx.customer.update({ where: { id: existing.id }, data: { email: input.email } });
-      }
-      return existing.id;
-    }
+    // Never fill in a missing email from here: whoever verifies that email could then
+    // claim this customer, and a typed phone doesn't prove they are the same person.
+    if (existing) return existing.id;
     const created = await tx.customer.create({
       data: {
         organizationId,

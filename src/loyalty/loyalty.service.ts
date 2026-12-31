@@ -258,7 +258,14 @@ export class LoyaltyService {
    * inside the createOrder transaction.
    */
   async quoteRedemption(
-    params: { organizationId: string; customerId: string; rewardId: string; subtotalInCents: number },
+    params: {
+      organizationId: string;
+      customerId: string;
+      /** The signed-in shopper. Only they can spend the points on their row. */
+      accountId?: string;
+      rewardId: string;
+      subtotalInCents: number;
+    },
     tx: PrismaLike = this.prisma,
   ): Promise<RedemptionQuote> {
     if (params.subtotalInCents <= 0) {
@@ -299,7 +306,7 @@ export class LoyaltyService {
       where: { id: params.customerId },
       select: { accountId: true, loyaltyPoints: true },
     });
-    if (!customer?.accountId) {
+    if (!customer?.accountId || customer.accountId !== params.accountId) {
       throw new BadRequestException('Sign in to redeem rewards.');
     }
     if (customer.loyaltyPoints < reward.pointCost) {

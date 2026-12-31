@@ -9,6 +9,7 @@ import { OrderEventsService } from '../order-events/order-events.service.js';
 import { PaymentsService } from '../payments/payments.service.js';
 import { DoorDashService } from '../doordash/doordash.service.js';
 import { UberDirectService } from '../uber-direct/uber-direct.service.js';
+import { ShopperService } from '../shopper/shopper.service.js';
 import { DISPATCH_QUEUE } from '../queues/queues.module.js';
 import { getQueueToken } from '@nestjs/bullmq';
 
@@ -22,6 +23,7 @@ function makeTx() {
     },
     posStock: { findFirst: vi.fn().mockResolvedValue(null) },
     customer: {
+      findFirst: vi.fn().mockResolvedValue(null),
       findUnique: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: 'c1', accountId: 'acct_1' }),
       update: vi.fn(),
@@ -33,7 +35,8 @@ function makeTx() {
   };
 }
 
-async function build(deps: { prisma: any; loyalty: any; coupon: any }) {
+async function build(deps: { prisma: any; loyalty: any; coupon: any; shopper?: any }) {
+  deps.prisma.customer ??= { findFirst: vi.fn().mockResolvedValue(null) };
   const noop = () => ({});
   const moduleRef = await Test.createTestingModule({
     providers: [
@@ -47,6 +50,7 @@ async function build(deps: { prisma: any; loyalty: any; coupon: any }) {
       { provide: PaymentsService, useValue: noop() },
       { provide: DoorDashService, useValue: noop() },
       { provide: UberDirectService, useValue: noop() },
+      { provide: ShopperService, useValue: deps.shopper ?? { getVerifiedEmail: vi.fn().mockResolvedValue(null) } },
       { provide: getQueueToken(DISPATCH_QUEUE), useValue: { add: vi.fn() } },
     ],
   }).compile();
@@ -103,6 +107,122 @@ describe('DispatchService.createOrder — loyalty redemption', () => {
 
     expect(loyalty.quoteRedemption).not.toHaveBeenCalled();
     expect(tx.order.create.mock.calls[0][0].data.loyaltyRewardId).toBeNull();
+  });
+});
+
+describe('DispatchService.createOrder — whose customer row it is', () => {
+  type Row = { id: string; email: string | null; phone: string | null; accountId: string | null };
+
+  async function checkout(
+    rows: Row[],
+    opts: { accountId?: string; verifiedEmail?: string | null; clerkDown?: boolean; dto?: object } = {},
+  ) {
+    const tx = makeTx();
+    const findFirst = ({ where }: any) =>
+      Promise.resolve(rows.find((row) => row.accountId !== null && row.accountId === where.accountId) ?? null);
+    tx.customer.findFirst.mockImplementation(findFirst);
+    tx.customer.findUnique.mockImplementation(({ where }: any) => {
+      const { email, phone } = where.organizationId_email ?? where.organizationId_phone;
+      return Promise.resolve(rows.find((row) => (email ? row.email === email : row.phone === phone)) ?? null);
+    });
+    tx.customer.update.mockImplementation(({ where, data }: any) =>
+      Promise.resolve({ ...rows.find((row) => row.id === where.id), ...data }),
+    );
+    tx.customer.create.mockImplementation(({ data }: any) => Promise.resolve({ id: 'new', ...data }));
+    const loyalty = {
+      quoteRedemption: vi.fn().mockResolvedValue({ rewardId: 'rw', menuItemId: 'm', menuItem: {}, pointCost: 1 }),
+    };
+    const coupon = {
+      quote: vi.fn().mockResolvedValue({ coupon: { id: 'cp' }, discountInCents: 0, lineDiscountsInCents: [0] }),
+      recordUsage: vi.fn(),
+    };
+    const getVerifiedEmail = opts.clerkDown
+      ? vi.fn().mockRejectedValue(new Error('clerk down'))
+      : vi.fn().mockResolvedValue(opts.verifiedEmail ?? null);
+    const service = await build({
+      prisma: {
+        $transaction: vi.fn().mockImplementation((cb) => cb(tx)),
+        customer: { findFirst: vi.fn().mockImplementation(findFirst) },
+      },
+      loyalty,
+      coupon,
+      shopper: { getVerifiedEmail },
+    });
+    await service.createOrder({ ...baseDto, ...opts.dto } as never, { accountId: opts.accountId });
+    return { tx, loyalty, coupon, getVerifiedEmail, customerId: tx.order.create.mock.calls[0][0].data.customerId };
+  }
+
+  const guest: Row = { id: 'guest', email: 'jo@example.com', phone: null, accountId: null };
+  const member: Row = { id: 'member', email: 'jo@example.com', phone: '5550000000', accountId: 'acct_victim' };
+
+  it("does not link a guest's row to a shopper who only typed its email", async () => {
+    const { tx, customerId } = await checkout([guest], { accountId: 'acct_1', verifiedEmail: 'me@example.com' });
+    expect(tx.customer.update).not.toHaveBeenCalled();
+    expect(customerId).toBe('new');
+    expect(tx.customer.create.mock.calls[0][0].data).toMatchObject({ accountId: 'acct_1', email: 'me@example.com' });
+  });
+
+  it("does not link a row to a shopper who only typed its phone, or take that row's phone", async () => {
+    const row = { ...guest, email: 'other@example.com', phone: baseDto.customerPhone };
+    const { tx, customerId } = await checkout([row], { accountId: 'acct_1', verifiedEmail: 'me@example.com' });
+    expect(customerId).toBe('new');
+    expect(tx.customer.create.mock.calls[0][0].data.phone).toBeNull();
+  });
+
+  it("links a guest's row when the shopper's verified email matches it", async () => {
+    const { tx, customerId } = await checkout([guest], { accountId: 'acct_1', verifiedEmail: 'jo@example.com' });
+    expect(customerId).toBe('guest');
+    expect(tx.customer.update.mock.calls[0][0].data.accountId).toBe('acct_1');
+  });
+
+  it("uses the shopper's own row even when they type another email, without asking Clerk", async () => {
+    const own: Row = { id: 'own', email: 'me@example.com', phone: baseDto.customerPhone, accountId: 'acct_1' };
+    const { tx, customerId, getVerifiedEmail } = await checkout([member, own], { accountId: 'acct_1' });
+    expect(customerId).toBe('own');
+    expect(tx.customer.update).not.toHaveBeenCalled();
+    expect(getVerifiedEmail).not.toHaveBeenCalled();
+  });
+
+  it('never takes over a row that belongs to another account, even with a matching verified email', async () => {
+    const { tx, customerId } = await checkout([member], { accountId: 'acct_1', verifiedEmail: 'jo@example.com' });
+    expect(tx.customer.update).not.toHaveBeenCalled();
+    expect(customerId).toBe('new');
+    expect(tx.customer.create.mock.calls[0][0].data.email).toBeNull();
+  });
+
+  it.each([{ verifiedEmail: null }, { clerkDown: true }])(
+    'still takes the order as a guest order when there is no verified email: %o',
+    async (clerk) => {
+      const { tx, customerId } = await checkout([guest], { accountId: 'acct_1', ...clerk });
+      expect(customerId).toBe('guest');
+      expect(tx.customer.update.mock.calls.every(([{ data }]: any) => !('accountId' in data))).toBe(true);
+    },
+  );
+
+  it("attaches a guest's order to the member whose email they typed, but changes nothing on that row", async () => {
+    const { tx, customerId } = await checkout([member]);
+    expect(customerId).toBe('member');
+    expect(tx.customer.update).not.toHaveBeenCalled();
+  });
+
+  it("never fills in a guest's typed email on a phone-only row", async () => {
+    const row = { ...guest, email: null, phone: baseDto.customerPhone };
+    const { tx, customerId } = await checkout([row]);
+    expect(customerId).toBe('guest');
+    expect(tx.customer.update).not.toHaveBeenCalled();
+  });
+
+  it('tells rewards and promos who is signed in', async () => {
+    const dto = { loyaltyRewardId: 'rw', couponCode: 'X' };
+    const asGuest = await checkout([member], { dto });
+    expect(asGuest.loyalty.quoteRedemption.mock.calls[0][0].accountId).toBeUndefined();
+    expect(asGuest.coupon.quote.mock.calls[0][0].accountId).toBeUndefined();
+    const signedIn = await checkout([member], { dto, accountId: 'acct_victim' });
+    expect(signedIn.loyalty.quoteRedemption.mock.calls[0][0]).toMatchObject({
+      customerId: 'member',
+      accountId: 'acct_victim',
+    });
+    expect(signedIn.coupon.quote.mock.calls[0][0].accountId).toBe('acct_victim');
   });
 });
 
@@ -303,6 +423,7 @@ describe('DispatchService.cancelOrder — loyalty reversal', () => {
         { provide: PrismaService, useValue: deps.prisma },
         { provide: LoyaltyService, useValue: deps.loyalty },
         { provide: CouponRedemptionService, useValue: { releaseUsage } },
+        { provide: ShopperService, useValue: {} },
         { provide: EmailService, useValue: deps.email },
         { provide: RealtimeService, useValue: deps.realtime },
         { provide: OrderEventsService, useValue: deps.events },
@@ -374,6 +495,7 @@ describe('DispatchService.markOrderPickedUp — review email', () => {
         { provide: PrismaService, useValue: prisma },
         { provide: LoyaltyService, useValue: {} },
         { provide: CouponRedemptionService, useValue: { releaseUsage } },
+        { provide: ShopperService, useValue: {} },
         { provide: EmailService, useValue: email },
         { provide: RealtimeService, useValue: realtime },
         { provide: OrderEventsService, useValue: events },
@@ -442,6 +564,7 @@ describe('DispatchService.createCourierDelivery — 4xx auto-cancel loyalty reve
         { provide: PrismaService, useValue: prisma },
         { provide: LoyaltyService, useValue: loyalty },
         { provide: CouponRedemptionService, useValue: { releaseUsage } },
+        { provide: ShopperService, useValue: {} },
         { provide: EmailService, useValue: email },
         { provide: RealtimeService, useValue: realtime },
         { provide: OrderEventsService, useValue: { record: vi.fn() } },
