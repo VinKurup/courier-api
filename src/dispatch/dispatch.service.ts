@@ -61,6 +61,13 @@ export interface DeliveryQuoteResult {
 /** How long a restaurant has to accept an order on its POS before we cancel it. */
 const POS_ACCEPT_WINDOW_MS = 10 * 60_000;
 
+/** The POS isn't told about status changes made here, only about a cancel. */
+function assertNotOnPos(order: { acceptBy: Date | null }): void {
+  if (order.acceptBy) {
+    throw new BadRequestException("This order is on the restaurant's POS. Change its status there.");
+  }
+}
+
 @Injectable()
 export class DispatchService {
   private readonly logger = new Logger(DispatchService.name);
@@ -511,6 +518,7 @@ export class DispatchService {
     if (order.type !== OrderType.PICKUP) {
       throw new BadRequestException('Only pickup orders can be marked ready');
     }
+    assertNotOnPos(order);
     if (order.status === OrderStatus.READY) return order;
     if (order.status === OrderStatus.PICKED_UP) return order;
     if (order.status === OrderStatus.CANCELLED) throw new BadRequestException('This order was cancelled');
@@ -550,6 +558,7 @@ export class DispatchService {
     if (order.type !== OrderType.PICKUP) {
       throw new BadRequestException('Only pickup orders can be marked picked up from this endpoint');
     }
+    assertNotOnPos(order);
     if (order.status === OrderStatus.PICKED_UP) return order;
     if (order.status !== OrderStatus.READY) {
       throw new BadRequestException('Order must be marked ready before it can be marked picked up');
