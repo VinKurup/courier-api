@@ -1,0 +1,172 @@
+# Staging on Render. Production is set up by hand in the dashboard, not from this file.
+# Setup steps: docs/staging.md. Create the Blueprint with Blueprint Path = render.staging.yaml.
+#
+# `sync: false` = Render asks for the value when the Blueprint is created. Use test keys only.
+
+services:
+  - type: keyvalue
+    name: rt-staging-redis
+    region: ohio
+    plan: free
+    maxmemoryPolicy: noeviction # BullMQ loses jobs if Redis evicts keys
+    ipAllowList: [] # internal only
+
+  - type: web
+    name: rt-staging-api
+    runtime: node
+    region: ohio # next to the Supabase staging project (us-east-2)
+    plan: 0.5c-512mb # the free plan sleeps, which stops the background jobs
+    branch: main
+    autoDeployTrigger: checksPass
+    # --production=false: with NODE_ENV=production, yarn would skip nest and prisma.
+    buildCommand: yarn install --frozen-lockfile --production=false && yarn build
+    preDeployCommand: yarn prisma migrate deploy
+    startCommand: yarn prod
+    healthCheckPath: /health
+    domains:
+      - api.runyourtable-staging.com
+    envVars:
+      - key: NODE_VERSION
+        value: '22'
+      - key: NODE_ENV
+        value: production
+      - key: SENTRY_ENVIRONMENT
+        value: staging
+
+      # Where staging lives
+      - key: STOREFRONT_BASE_DOMAIN
+        value: runyourtable-staging.com
+      - key: STOREFRONT_PUBLIC_BASE
+        value: https://runyourtable-staging.com
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://runyourtable-staging.com
+      - key: APP_PUBLIC_URL
+        value: https://api.runyourtable-staging.com/v1 # unsubscribe links: <this>/u/<token>
+      - key: APP_API_PUBLIC_URL
+        value: https://api.runyourtable-staging.com
+      - key: CONTENT_UPLOAD_BASE_URL
+        value: https://customer.runyourtable-staging.com
+
+      # Data
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: QUEUE_URL
+        fromService: { type: keyvalue, name: rt-staging-redis, property: connectionString }
+      - key: CACHE_URL
+        fromService: { type: keyvalue, name: rt-staging-redis, property: connectionString }
+
+      # Test keys
+      - key: CLERK_PUBLISHABLE_KEY
+        sync: false
+      - key: CLERK_SECRET_KEY
+        sync: false
+      - key: CLERK_WEBHOOK_SECRET
+        sync: false
+      - key: SHOPPER_CLERK_PUBLISHABLE_KEY
+        sync: false
+      - key: SHOPPER_CLERK_SECRET_KEY
+        sync: false
+      - key: SHOPPER_CLERK_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+
+      # Email. Resend only delivers mail from onboarding@resend.dev to the account
+      # owner, and EMAIL_ONLY_TO makes the API skip every other address.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_ONLY_TO
+        sync: false
+      - key: EMAIL_FROM_ADDRESS
+        value: onboarding@resend.dev
+
+      # Staging's own secrets
+      - key: QUEUE_DASHBOARD_PASSWORD
+        generateValue: true
+      - key: APP_UNSUBSCRIBE_SECRET
+        generateValue: true
+      - key: APP_CONTENT_SECRET
+        generateValue: true
+      - key: REVIEW_TOKEN_SECRET
+        generateValue: true
+      - key: RESERVATION_TOKEN_SECRET
+        generateValue: true
+
+      # Left out on purpose: CF_* (they control production's Cloudflare zone),
+      # couriers, Shotstack and SENTRY_DSN. Those features stay off.
+
+  - type: web
+    name: rt-staging-dashboard
+    runtime: static
+    repo: https://github.com/VinKurup/courier-web
+    branch: main
+    buildCommand: yarn install --frozen-lockfile && yarn build
+    staticPublishPath: dist
+    domains:
+      - runyourtable-staging.com
+    headers:
+      - path: /*
+        name: X-Robots-Tag
+        value: noindex
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: NODE_VERSION
+        value: '22'
+      - key: VITE_API_URL
+        value: https://api.runyourtable-staging.com
+      - key: VITE_BASE_DOMAIN
+        value: runyourtable-staging.com
+      - key: VITE_STOREFRONT_BASE_DOMAIN
+        value: runyourtable-staging.com
+      - key: VITE_CLERK_PUBLISHABLE_KEY
+        sync: false
+      - key: VITE_SHOPPER_CLERK_PUBLISHABLE_KEY
+        sync: false
+
+  - type: web
+    name: rt-staging-storefront # its onrender.com address is RENDER_ORIGIN in storefront-web/edge/wrangler.toml
+    runtime: static
+    repo: https://github.com/VinKurup/storefront-web
+    branch: main
+    buildCommand: yarn install --frozen-lockfile && yarn build
+    staticPublishPath: dist
+    domains:
+      - customer.runyourtable-staging.com
+    headers:
+      - path: /*
+        name: X-Robots-Tag
+        value: noindex
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: NODE_VERSION
+        value: '22'
+      - key: VITE_API_URL
+        value: https://api.runyourtable-staging.com
+      - key: VITE_BASE_DOMAIN
+        value: runyourtable-staging.com
+      - key: VITE_PRIMARY_HOST
+        value: customer.runyourtable-staging.com
+      - key: VITE_DASHBOARD_ORIGIN
+        value: https://runyourtable-staging.com
+      - key: VITE_CLERK_PUBLISHABLE_KEY
+        sync: false
+      - key: VITE_SHOPPER_CLERK_PUBLISHABLE_KEY
+        sync: false
+      - key: VITE_STRIPE_PUBLISHABLE_KEY
+        sync: false

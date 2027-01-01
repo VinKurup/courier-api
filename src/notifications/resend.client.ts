@@ -20,6 +20,11 @@ export interface SendInput {
 export class ResendClient {
   private readonly logger = new Logger(ResendClient.name);
   private readonly resend: Resend | null;
+  /** Set on staging (comma-separated): every other address is skipped. Empty = no limit. */
+  private readonly onlyTo = (process.env.EMAIL_ONLY_TO ?? '')
+    .split(',')
+    .map((address) => address.trim().toLowerCase())
+    .filter(Boolean);
 
   constructor() {
     const apiKey = process.env.RESEND_API_KEY;
@@ -34,6 +39,10 @@ export class ResendClient {
   async send(input: SendInput): Promise<{ id: string | null }> {
     if (!this.resend) {
       this.logger.debug(`Skipping send (no API key): "${input.subject}" → ${input.to}`);
+      return { id: null };
+    }
+    if (this.onlyTo.length > 0 && !this.onlyTo.includes(input.to.trim().toLowerCase())) {
+      this.logger.log(`Skipping send (not in EMAIL_ONLY_TO): "${input.subject}"`);
       return { id: null };
     }
     const result = await this.resend.emails.send({

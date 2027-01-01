@@ -62,13 +62,19 @@ async function main() {
       lat: 53.5461,
       lng: -113.4937,
       phone: '780-555-0123',
-      email: 'joe@joesburgers.ca',
+      email: 'joe@example.com',
       deliveryEnabled: true,
       maxDeliveryRadiusKm: 8,
     },
   });
 
   // Courier config moved to env vars (DoorDash Drive). No CourierPartner row needed.
+
+  // Everything below is created, not upserted, so a second run would duplicate the menu.
+  if ((await prisma.menuCategory.count({ where: { restaurantId: restaurant.id } })) > 0) {
+    console.log('This restaurant already has a menu. Nothing more to seed.');
+    return;
+  }
 
   // ── Menu Categories ──
   const appetizers = await prisma.menuCategory.create({
@@ -294,6 +300,25 @@ async function main() {
     });
   }
 
+  // ── Rewards and promos ──
+  // Opening the dashboard's loyalty page creates an empty program, so one may already exist.
+  const loyalty = {
+    isActive: true,
+    rewards: { create: { name: 'French Fries', menuItemId: fries.id, pointCost: 20 } },
+  };
+  await prisma.loyaltyProgram.upsert({
+    where: { organizationId: org.id },
+    update: loyalty,
+    create: { organizationId: org.id, ...loyalty },
+  });
+  await prisma.coupon.createMany({
+    data: [
+      { code: 'SAVE10', discountValue: 10 },
+      { code: 'MEMBERS15', discountValue: 15, customerEligibility: { requireMember: true } },
+      { code: 'REGULAR20', discountValue: 20, customerEligibility: { minLifetimeOrders: 2 } },
+    ].map((coupon) => ({ ...coupon, organizationId: org.id, discountType: 'PERCENTAGE' as const })),
+  });
+
   // ── Operating Hours ──
   const weekdays = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY'] as const;
   const weekends = ['SATURDAY', 'SUNDAY'] as const;
@@ -331,6 +356,8 @@ async function main() {
   console.log(`  Menu items: 9`);
   console.log(`  Modifier groups: 3 (Patty Size, Extra Toppings, Drink Size)`);
   console.log(`  Operating hours: 7 days`);
+  console.log(`  Reward: free French Fries for 20 points`);
+  console.log(`  Promo codes: SAVE10 (anyone), MEMBERS15 (signed in), REGULAR20 (2+ past orders)`);
 }
 
 main()
