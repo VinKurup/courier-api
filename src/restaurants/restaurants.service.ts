@@ -144,8 +144,8 @@ export class RestaurantsService {
     await assertMenuEditable(this.prisma, organizationId);
     await this.prisma.$transaction(
       categoryIds.map((id, index) =>
-        this.prisma.menuCategory.update({
-          where: { id },
+        this.prisma.menuCategory.updateMany({
+          where: { id, restaurantId },
           data: { sortOrder: index },
         }),
       ),

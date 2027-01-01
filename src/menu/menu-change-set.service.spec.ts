@@ -19,13 +19,19 @@ function makeCacheMock() {
   };
 }
 
+/** Linked ids all belong to the organization, except those starting with "other_". */
+const findOwn = () =>
+  vi.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
+    where.id.in.filter((id) => !id.startsWith('other_')).map((id) => ({ id })),
+  );
+
 function makePrismaMock() {
   return {
-    menuItem: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
-    menuCategory: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    menuItem: { create: vi.fn(), findFirst: vi.fn(), findMany: findOwn(), update: vi.fn() },
+    menuCategory: { create: vi.fn(), findFirst: vi.fn(), findMany: findOwn(), update: vi.fn(), delete: vi.fn() },
     menuCategoryItem: { deleteMany: vi.fn(), create: vi.fn() },
     restaurant: { findFirst: vi.fn(), count: vi.fn().mockResolvedValue(0) },
-    modifierGroup: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    modifierGroup: { create: vi.fn(), findFirst: vi.fn(), findMany: findOwn(), update: vi.fn(), delete: vi.fn() },
     modifier: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), delete: vi.fn(), aggregate: vi.fn() },
     menuItemModifierGroup: { findUnique: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
     $transaction: vi.fn(),
@@ -497,5 +503,27 @@ describe('MenuChangeSetService — modifier ops', () => {
     expect(prisma.menuItemModifierGroup.deleteMany).toHaveBeenCalledWith({
       where: { groupId: 'grp_1', itemId: { in: ['i1', 'i2'] } },
     });
+  });
+
+  it.each([
+    ['createItem', { name: 'Pho', price_in_cents: 1400, category_ids: ['cat_1', 'other_cat'] }],
+    ['createItem', { name: 'Pho', price_in_cents: 1400, modifier_group_ids: ['other_grp'] }],
+    ['assignItemToCategories', { item_id: 'item_1', category_ids: ['other_cat'] }],
+    ['createModifierGroup', { name: 'Size', item_ids: ['other_item'] }],
+    ['attachModifierGroupToItems', { group_id: 'grp_1', item_ids: ['other_item'] }],
+  ] as const)("%s refuses another organization's ids before it writes", async (type, args) => {
+    prisma.menuItem.findFirst.mockResolvedValue({ id: 'item_1' });
+    prisma.modifierGroup.findFirst.mockResolvedValue({ id: 'grp_1' });
+    await service.appendOp('org_1', { type, args, summary: 's' });
+    await expect(service.confirm('org_1')).rejects.toThrow(/not found: other_/);
+    for (const write of [
+      prisma.menuItem.create,
+      prisma.menuCategoryItem.deleteMany,
+      prisma.menuCategoryItem.create,
+      prisma.modifierGroup.create,
+      prisma.menuItemModifierGroup.create,
+    ]) {
+      expect(write).not.toHaveBeenCalled();
+    }
   });
 });
