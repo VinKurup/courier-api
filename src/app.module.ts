@@ -1,8 +1,9 @@
-import { Module, ValidationPipe } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { CacheModule } from '@nestjs/cache-manager';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import KeyvRedis from '@keyv/redis';
+import { validationPipe } from './common/validation-pipe';
 import { PrismaModule } from './prisma/prisma.module';
 import { OperatorsModule } from './operators/operators.module';
 import { OrganizationsModule } from './organizations/organizations.module';
@@ -95,7 +96,7 @@ import { PosModule } from './pos/pos.module';
     },
     {
       provide: APP_PIPE,
-      useClass: ValidationPipe,
+      useValue: validationPipe,
     },
     {
       provide: APP_GUARD,

@@ -6,6 +6,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import type { Prisma } from 'src/generated/prisma/client';
 import { StorefrontCacheService } from 'src/storefronts/storefront-cache.service';
 import { assertMenuEditable, onlyPhotoOrDescription } from './menu-lock';
+import { assertMenuRefs } from './menu-refs';
 import { validateAvailabilityWindow } from './menu-availability';
 
 /** Spec parks longer than coupons' 10 min: a half-built menu set shouldn't expire mid-review. */
@@ -143,6 +144,7 @@ export class MenuChangeSetService {
     if (op.type === 'createItem') {
       const categoryIds = ((a.category_ids as string[]) ?? []).map((id) => this.resolveId(idMap, id));
       const modifierGroupIds = ((a.modifier_group_ids as string[]) ?? []).map((id) => this.resolveId(idMap, id));
+      await assertMenuRefs(tx, organizationId, { categoryIds, modifierGroupIds });
       const created = await tx.menuItem.create({
         data: {
           organizationId,
@@ -247,6 +249,7 @@ export class MenuChangeSetService {
       const categoryIds = ((a.category_ids as string[]) ?? []).map((id) => this.resolveId(idMap, id));
       const item = await tx.menuItem.findFirst({ where: { id: itemId, organizationId } });
       if (!item) throw new NotFoundException(`Item ${itemId} no longer exists`);
+      await assertMenuRefs(tx, organizationId, { categoryIds });
       await tx.menuCategoryItem.deleteMany({ where: { itemId: item.id } });
       for (let i = 0; i < categoryIds.length; i++) {
         await tx.menuCategoryItem.create({ data: { categoryId: categoryIds[i], itemId: item.id, sortOrder: i } });
@@ -256,6 +259,7 @@ export class MenuChangeSetService {
     if (op.type === 'createModifierGroup') {
       const modifiers = (a.modifiers as Array<{ name: string; price_in_cents?: number; is_default?: boolean }>) ?? [];
       const itemIds = ((a.item_ids as string[]) ?? []).map((id) => this.resolveId(idMap, id));
+      await assertMenuRefs(tx, organizationId, { itemIds });
       const created = await tx.modifierGroup.create({
         data: {
           organizationId,
@@ -336,6 +340,7 @@ export class MenuChangeSetService {
       const group = await tx.modifierGroup.findFirst({ where: { id: groupId, organizationId } });
       if (!group) throw new NotFoundException(`Modifier group ${groupId} no longer exists`);
       const itemIds = ((a.item_ids as string[]) ?? []).map((id) => this.resolveId(idMap, id));
+      await assertMenuRefs(tx, organizationId, { itemIds });
       for (const itemId of itemIds) {
         const exists = await tx.menuItemModifierGroup.findUnique({
           where: { itemId_groupId: { itemId, groupId: group.id } },

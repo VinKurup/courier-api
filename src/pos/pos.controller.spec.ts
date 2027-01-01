@@ -1,9 +1,10 @@
 import { APP_GUARD } from '@nestjs/core';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import request from 'supertest';
 import { ApiKeysService } from '../api-keys/api-keys.service.js';
+import { validationPipe } from '../common/validation-pipe.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorefrontCacheService } from '../storefronts/storefront-cache.service.js';
 import { PosController } from './pos.controller.js';
@@ -28,7 +29,7 @@ describe('PosController', () => {
       ],
     }).compile();
     app = moduleRef.createNestApplication();
-    app.useGlobalPipes(new ValidationPipe());
+    app.useGlobalPipes(validationPipe);
     await app.init();
   });
   afterAll(() => app.close());

@@ -1,4 +1,5 @@
 import { validateAvailabilityWindow } from '../../menu/menu-availability';
+import { assertMenuRefs } from '../../menu/menu-refs';
 import { type McpToolKit, json, ok, err } from './tool-kit';
 
 export function registerMenuTools(kit: McpToolKit): void {
@@ -274,6 +275,7 @@ export function registerMenuTools(kit: McpToolKit): void {
     async (args, ctx) => {
       const categoryIds = (args.category_ids as string[]) ?? [];
       const modifierGroupIds = (args.modifier_group_ids as string[]) ?? [];
+      await assertMenuRefs(kit.prisma, ctx.organization.id, { categoryIds, modifierGroupIds });
       const item = await kit.prisma.menuItem.create({
         data: {
           organizationId: ctx.organization.id,
@@ -361,6 +363,7 @@ export function registerMenuTools(kit: McpToolKit): void {
       });
       if (!item) return err('Item not found');
       const categoryIds = args.category_ids as string[];
+      await assertMenuRefs(kit.prisma, ctx.organization.id, { categoryIds });
       await kit.prisma.$transaction([
         kit.prisma.menuCategoryItem.deleteMany({ where: { itemId: item.id } }),
         ...categoryIds.map((cid, i) =>
@@ -463,6 +466,7 @@ export function registerMenuTools(kit: McpToolKit): void {
       const modifiers =
         (args.modifiers as Array<{ name: string; price_in_cents?: number; is_default?: boolean }>) ?? [];
       const itemIds = (args.item_ids as string[]) ?? [];
+      await assertMenuRefs(kit.prisma, ctx.organization.id, { itemIds });
       const group = await kit.prisma.modifierGroup.create({
         data: {
           organizationId: ctx.organization.id,
@@ -600,6 +604,7 @@ export function registerMenuTools(kit: McpToolKit): void {
       });
       if (!group) return err('Modifier group not found');
       const itemIds = args.item_ids as string[];
+      await assertMenuRefs(kit.prisma, ctx.organization.id, { itemIds });
       let attached = 0;
       for (const itemId of itemIds) {
         const exists = await kit.prisma.menuItemModifierGroup.findUnique({
