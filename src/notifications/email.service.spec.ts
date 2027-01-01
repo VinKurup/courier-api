@@ -91,3 +91,25 @@ describe('order emails to an address the customer row does not have', () => {
     await expect(load(owner)).resolves.toMatchObject({ toEmail: 'other@example.com' });
   });
 });
+
+describe('the name an email greets', () => {
+  const customer = { id: 'c1', firstName: 'Owner', email: 'me@example.com', emailOptOut: false, accountId: null };
+  const booking = {
+    customerEmail: 'me@example.com',
+    customerName: ' Guest Person',
+    customer,
+    restaurant: { name: 'Pho', organizationId: 'org_1' },
+    items: [],
+    reservedAt: new Date(),
+  };
+  const service = Object.create(EmailService.prototype);
+  service.logger = { debug: vi.fn(), warn: vi.fn() };
+  service.prisma = {
+    order: { findUnique: vi.fn().mockResolvedValue(booking) },
+    reservation: { findUnique: vi.fn().mockResolvedValue(booking) },
+  };
+
+  it.each(['loadOrderContext', 'loadReservationContext'])('%s uses the typed name, not the customer row', async (load) => {
+    await expect(service[load]('id_1')).resolves.toMatchObject({ firstName: 'Guest' });
+  });
+});

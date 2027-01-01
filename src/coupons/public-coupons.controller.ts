@@ -2,7 +2,8 @@ import { Body, Controller, HttpCode, NotFoundException, Post } from '@nestjs/com
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from 'src/auth/public.decorator';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { CouponRedemptionService } from './coupon-redemption.service';
+import { CouponRedemptionService, requiresSignIn } from './coupon-redemption.service';
+import type { CouponCustomerEligibility } from './entities/coupon.entity';
 import { ValidateCouponDto } from './dto/validate-coupon.dto';
 
 @ApiTags('coupons')
@@ -20,7 +21,9 @@ export class PublicCouponsController {
    * `error.message` directly.
    *
    * perCustomerLimit is not enforced here (customer identity isn't known
-   * until checkout). Final validation at checkout will catch it.
+   * until checkout). Final validation at checkout will catch it. For the same
+   * reason `requiresSignIn` is returned, not thrown: the storefront knows
+   * whether the shopper is signed in and shows the error to guests.
    */
   @Post('validate')
   @Public()
@@ -46,6 +49,7 @@ export class PublicCouponsController {
       // In the order of the items sent. The cart needs it to tax each dish at its own rate.
       lineDiscountsInCents,
       summary: this.describe(coupon, discountInCents),
+      requiresSignIn: requiresSignIn(coupon.customerEligibility as CouponCustomerEligibility | null),
     };
   }
 
