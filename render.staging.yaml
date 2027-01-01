@@ -2,6 +2,10 @@
 # Setup steps: docs/staging.md. Create the Blueprint with Blueprint Path = render.staging.yaml.
 #
 # `sync: false` = Render asks for the value when the Blueprint is created. Use test keys only.
+#
+# No domain of its own yet, so it runs on Render's addresses. `staging.invalid` fills in for the
+# domain because it can never exist. Never use `onrender.com` for it: the API lets every site
+# under STOREFRONT_BASE_DOMAIN call it, and anyone can host a site on onrender.com.
 
 services:
   - type: keyvalue
@@ -23,8 +27,6 @@ services:
     preDeployCommand: yarn prisma migrate deploy
     startCommand: yarn prod
     healthCheckPath: /health
-    domains:
-      - api.runyourtable-staging.com
     envVars:
       - key: NODE_VERSION
         value: '22'
@@ -35,17 +37,17 @@ services:
 
       # Where staging lives
       - key: STOREFRONT_BASE_DOMAIN
-        value: runyourtable-staging.com
+        value: staging.invalid
       - key: STOREFRONT_PUBLIC_BASE
-        value: https://runyourtable-staging.com
+        value: https://staging.invalid
       - key: CORS_ALLOWED_ORIGINS
-        value: https://runyourtable-staging.com
+        value: https://rt-staging-dashboard.onrender.com
       - key: APP_PUBLIC_URL
-        value: https://api.runyourtable-staging.com/v1 # unsubscribe links: <this>/u/<token>
+        value: https://rt-staging-api.onrender.com/v1 # unsubscribe links: <this>/u/<token>
       - key: APP_API_PUBLIC_URL
-        value: https://api.runyourtable-staging.com
+        value: https://rt-staging-api.onrender.com
       - key: CONTENT_UPLOAD_BASE_URL
-        value: https://customer.runyourtable-staging.com
+        value: https://rt-staging-storefront.onrender.com
 
       # Data
       - key: DATABASE_URL
@@ -112,8 +114,6 @@ services:
     branch: main
     buildCommand: yarn install --frozen-lockfile && yarn build
     staticPublishPath: dist
-    domains:
-      - runyourtable-staging.com
     headers:
       - path: /*
         name: X-Robots-Tag
@@ -126,25 +126,23 @@ services:
       - key: NODE_VERSION
         value: '22'
       - key: VITE_API_URL
-        value: https://api.runyourtable-staging.com
+        value: https://rt-staging-api.onrender.com
       - key: VITE_BASE_DOMAIN
-        value: runyourtable-staging.com
+        value: staging.invalid
       - key: VITE_STOREFRONT_BASE_DOMAIN
-        value: runyourtable-staging.com
+        value: staging.invalid
       - key: VITE_CLERK_PUBLISHABLE_KEY
         sync: false
       - key: VITE_SHOPPER_CLERK_PUBLISHABLE_KEY
         sync: false
 
   - type: web
-    name: rt-staging-storefront # its onrender.com address is RENDER_ORIGIN in storefront-web/edge/wrangler.toml
+    name: rt-staging-storefront # shows the one restaurant that has this address as its custom domain
     runtime: static
     repo: https://github.com/VinKurup/storefront-web
     branch: main
     buildCommand: yarn install --frozen-lockfile && yarn build
     staticPublishPath: dist
-    domains:
-      - customer.runyourtable-staging.com
     headers:
       - path: /*
         name: X-Robots-Tag
@@ -157,13 +155,13 @@ services:
       - key: NODE_VERSION
         value: '22'
       - key: VITE_API_URL
-        value: https://api.runyourtable-staging.com
-      - key: VITE_BASE_DOMAIN
-        value: runyourtable-staging.com
-      - key: VITE_PRIMARY_HOST
-        value: customer.runyourtable-staging.com
+        value: https://rt-staging-api.onrender.com
+      - key: VITE_BASE_DOMAIN # this site's own address, or it looks for the API at /api
+        value: rt-staging-storefront.onrender.com
+      - key: VITE_PRIMARY_HOST # shopper sign-in needs a real domain. Unset, it would be production's.
+        value: sign-in.staging.invalid
       - key: VITE_DASHBOARD_ORIGIN
-        value: https://runyourtable-staging.com
+        value: https://rt-staging-dashboard.onrender.com
       - key: VITE_CLERK_PUBLISHABLE_KEY
         sync: false
       - key: VITE_SHOPPER_CLERK_PUBLISHABLE_KEY

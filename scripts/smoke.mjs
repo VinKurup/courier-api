@@ -1,10 +1,10 @@
 // Sends real requests to a running API that has the demo data from prisma/seed.ts.
-// It places an order, so never point it at production: node scripts/smoke.mjs [url]
+// It places an order, so never point it at production: node scripts/smoke.mjs [url] [storefront host]
 // Checkout needs the demo restaurant to be open. CI opens it all day first.
 import assert from 'node:assert/strict';
 
 const API = process.argv[2] ?? 'http://localhost:4000';
-const HOST = 'joes-burgers.runyourtable.com';
+const HOST = process.argv[3] ?? 'joes-burgers.runyourtable.com';
 
 async function request(path, body, headers = {}) {
   const res = await fetch(API + path, {
