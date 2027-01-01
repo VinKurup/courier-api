@@ -35,16 +35,16 @@ See [Adding a domain later](#adding-a-domain-later).
    | --- | --- | --- |
    | Stripe | `https://rt-staging-api.onrender.com/webhooks/stripe` | the event names in `src/webhooks/webhooks.controller.ts` |
    | Clerk (operators) | `https://rt-staging-api.onrender.com/webhooks/clerk` | `user.created`, `user.deleted`, `organization.created`, `organization.deleted` |
-   | Clerk (shoppers) | `https://rt-staging-api.onrender.com/webhooks/clerk-shopper` | same user events |
+   | Clerk (shoppers) | `https://rt-staging-api.onrender.com/webhooks/clerk-shopper` | `user.deleted`, `session.ended`, `session.removed`, `session.revoked` |
 4. **Demo restaurant:** sign in to the staging dashboard, create an organization and copy its ID from Clerk. Don't set up a restaurant or storefront by hand first, because the seed won't change one that exists. Then, with your local `.env` pointing at the staging database:
 
    ```bash
    SEED_ORG_ID=org_... npx tsx prisma/seed.ts
    ```
 
-   If the database already has a storefront called `joes-burgers`, use that organization's ID instead. The seed then only adds what's missing.
+   If the database already has a storefront called `joes-burgers`, use that organization's ID instead. If that restaurant already has a menu, the seed stops there, so add any missing promo codes and the reward in the dashboard. The smoke check in step 6 needs the three codes.
 
-   It creates Joe's Burgers, with a reward and three promo codes: `SAVE10` (anyone), `MEMBERS15` (signed in) and `REGULAR20` (signed in, 2+ past orders).
+   For a new organization it creates Joe's Burgers, with a reward (free French Fries for 20 points) and three promo codes: `SAVE10` (10% off, anyone), `MEMBERS15` (15% off, signed in) and `REGULAR20` (20% off, signed in, 2+ past orders).
 5. **Storefront address:** in the staging project's SQL editor on Supabase, give the demo restaurant the storefront site as its custom domain. The storefront and the dashboard's preview don't load without it.
 
    ```sql
