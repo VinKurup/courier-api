@@ -60,6 +60,8 @@ yarn typecheck   # tsc --noEmit
 
 Tests are unit tests with Prisma, Redis and the LLM mocked at the service boundary. The MCP tool specs build the real `McpService` and call the registered tool handlers directly, so they test the same code the agent calls.
 
+Every pull request also runs a rehearsal: CI builds a Postgres database from the migrations, adds the demo data, starts the API and sends it real requests, including a pay-at-counter order ([`scripts/smoke.mjs`](scripts/smoke.mjs)). Clerk sign-in, card payments, email and DNS are not covered.
+
 ## Running locally
 
 Prerequisites: Node, Yarn, Postgres, Redis.

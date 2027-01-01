@@ -25,3 +25,70 @@ jobs:
       - run: yarn build
 
       - run: yarn test
+
+  # Builds a database from nothing, starts the API against it and sends real requests.
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 20
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      QUEUE_URL: redis://localhost:6379
+      CACHE_URL: redis://localhost:6379
+      # Fake values. The API doesn't start without these.
+      STRIPE_SECRET_KEY: sk_test_fake
+      SUPABASE_URL: https://example.invalid
+      SUPABASE_SECRET_KEY: fake
+      QUEUE_DASHBOARD_PASSWORD: fake
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: yarn
+
+      - run: yarn install --frozen-lockfile
+
+      - run: yarn build
+
+      - run: yarn prisma migrate deploy
+
+      - name: Check that schema.prisma has no change without a migration
+        run: yarn prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+
+      - name: Add the demo data, twice
+        run: |
+          npx -y tsx@4 prisma/seed.ts
+          npx -y tsx@4 prisma/seed.ts
+        env:
+          SEED_ORG_ID: org_ci
+
+      - name: Open the demo restaurant all day, so the order test passes at any hour
+        run: psql "$DIRECT_URL" -c "UPDATE \"OperatingHour\" SET \"openTime\" = '00:00', \"closeTime\" = '00:00'"
+
+      - name: Start the API and send it requests
+        run: |
+          (NODE_ENV=production yarn prod > api.log 2>&1; exit 1) &
+          node scripts/smoke.mjs &
+          wait -n # ends when the requests are done, or at once if the API crashes
+
+      - name: Show the API log
+        if: failure()
+        run: cat api.log || true # missing if an earlier step failed
