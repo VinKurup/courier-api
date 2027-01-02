@@ -1,4 +1,12 @@
-import { Injectable, Logger, BadRequestException, NotFoundException, Inject, forwardRef } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+  Inject,
+  forwardRef,
+} from '@nestjs/common';
 import Stripe from 'stripe';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { DispatchService } from 'src/dispatch/dispatch.service';
@@ -29,6 +37,13 @@ export type CheckoutResult =
       discountInCents: number;
       reviewToken?: string;
     };
+
+/** The item change a refund is for. A quantity only goes down, so each starting quantity is changed once. */
+export interface ItemChange {
+  itemId: string;
+  fromQuantity: number;
+  toQuantity: number;
+}
 
 @Injectable()
 export class PaymentsService {
@@ -272,16 +287,25 @@ export class PaymentsService {
    * money. (IN_STORE orders never had a Stripe charge; those are refunded as
    * cash at the counter and can't come through here.)
    *
-   * Partial-aware: `refundedInCents` accumulates; status flips to
+   * Partial-aware: `refundedInCents` is Stripe's running total; status flips to
    * PARTIALLY_REFUNDED until the full total is reached, then REFUNDED. A full
    * refund reverses the loyalty earn. The webhook (`charge.refunded`)
    * reconciles the same fields, so a dashboard-initiated refund converges to
    * the same state — both paths are idempotent.
+   *
+   * With `itemChange`, a retry of that change finds the refund already sent
+   * instead of sending another.
    */
   async refundOrder(
     orderId: string,
     organizationId: string,
-    opts: { amountInCents?: number; reason?: string; operatorId?: string; idempotencyKey?: string },
+    opts: {
+      amountInCents?: number;
+      reason?: string;
+      operatorId?: string;
+      idempotencyKey?: string;
+      itemChange?: ItemChange;
+    },
   ): Promise<Order> {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
@@ -308,35 +332,19 @@ export class PaymentsService {
       throw new BadRequestException(`Refund amount must be between 1 and ${maxRefundable} cents`);
     }
 
-    const refund = await this.stripe.refunds.create(
-      {
-        payment_intent: order.stripePaymentIntentId,
-        amount,
-        reverse_transfer: true,
-        metadata: { orderId: order.id, operatorId: opts.operatorId ?? '' },
-      },
-      {
-        // Stable across retries: prefer the caller-supplied key; otherwise key on
-        // the (id, amount) — never on the mutable refundedInCents, which a retry
-        // re-reads post-update and would otherwise turn into a second refund.
-        idempotencyKey: opts.idempotencyKey
-          ? `refund-${order.id}-${opts.idempotencyKey}`
-          : `refund-${order.id}-${amount}`,
-      },
-    );
+    const refund =
+      (opts.itemChange && (await this.findItemChangeRefund(order.stripePaymentIntentId, opts.itemChange))) ??
+      (await this.createRefund(order.id, order.stripePaymentIntentId, amount, opts));
 
-    const newRefundedTotal = order.refundedInCents + amount;
-    const fullyRefunded = newRefundedTotal >= order.totalInCents;
+    const refundedTotal = (refund.charge as Stripe.Charge).amount_refunded;
+    const fullyRefunded = await this.saveRefundedTotal(order, refundedTotal);
     const showAsRefunded = fullyRefunded && order.status !== OrderStatus.CANCELLED;
 
     const updated = await this.prisma.order.update({
       where: { id: order.id },
       data: {
-        refundedInCents: newRefundedTotal,
-        refundedAt: new Date(),
         refundReason: opts.reason ?? order.refundReason,
         refundedBy: opts.operatorId ?? order.refundedBy,
-        paymentStatus: fullyRefunded ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED,
         ...(showAsRefunded ? { status: OrderStatus.REFUNDED } : {}),
       },
     });
@@ -352,8 +360,8 @@ export class PaymentsService {
       type: 'REFUND_ISSUED',
       actorId: opts.operatorId,
       payload: {
-        amountInCents: amount,
-        cumulativeRefundedInCents: newRefundedTotal,
+        amountInCents: refund.amount,
+        cumulativeRefundedInCents: refundedTotal,
         fullyRefunded,
         reason: opts.reason ?? null,
         stripeRefundId: refund.id,
@@ -361,9 +369,75 @@ export class PaymentsService {
     });
 
     this.logger.log(
-      `Refunded ${amount}¢ on order ${order.id} (refund ${refund.id}; ${newRefundedTotal}/${order.totalInCents} total) by operator ${opts.operatorId ?? 'unknown'}`,
+      `Refunded ${refund.amount}¢ on order ${order.id} (refund ${refund.id}; ${refundedTotal}/${order.totalInCents} total) by operator ${opts.operatorId ?? 'unknown'}`,
     );
     return updated;
+  }
+
+  private async createRefund(
+    orderId: string,
+    paymentIntentId: string,
+    amount: number,
+    opts: { operatorId?: string; idempotencyKey?: string; itemChange?: ItemChange },
+  ): Promise<Stripe.Refund> {
+    const { itemChange } = opts;
+    // Stable across retries: prefer the item change, then the caller-supplied key;
+    // otherwise key on the (id, amount) — never on the mutable refundedInCents, which a
+    // retry re-reads post-update and would otherwise turn into a second refund.
+    // toQuantity is left out so that two people changing the same item at once can't both refund it.
+    const key = itemChange
+      ? `item-${itemChange.itemId}-${itemChange.fromQuantity}`
+      : (opts.idempotencyKey ?? String(amount));
+    try {
+      return await this.stripe.refunds.create(
+        {
+          payment_intent: paymentIntentId,
+          amount,
+          reverse_transfer: true,
+          expand: ['charge'],
+          metadata: {
+            orderId,
+            operatorId: opts.operatorId ?? '',
+            ...(itemChange && { itemChange: itemChangeLabel(itemChange) }),
+          },
+        },
+        { idempotencyKey: `refund-${orderId}-${key}` },
+      );
+    } catch (err) {
+      if (itemChange && err instanceof Stripe.errors.StripeIdempotencyError) {
+        throw new ConflictException(
+          'A refund was already sent for a different change to this item. Refresh the order. If the item still shows its old quantity, make the earlier change again.',
+        );
+      }
+      throw err;
+    }
+  }
+
+  /** The refund an earlier try of this item change already sent, if any. */
+  private async findItemChangeRefund(paymentIntentId: string, change: ItemChange): Promise<Stripe.Refund | undefined> {
+    const refunds = await this.stripe.refunds.list({
+      payment_intent: paymentIntentId,
+      limit: 100,
+      expand: ['data.charge'],
+    });
+    return refunds.data.find((r) => r.metadata?.itemChange === itemChangeLabel(change));
+  }
+
+  /**
+   * Save Stripe's running refund total and return whether it covers the order.
+   * A smaller total is from an older refund or event, so it never replaces a larger one.
+   */
+  private async saveRefundedTotal(order: Order, refundedInCents: number): Promise<boolean> {
+    const fullyRefunded = refundedInCents >= order.totalInCents;
+    await this.prisma.order.updateMany({
+      where: { id: order.id, refundedInCents: { lt: refundedInCents } },
+      data: {
+        refundedInCents,
+        refundedAt: new Date(),
+        paymentStatus: fullyRefunded ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED,
+      },
+    });
+    return fullyRefunded;
   }
 
   /**
@@ -404,16 +478,7 @@ export class PaymentsService {
       return;
     }
 
-    const fullyRefunded = charge.amount_refunded >= order.totalInCents;
-    // amount_refunded is the running total, so a smaller one is an older event.
-    await this.prisma.order.updateMany({
-      where: { id: order.id, refundedInCents: { lt: charge.amount_refunded } },
-      data: {
-        refundedInCents: charge.amount_refunded,
-        refundedAt: new Date(),
-        paymentStatus: fullyRefunded ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED,
-      },
-    });
+    const fullyRefunded = await this.saveRefundedTotal(order, charge.amount_refunded);
     if (fullyRefunded) {
       // A cancelled order stays CANCELLED. Checked in the update itself, because the
       // cancel that issued this refund may be saving at the same moment.
@@ -514,4 +579,8 @@ export class PaymentsService {
 
     this.logger.log(`Payment attempt failed for order ${orderId} (PaymentIntent ${pi.id})`);
   }
+}
+
+function itemChangeLabel({ itemId, fromQuantity, toQuantity }: ItemChange): string {
+  return `${itemId}:${fromQuantity}->${toQuantity}`;
 }

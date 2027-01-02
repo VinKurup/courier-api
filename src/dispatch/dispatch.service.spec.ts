@@ -296,6 +296,57 @@ describe('DispatchService.updateOrderItem — extras', () => {
   });
 });
 
+describe('DispatchService — refunds for item changes', () => {
+  async function setup(refundOrder = vi.fn()) {
+    const item = { id: 'i1', orderId: 'o1', quantity: 3, unitPriceInCents: 500, totalInCents: 1500, modifiers: [] };
+    const order = {
+      id: 'o1',
+      status: 'CONFIRMED',
+      restaurant: { organizationId: 'org_1' },
+      paymentMethod: 'ONLINE',
+      paymentStatus: 'CAPTURED',
+      stripePaymentIntentId: 'pi_1',
+      subtotalInCents: 2000,
+      taxInCents: 200,
+      totalInCents: 2200,
+      refundedInCents: 0,
+    };
+    const orderItem = { findUnique: vi.fn().mockResolvedValue(item), update: vi.fn(), delete: vi.fn() };
+    const prisma = {
+      order: { findUnique: vi.fn().mockResolvedValue(order), findUniqueOrThrow: vi.fn().mockResolvedValue(order) },
+      orderItem,
+    };
+    const service = await build({ prisma, loyalty: {}, coupon: {} });
+    (service as any).events = { record: vi.fn() };
+    (service as any).payments = { refundOrder };
+    return { orderItem, refundOrder, service };
+  }
+  const changes = [
+    ['remove', 0, 1650, (s: DispatchService) => s.removeOrderItem('o1', 'i1', 'org_1', { reason: 'x' })],
+    ['reduce', 2, 550, (s: DispatchService) => s.updateOrderItem('o1', 'i1', 'org_1', { quantity: 2, reason: 'x' })],
+  ] as const;
+
+  it.each(changes)('%s: names the change in the refund, and refunds first', async (_n, toQuantity, amount, run) => {
+    const t = await setup();
+    await run(t.service);
+    expect(t.refundOrder).toHaveBeenCalledExactlyOnceWith(
+      'o1',
+      'org_1',
+      expect.objectContaining({ amountInCents: amount, itemChange: { itemId: 'i1', fromQuantity: 3, toQuantity } }),
+    );
+    const write = toQuantity === 0 ? t.orderItem.delete : t.orderItem.update;
+    expect(write).toHaveBeenCalledOnce();
+    expect(t.refundOrder.mock.invocationCallOrder[0]).toBeLessThan(write.mock.invocationCallOrder[0]);
+  });
+
+  it.each(changes)('%s: leaves the item alone when the refund fails', async (_n, _q, _a, run) => {
+    const t = await setup(vi.fn().mockRejectedValue(new Error('stripe down')));
+    await expect(run(t.service)).rejects.toThrow('stripe down');
+    expect(t.orderItem.delete).not.toHaveBeenCalled();
+    expect(t.orderItem.update).not.toHaveBeenCalled();
+  });
+});
+
 describe('DispatchService.createOrder — checkout idempotency', () => {
   it('returns the existing order without creating a new one on a clientRequestId hit', async () => {
     const tx = makeTx();

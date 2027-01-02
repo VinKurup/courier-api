@@ -30,7 +30,7 @@ import { LoyaltyService } from 'src/loyalty/loyalty.service';
 import { CouponRedemptionService } from 'src/coupons/coupon-redemption.service';
 import { RealtimeService } from 'src/realtime/realtime.service';
 import { OrderEventsService } from 'src/order-events/order-events.service';
-import { PaymentsService } from 'src/payments/payments.service';
+import { PaymentsService, type ItemChange } from 'src/payments/payments.service';
 import { todayStartInTimezone } from 'src/tax/canadian-tax';
 import { computeOrderTaxes, type DishTax, taxesForDish } from 'src/tax/order-tax';
 import { Prisma } from 'src/generated/prisma/client';
@@ -743,15 +743,17 @@ export class DispatchService {
   ): Promise<Order> {
     const { order, item } = await this.loadEditableItem(orderId, itemId, organizationId);
 
-    await this.prisma.orderItem.delete({ where: { id: itemId } });
-
+    // Refund first: if it fails, or we stop in between, the item is still there to try again.
     const refundedInCents = await this.issueItemEditRefund(
       orderId,
       organizationId,
       item.totalInCents,
+      { itemId, fromQuantity: item.quantity, toQuantity: 0 },
       opts.reason,
       opts.operatorId,
     );
+
+    await this.prisma.orderItem.delete({ where: { id: itemId } });
 
     await this.events.record({
       orderId,
@@ -824,12 +826,17 @@ export class DispatchService {
       return this.fetchOrderWithItems(orderId);
     }
 
-    await this.prisma.orderItem.update({ where: { id: itemId }, data: dataUpdate });
+    // Refund first, as in removeOrderItem.
+    const refundedInCents = await this.issueItemEditRefund(
+      orderId,
+      organizationId,
+      subtotalRefundInCents,
+      { itemId, fromQuantity: item.quantity, toQuantity: opts.quantity ?? item.quantity },
+      opts.reason,
+      opts.operatorId,
+    );
 
-    const refundedInCents =
-      subtotalRefundInCents > 0
-        ? await this.issueItemEditRefund(orderId, organizationId, subtotalRefundInCents, opts.reason, opts.operatorId)
-        : 0;
+    await this.prisma.orderItem.update({ where: { id: itemId }, data: dataUpdate });
 
     await this.events.record({
       orderId,
@@ -887,6 +894,7 @@ export class DispatchService {
     orderId: string,
     organizationId: string,
     subtotalRefundInCents: number,
+    itemChange: ItemChange,
     reason: string,
     operatorId?: string,
   ): Promise<number> {
@@ -912,6 +920,7 @@ export class DispatchService {
     if (amount <= 0) return 0;
     await this.payments.refundOrder(orderId, organizationId, {
       amountInCents: amount,
+      itemChange,
       reason,
       operatorId,
     });

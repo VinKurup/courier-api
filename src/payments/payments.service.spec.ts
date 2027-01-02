@@ -1,4 +1,6 @@
+import { ConflictException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import Stripe from 'stripe';
 import { PaymentsService } from './payments.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DispatchService } from '../dispatch/dispatch.service.js';
@@ -184,14 +186,33 @@ function fakeOrder(fields: Record<string, unknown> = {}) {
   };
 }
 
+// Like Stripe: a repeated key returns the first refund as it was then, and the charge keeps the running total.
+function fakeRefunds() {
+  const sent: { id: string; amount: number; metadata: Record<string, string> }[] = [];
+  const byKey = new Map<string, object>();
+  const total = () => sent.reduce((sum, r) => sum + r.amount, 0);
+  return {
+    sent,
+    create: vi.fn((params, { idempotencyKey }) => {
+      if (!byKey.has(idempotencyKey)) {
+        const refund = { id: `re_${sent.length + 1}`, amount: params.amount, metadata: params.metadata };
+        sent.push(refund);
+        byKey.set(idempotencyKey, { ...refund, charge: { amount_refunded: total() } });
+      }
+      return Promise.resolve(byKey.get(idempotencyKey));
+    }),
+    list: vi.fn(() => Promise.resolve({ data: sent.map((r) => ({ ...r, charge: { amount_refunded: total() } })) })),
+  };
+}
+
 async function buildWithOrder(fields: Record<string, unknown> = {}) {
   const deps = makeDeps();
   const order = fakeOrder(fields);
   deps.prisma.order = order as never;
-  const refund = vi.fn().mockResolvedValue({ id: 're_1' });
-  (deps.stripe as any).refunds = { create: refund };
+  const stripe = fakeRefunds();
+  (deps.stripe as any).refunds = stripe;
   const service = await build(deps);
-  return { ...deps, service, row: order.row, refund };
+  return { ...deps, service, row: order.row, refund: stripe.create, sent: stripe.sent };
 }
 
 const failedEvent = {
@@ -363,72 +384,75 @@ describe('PaymentsService — refunds made in Stripe', () => {
   });
 });
 
-describe('PaymentsService — refund reverses redemption', () => {
-  it('reverses redemption on a full refund via refundOrder', async () => {
-    const deps = makeDeps();
-    deps.prisma.order.findUnique.mockResolvedValue({
-      id: 'o1',
-      restaurant: { organizationId: 'org_1' },
-      paymentMethod: 'ONLINE',
-      stripePaymentIntentId: 'pi_1',
-      paymentStatus: 'CAPTURED',
-      totalInCents: 1500,
-      refundedInCents: 0,
-      refundReason: null,
-      refundedBy: null,
+describe('PaymentsService — refundOrder', () => {
+  const paid = { paymentStatus: 'CAPTURED', status: 'CONFIRMED' };
+  const firstItem = { itemId: 'i1', fromQuantity: 1, toQuantity: 0 };
+  const secondItem = { itemId: 'i2', fromQuantity: 1, toQuantity: 0 };
+
+  it('returns the points on a full refund', async () => {
+    const t = await buildWithOrder(paid);
+    await t.service.refundOrder('o1', 'org_1', {});
+    expect(t.row).toMatchObject({ refundedInCents: 1500, paymentStatus: 'REFUNDED', status: 'REFUNDED' });
+    expect(t.loyalty.reverseOrderEarn).toHaveBeenCalledWith('o1');
+    expect(t.loyalty.reverseRedemption).toHaveBeenCalledWith('o1');
+  });
+
+  it('uses the key from the caller, or else the order and amount', async () => {
+    const t = await buildWithOrder(paid);
+    await t.service.refundOrder('o1', 'org_1', { amountInCents: 500, idempotencyKey: 'abc' });
+    await t.service.refundOrder('o1', 'org_1', {});
+    expect(t.refund.mock.calls.map(([, opts]) => opts.idempotencyKey)).toEqual(['refund-o1-abc', 'refund-o1-1000']);
+  });
+
+  it('counts a repeat with the same key once', async () => {
+    const t = await buildWithOrder(paid);
+    await t.service.refundOrder('o1', 'org_1', { amountInCents: 500, idempotencyKey: 'abc' });
+    await t.service.refundOrder('o1', 'org_1', { amountInCents: 500, idempotencyKey: 'abc' });
+    expect(t.row).toMatchObject({ refundedInCents: 500, paymentStatus: 'PARTIALLY_REFUNDED' });
+  });
+
+  it('keeps the larger total when a webhook for a later refund is saved first', async () => {
+    const t = await buildWithOrder(paid);
+    t.refund.mockImplementationOnce(() => {
+      t.row.refundedInCents = 1000;
+      return Promise.resolve({ id: 're_1', amount: 500, metadata: {}, charge: { amount_refunded: 500 } } as never);
     });
-    deps.prisma.order.update.mockResolvedValue({ id: 'o1' });
-    (deps.stripe as any).refunds = { create: vi.fn().mockResolvedValue({ id: 're_1' }) };
-    const service = await build(deps);
-
-    await service.refundOrder('o1', 'org_1', {});
-
-    expect(deps.loyalty.reverseOrderEarn).toHaveBeenCalledWith('o1');
-    expect(deps.loyalty.reverseRedemption).toHaveBeenCalledWith('o1');
-  });
-});
-
-describe('PaymentsService — refund idempotency key', () => {
-  function capturedOrder() {
-    return {
-      id: 'o1',
-      restaurant: { organizationId: 'org_1' },
-      paymentMethod: 'ONLINE',
-      stripePaymentIntentId: 'pi_1',
-      paymentStatus: 'CAPTURED',
-      totalInCents: 1500,
-      refundedInCents: 0,
-      refundReason: null,
-      refundedBy: null,
-    };
-  }
-
-  it('uses the client-supplied key and never embeds refundedInCents', async () => {
-    const deps = makeDeps();
-    deps.prisma.order.findUnique.mockResolvedValue(capturedOrder());
-    deps.prisma.order.update.mockResolvedValue({ id: 'o1' });
-    const create = vi.fn().mockResolvedValue({ id: 're_1' });
-    (deps.stripe as any).refunds = { create };
-    const service = await build(deps);
-
-    await service.refundOrder('o1', 'org_1', { idempotencyKey: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' });
-
-    const optsArg = create.mock.calls[0][1];
-    expect(optsArg.idempotencyKey).toBe('refund-o1-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
-    expect(optsArg.idempotencyKey).not.toContain('-0-'); // refundedInCents is gone
+    await t.service.refundOrder('o1', 'org_1', { amountInCents: 500 });
+    expect(t.row.refundedInCents).toBe(1000);
   });
 
-  it('falls back to a refundedInCents-free key when no key is supplied', async () => {
-    const deps = makeDeps();
-    deps.prisma.order.findUnique.mockResolvedValue(capturedOrder());
-    deps.prisma.order.update.mockResolvedValue({ id: 'o1' });
-    const create = vi.fn().mockResolvedValue({ id: 're_1' });
-    (deps.stripe as any).refunds = { create };
-    const service = await build(deps);
+  it('sends a refund for each of two items with the same price', async () => {
+    const t = await buildWithOrder(paid);
+    await t.service.refundOrder('o1', 'org_1', { amountInCents: 500, itemChange: firstItem });
+    await t.service.refundOrder('o1', 'org_1', { amountInCents: 500, itemChange: secondItem });
+    expect(t.sent.map((r) => r.amount)).toEqual([500, 500]);
+    expect(t.row).toMatchObject({ refundedInCents: 1000, paymentStatus: 'PARTIALLY_REFUNDED' });
+  });
 
-    await service.refundOrder('o1', 'org_1', {});
+  it('sends nothing more when an item change is retried, even if less is left to refund', async () => {
+    const t = await buildWithOrder(paid);
+    await t.service.refundOrder('o1', 'org_1', { amountInCents: 1000, itemChange: firstItem });
+    await t.service.refundOrder('o1', 'org_1', { amountInCents: 500, itemChange: firstItem });
+    expect(t.sent.map((r) => r.amount)).toEqual([1000]);
+    expect(t.row.refundedInCents).toBe(1000);
+  });
 
-    const optsArg = create.mock.calls[0][1];
-    expect(optsArg.idempotencyKey).toBe('refund-o1-1500'); // refund-${id}-${amount}, amount defaulted to full
+  it('records a refund on a retry when the first try stopped before saving it', async () => {
+    const t = await buildWithOrder(paid);
+    t.prisma.order.updateMany.mockRejectedValueOnce(new Error('db down'));
+    const run = () => t.service.refundOrder('o1', 'org_1', { amountInCents: 500, itemChange: firstItem });
+    await expect(run()).rejects.toThrow('db down');
+    await run();
+    expect(t.sent).toHaveLength(1);
+    expect(t.row).toMatchObject({ refundedInCents: 500, paymentStatus: 'PARTIALLY_REFUNDED' });
+  });
+
+  it('refuses a different change to an item that was already refunded from the same quantity', async () => {
+    const t = await buildWithOrder(paid);
+    t.refund.mockRejectedValueOnce(new Stripe.errors.StripeIdempotencyError({ message: 'x' } as never));
+    await expect(
+      t.service.refundOrder('o1', 'org_1', { amountInCents: 500, itemChange: firstItem }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(t.row.refundedInCents).toBe(0);
   });
 });
