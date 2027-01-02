@@ -46,6 +46,7 @@ export class WebhooksController {
   /**
    * Single Stripe webhook endpoint. Handles all event types:
    *   - payment_intent.*           → order payment lifecycle (forwarded to PaymentsService)
+   *   - charge.refunded            → order refunds, including ones made in Stripe (PaymentsService)
    *   - customer.subscription.*    → subscription lifecycle (BillingService)
    *   - checkout.session.completed → links Stripe customer to org early
    *
@@ -75,13 +76,13 @@ export class WebhooksController {
       throw new BadRequestException('Invalid webhook signature');
     }
 
-    // Idempotency: Stripe re-delivers events on failure. Short-circuit duplicates.
+    // Skips repeats of events that already succeeded. Two copies can still run at once, or
+    // run again after a failure, so every handler below must be safe to repeat.
     const cacheKey = `stripe_event:${event.id}`;
     if (await this.cache.get<boolean>(cacheKey)) {
       this.logger.debug(`Duplicate Stripe event ${event.id} ignored`);
       return { received: true };
     }
-    await this.cache.set(cacheKey, true, 24 * 60 * 60 * 1000);
 
     this.logger.log(`Stripe webhook: ${event.type} (${event.id})`);
 
@@ -99,6 +100,7 @@ export class WebhooksController {
         break;
       case 'payment_intent.succeeded':
       case 'payment_intent.payment_failed':
+      case 'charge.refunded':
         await this.paymentsService.handleWebhookEvent(event);
         break;
       case 'invoice.paid':
@@ -110,6 +112,8 @@ export class WebhooksController {
         this.logger.debug(`Unhandled Stripe event: ${event.type}`);
     }
 
+    // Only now: if a handler threw, Stripe gets an error and sends the event again.
+    await this.cache.set(cacheKey, true, 24 * 60 * 60 * 1000);
     return { received: true };
   }
 

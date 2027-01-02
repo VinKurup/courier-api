@@ -473,6 +473,39 @@ describe('DispatchService.cancelOrder — loyalty reversal', () => {
     expect(loyalty.reverseRedemption).toHaveBeenCalledWith('o1');
     expect(releaseUsage).toHaveBeenCalledWith('o1');
   });
+
+  it.each([
+    ['refunds a payment that lands while the order is being cancelled', vi.fn().mockResolvedValue({ id: 'o1' })],
+    ['still cancels when that refund fails', vi.fn().mockRejectedValue(new Error('stripe down'))],
+  ])('%s', async (_name, refundOrder) => {
+    const unpaid = {
+      id: 'o1',
+      status: 'PENDING',
+      restaurant: { organizationId: 'org_1' },
+      paymentMethod: 'ONLINE',
+      paymentStatus: 'PENDING',
+      stripePaymentIntentId: 'pi_1',
+      courierExternalId: null,
+    };
+    const cancelled = { ...unpaid, status: 'CANCELLED', paymentStatus: 'CAPTURED' };
+    const email = { sendOrderCancelled: vi.fn() };
+    const service = await buildCancel({
+      prisma: {
+        order: { findUnique: vi.fn().mockResolvedValue(unpaid), update: vi.fn().mockResolvedValue(cancelled) },
+      },
+      loyalty: { reverseOrderEarn: vi.fn(), reverseRedemption: vi.fn() },
+      payments: { refundOrder },
+      email,
+      realtime: { emitOrderCancelledById: vi.fn() },
+      events: { record: vi.fn() },
+    });
+
+    await service.cancelOrder('o1', 'org_1', { reason: 'test', refundMode: 'none', operatorId: 'op_1' });
+
+    // No operatorId: the payment webhook may send the same refund, and Stripe needs them identical.
+    expect(refundOrder).toHaveBeenCalledExactlyOnceWith('o1', 'org_1', { reason: 'test' });
+    expect(email.sendOrderCancelled).toHaveBeenCalledWith('o1');
+  });
 });
 
 describe('DispatchService.markOrderPickedUp — review email', () => {

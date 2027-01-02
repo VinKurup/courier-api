@@ -142,79 +142,224 @@ describe('PaymentsService — in-store reward redemption', () => {
   });
 });
 
-describe('PaymentsService — capture idempotency', () => {
-  let deps: ReturnType<typeof makeDeps>;
-
-  beforeEach(() => {
-    deps = makeDeps();
-  });
-
-  it('dispatches when the CAS flips PENDING→CAPTURED (count 1)', async () => {
-    deps.prisma.order.updateMany.mockResolvedValue({ count: 1 });
-    deps.prisma.order.findUnique.mockResolvedValue({ customerId: 'c1', loyaltyRewardId: null, loyaltyPointsSpent: 0 }); // handler reads loyalty fields after the CAS; null reward = no redemption
-    const service = await build(deps);
-
-    await service.handleWebhookEvent(succeededEvent('o1'));
-
-    expect(deps.prisma.order.updateMany).toHaveBeenCalledWith({
-      where: { id: 'o1', paymentStatus: 'PENDING' },
-      data: expect.objectContaining({ paymentStatus: 'CAPTURED', stripePaymentIntentId: 'pi_1' }),
+// One order row that applies updates only when their `where` matches, like the database does.
+function fakeOrder(fields: Record<string, unknown> = {}) {
+  const row: Record<string, unknown> = {
+    id: 'o1',
+    status: 'PENDING',
+    paymentStatus: 'PENDING',
+    paymentMethod: 'ONLINE',
+    stripePaymentIntentId: 'pi_1',
+    totalInCents: 1500,
+    refundedInCents: 0,
+    paidAt: null,
+    cancelledAt: null,
+    customerId: 'c1',
+    loyaltyRewardId: null,
+    loyaltyPointsSpent: 0,
+    refundReason: null,
+    refundedBy: null,
+    restaurant: { organizationId: 'org_1' },
+    ...fields,
+  };
+  const matches = (where: Record<string, any>) =>
+    Object.entries(where).every(([key, want]) => {
+      if (want === null || typeof want !== 'object') return row[key] === want;
+      if (want.in) return want.in.includes(row[key]);
+      if (want.notIn) return !want.notIn.includes(row[key]);
+      if (want.lt !== undefined) return (row[key] as number) < want.lt;
+      throw new Error(`fakeOrder can't match ${JSON.stringify(want)}`);
     });
-    expect(deps.dispatch.dispatchOrder).toHaveBeenCalledExactlyOnceWith('o1');
-  });
+  const read = vi.fn(({ where }) => Promise.resolve(matches(where) ? { ...row } : null));
+  return {
+    row,
+    findUnique: read,
+    findFirst: read,
+    update: vi.fn(({ data }) => Promise.resolve({ ...Object.assign(row, data) })),
+    updateMany: vi.fn(({ where, data }) => {
+      if (!matches(where)) return Promise.resolve({ count: 0 });
+      Object.assign(row, data);
+      return Promise.resolve({ count: 1 });
+    }),
+  };
+}
 
-  it('does not dispatch when the CAS loses the race (count 0)', async () => {
-    deps.prisma.order.updateMany.mockResolvedValue({ count: 0 });
-    const service = await build(deps);
+async function buildWithOrder(fields: Record<string, unknown> = {}) {
+  const deps = makeDeps();
+  const order = fakeOrder(fields);
+  deps.prisma.order = order as never;
+  const refund = vi.fn().mockResolvedValue({ id: 're_1' });
+  (deps.stripe as any).refunds = { create: refund };
+  const service = await build(deps);
+  return { ...deps, service, row: order.row, refund };
+}
 
-    await service.handleWebhookEvent(succeededEvent('o1'));
+const failedEvent = {
+  type: 'payment_intent.payment_failed',
+  data: { object: { id: 'pi_1', metadata: { orderId: 'o1' } } },
+} as never;
 
-    expect(deps.dispatch.dispatchOrder).not.toHaveBeenCalled();
-  });
+describe('PaymentsService — payment webhooks', () => {
+  const reward = { loyaltyRewardId: 'rw_1', loyaltyPointsSpent: 200 };
 
-  it('applies the redemption when the captured order has a stamped reward', async () => {
-    deps.prisma.order.updateMany.mockResolvedValue({ count: 1 });
-    deps.prisma.order.findUnique.mockResolvedValue({
-      customerId: 'c1',
-      loyaltyRewardId: 'rw_1',
-      loyaltyPointsSpent: 200,
-    });
-    const service = await build(deps);
-
-    await service.handleWebhookEvent(succeededEvent('o1'));
-
-    expect(deps.loyalty.applyRedemption).toHaveBeenCalledExactlyOnceWith({
+  it('marks the order paid, takes the reward points and dispatches it', async () => {
+    const t = await buildWithOrder(reward);
+    await t.service.handleWebhookEvent(succeededEvent('o1'));
+    expect(t.row.paymentStatus).toBe('CAPTURED');
+    expect(t.row.paidAt).toBeInstanceOf(Date);
+    expect(t.loyalty.applyRedemption).toHaveBeenCalledExactlyOnceWith({
       customerId: 'c1',
       rewardId: 'rw_1',
       orderId: 'o1',
       pointCost: 200,
     });
-    expect(deps.dispatch.dispatchOrder).toHaveBeenCalledExactlyOnceWith('o1');
+    expect(t.dispatch.dispatchOrder).toHaveBeenCalledExactlyOnceWith('o1');
   });
 
-  it('skips redemption when the order has no reward', async () => {
-    deps.prisma.order.updateMany.mockResolvedValue({ count: 1 });
-    deps.prisma.order.findUnique.mockResolvedValue({ customerId: 'c1', loyaltyRewardId: null, loyaltyPointsSpent: 0 });
-    const service = await build(deps);
-
-    await service.handleWebhookEvent(succeededEvent('o1'));
-
-    expect(deps.loyalty.applyRedemption).not.toHaveBeenCalled();
+  it('takes no points when the order has no reward', async () => {
+    const t = await buildWithOrder();
+    await t.service.handleWebhookEvent(succeededEvent('o1'));
+    expect(t.loyalty.applyRedemption).not.toHaveBeenCalled();
   });
 
-  it('still dispatches when applyRedemption throws (debit is best-effort)', async () => {
-    deps.prisma.order.updateMany.mockResolvedValue({ count: 1 });
-    deps.prisma.order.findUnique.mockResolvedValue({
-      customerId: 'c1',
-      loyaltyRewardId: 'rw_1',
-      loyaltyPointsSpent: 200,
+  it('still dispatches when taking the points fails', async () => {
+    const t = await buildWithOrder(reward);
+    t.loyalty.applyRedemption.mockRejectedValue(new Error('loyalty db down'));
+    await t.service.handleWebhookEvent(succeededEvent('o1'));
+    expect(t.dispatch.dispatchOrder).toHaveBeenCalledExactlyOnceWith('o1');
+  });
+
+  it('finishes the job on a retry when the first try stopped after marking it paid', async () => {
+    const t = await buildWithOrder(reward);
+    t.dispatch.dispatchOrder.mockRejectedValueOnce(new Error('queue down'));
+    await expect(t.service.handleWebhookEvent(succeededEvent('o1'))).rejects.toThrow('queue down');
+    await t.service.handleWebhookEvent(succeededEvent('o1'));
+    expect(t.dispatch.dispatchOrder).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not dispatch again once the restaurant has started on the order', async () => {
+    const t = await buildWithOrder({ paymentStatus: 'CAPTURED', status: 'READY', paidAt: new Date() });
+    await t.service.handleWebhookEvent(succeededEvent('o1'));
+    expect(t.dispatch.dispatchOrder).not.toHaveBeenCalled();
+  });
+
+  it('ignores a repeat for a refunded order, and an order that is gone', async () => {
+    const t = await buildWithOrder({ paymentStatus: 'REFUNDED', status: 'REFUNDED' });
+    await t.service.handleWebhookEvent(succeededEvent('o1'));
+    await t.service.handleWebhookEvent(succeededEvent('missing'));
+    expect(t.row.paymentStatus).toBe('REFUNDED');
+    expect(t.dispatch.dispatchOrder).not.toHaveBeenCalled();
+  });
+
+  it('marks an order paid when a second card works after a declined one', async () => {
+    const t = await buildWithOrder();
+    await t.service.handleWebhookEvent(failedEvent);
+    expect(t.row.paymentStatus).toBe('FAILED');
+    await t.service.handleWebhookEvent(succeededEvent('o1'));
+    expect(t.row.paymentStatus).toBe('CAPTURED');
+    expect(t.dispatch.dispatchOrder).toHaveBeenCalledExactlyOnceWith('o1');
+  });
+
+  it('keeps an order paid when the declined event arrives late', async () => {
+    const t = await buildWithOrder();
+    await t.service.handleWebhookEvent(succeededEvent('o1'));
+    await t.service.handleWebhookEvent(failedEvent);
+    expect(t.row.paymentStatus).toBe('CAPTURED');
+  });
+
+  describe('when the order was cancelled', () => {
+    const cancelledBeforePaying = { ...reward, status: 'CANCELLED', cancelledAt: new Date(Date.now() - 60_000) };
+
+    it('refunds a payment that came in afterwards, once, and keeps the order cancelled', async () => {
+      const t = await buildWithOrder(cancelledBeforePaying);
+      await t.service.handleWebhookEvent(succeededEvent('o1'));
+      await t.service.handleWebhookEvent(succeededEvent('o1'));
+      expect(t.refund).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ payment_intent: 'pi_1', amount: 1500, reverse_transfer: true }),
+        { idempotencyKey: 'refund-o1-1500' },
+      );
+      expect(t.row).toMatchObject({ status: 'CANCELLED', paymentStatus: 'REFUNDED', refundedInCents: 1500 });
+      expect(t.realtime.emitOrderStatusById).not.toHaveBeenCalled();
+      expect(t.dispatch.dispatchOrder).not.toHaveBeenCalled();
+      expect(t.loyalty.applyRedemption).not.toHaveBeenCalled();
     });
-    deps.loyalty.applyRedemption.mockRejectedValue(new Error('loyalty db down'));
-    const service = await build(deps);
 
-    await service.handleWebhookEvent(succeededEvent('o1'));
+    it('refunds even if the two were saved so close together that the times are swapped', async () => {
+      const t = await buildWithOrder({ status: 'CANCELLED', cancelledAt: new Date(Date.now() + 1000) });
+      await t.service.handleWebhookEvent(succeededEvent('o1'));
+      expect(t.refund).toHaveBeenCalledOnce();
+    });
 
-    expect(deps.dispatch.dispatchOrder).toHaveBeenCalledExactlyOnceWith('o1');
+    it('tries the refund again on a retry when Stripe is down', async () => {
+      const t = await buildWithOrder(cancelledBeforePaying);
+      t.refund.mockRejectedValueOnce(new Error('stripe down'));
+      await expect(t.service.handleWebhookEvent(succeededEvent('o1'))).rejects.toThrow('stripe down');
+      await t.service.handleWebhookEvent(succeededEvent('o1'));
+      expect(t.row.paymentStatus).toBe('REFUNDED');
+    });
+
+    it('never refunds a paid order that staff cancelled without a refund', async () => {
+      const t = await buildWithOrder({
+        status: 'CANCELLED',
+        paymentStatus: 'CAPTURED',
+        paidAt: new Date(Date.now() - 60_000),
+        cancelledAt: new Date(),
+      });
+      await t.service.handleWebhookEvent(succeededEvent('o1'));
+      expect(t.refund).not.toHaveBeenCalled();
+      expect(t.dispatch.dispatchOrder).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('PaymentsService — refunds made in Stripe', () => {
+  const refunded = (amount: number) =>
+    ({ type: 'charge.refunded', data: { object: { payment_intent: 'pi_1', amount_refunded: amount } } }) as never;
+  const paid = { paymentStatus: 'CAPTURED', status: 'READY' };
+
+  it('records a partial refund and keeps the points', async () => {
+    const t = await buildWithOrder(paid);
+    await t.service.handleWebhookEvent(refunded(500));
+    expect(t.row).toMatchObject({ refundedInCents: 500, paymentStatus: 'PARTIALLY_REFUNDED', status: 'READY' });
+    expect(t.loyalty.reverseOrderEarn).not.toHaveBeenCalled();
+  });
+
+  it('records a full refund and returns the points', async () => {
+    const t = await buildWithOrder(paid);
+    await t.service.handleWebhookEvent(refunded(1500));
+    expect(t.row).toMatchObject({ refundedInCents: 1500, paymentStatus: 'REFUNDED', status: 'REFUNDED' });
+    expect(t.loyalty.reverseOrderEarn).toHaveBeenCalledWith('o1');
+    expect(t.loyalty.reverseRedemption).toHaveBeenCalledWith('o1');
+    expect(t.realtime.emitOrderStatusById).toHaveBeenCalledExactlyOnceWith('o1', 'REFUNDED');
+  });
+
+  it('keeps the larger amount when an older event arrives last', async () => {
+    const t = await buildWithOrder(paid);
+    await t.service.handleWebhookEvent(refunded(1500));
+    await t.service.handleWebhookEvent(refunded(500));
+    expect(t.row).toMatchObject({ refundedInCents: 1500, paymentStatus: 'REFUNDED' });
+  });
+
+  it('keeps a cancelled order cancelled', async () => {
+    const t = await buildWithOrder({ ...paid, status: 'CANCELLED' });
+    await t.service.handleWebhookEvent(refunded(1500));
+    expect(t.row).toMatchObject({ status: 'CANCELLED', paymentStatus: 'REFUNDED' });
+    expect(t.realtime.emitOrderStatusById).not.toHaveBeenCalled();
+  });
+
+  it('returns the points on a retry when the first try stopped after saving the refund', async () => {
+    const t = await buildWithOrder(paid);
+    t.loyalty.reverseOrderEarn.mockRejectedValueOnce(new Error('db down'));
+    await expect(t.service.handleWebhookEvent(refunded(1500))).rejects.toThrow('db down');
+    await t.service.handleWebhookEvent(refunded(1500));
+    expect(t.loyalty.reverseOrderEarn).toHaveBeenCalledTimes(2);
+    expect(t.loyalty.reverseRedemption).toHaveBeenCalledWith('o1');
+  });
+
+  it('ignores a charge that is not for an order', async () => {
+    const t = await buildWithOrder({ stripePaymentIntentId: 'pi_other' });
+    await t.service.handleWebhookEvent(refunded(1500));
+    expect(t.row.refundedInCents).toBe(0);
   });
 });
 
