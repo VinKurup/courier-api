@@ -209,35 +209,37 @@ export class LoyaltyService {
    * already redeemed — that's a real debt and keeps balance == sum(ledger).
    */
   async reverseOrderEarn(orderId: string): Promise<void> {
-    const earns = await this.prisma.loyaltyTransaction.findMany({
-      where: { orderId, reason: LoyaltyTransactionReason.ORDER_EARN },
-    });
-    if (earns.length === 0) return;
+    const points = await this.prisma.$transaction(async (tx) => {
+      // Our own refund and Stripe's webhook for it can get here together. Holding the
+      // order's row makes the second wait, so it sees the first one's reversal.
+      await tx.$queryRaw`SELECT 1 FROM "Order" WHERE "id" = ${orderId} FOR NO KEY UPDATE`;
 
-    const alreadyReversed = await this.prisma.loyaltyTransaction.findFirst({
-      where: { orderId, reason: LoyaltyTransactionReason.REFUND_REVERSAL },
-    });
-    if (alreadyReversed) return;
+      const earns = await tx.loyaltyTransaction.findMany({
+        where: { orderId, reason: LoyaltyTransactionReason.ORDER_EARN },
+      });
+      const points = earns.reduce((sum, e) => sum + e.delta, 0);
+      if (points <= 0) return 0;
 
-    const order = await this.prisma.order.findUnique({
-      where: { id: orderId },
-      select: { customerId: true, subtotalInCents: true },
-    });
-    if (!order?.customerId) return;
+      const alreadyReversed = await tx.loyaltyTransaction.findFirst({
+        where: { orderId, reason: LoyaltyTransactionReason.REFUND_REVERSAL },
+      });
+      if (alreadyReversed) return 0;
 
-    const points = earns.reduce((sum, e) => sum + e.delta, 0);
-    if (points <= 0) return;
+      const order = await tx.order.findUnique({
+        where: { id: orderId },
+        select: { customerId: true, subtotalInCents: true },
+      });
+      if (!order?.customerId) return 0;
 
-    await this.prisma.$transaction([
-      this.prisma.customer.update({
+      await tx.customer.update({
         where: { id: order.customerId },
         data: {
           loyaltyPoints: { decrement: points },
           totalSpentInCents: { decrement: order.subtotalInCents },
           totalOrders: { decrement: 1 },
         },
-      }),
-      this.prisma.loyaltyTransaction.create({
+      });
+      await tx.loyaltyTransaction.create({
         data: {
           customerId: order.customerId,
           delta: -points,
@@ -245,10 +247,11 @@ export class LoyaltyService {
           orderId,
           note: 'Order refunded',
         },
-      }),
-    ]);
+      });
+      return points;
+    });
 
-    this.logger.log(`Reversed ${points} pt for refunded order ${orderId}`);
+    if (points > 0) this.logger.log(`Reversed ${points} pt for refunded order ${orderId}`);
   }
 
   /**

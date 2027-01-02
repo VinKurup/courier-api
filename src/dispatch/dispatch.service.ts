@@ -462,7 +462,8 @@ export class DispatchService {
       await this.dispatchQueue.add(
         'create-delivery',
         { orderId },
-        { attempts: 3, backoff: { type: 'exponential', delay: 5_000 } },
+        // One job per order: a retried payment webhook calls this again.
+        { jobId: `create-delivery-${orderId}`, attempts: 3, backoff: { type: 'exponential', delay: 5_000 } },
       );
     }
     await this.email.sendOrderConfirmed(orderId);
@@ -683,6 +684,17 @@ export class DispatchService {
         ...(order.acceptBy && { posPendingVersion: opts.cancelledByPos ? null : 2 }),
       },
     });
+
+    // The customer paid between our read and this write, so no refund was considered above.
+    // The payment webhook may send this refund too. Stripe treats the two as one only if they
+    // are identical, so operatorId is left out.
+    if (order.paymentStatus !== updated.paymentStatus && updated.paymentStatus === PaymentStatus.CAPTURED) {
+      await this.payments
+        .refundOrder(orderId, organizationId, { reason: opts.reason })
+        .catch((err: Error) =>
+          this.logger.error(`Order ${orderId} was cancelled while being paid; refund it by hand: ${err.message}`),
+        );
+    }
 
     // Always return loyalty on a terminal cancel, independent of the refund
     // decision — points are a separate ledger from the money. Both are

@@ -119,8 +119,13 @@ export class BillingService {
     return { url: session.url };
   }
 
-  /** Webhook entrypoint for subscription lifecycle events. Idempotent on stripeSubscriptionId. */
-  async handleSubscriptionEvent(stripeSub: Stripe.Subscription): Promise<void> {
+  /** Webhook entrypoint for subscription lifecycle events. Safe to repeat. */
+  async handleSubscriptionEvent(eventSub: Stripe.Subscription): Promise<void> {
+    // Stripe can resend an event days later, so save the subscription as it is now.
+    const stripeSub = await this.stripe.subscriptions.retrieve(eventSub.id);
+    // The org may have a newer subscription by now. This only touches the cancelled one.
+    if (stripeSub.status === 'canceled') return this.handleSubscriptionDeleted(stripeSub);
+
     const orgId = await this.resolveOrgIdFromSubscription(stripeSub);
     if (!orgId) {
       this.logger.warn(
@@ -166,14 +171,11 @@ export class BillingService {
 
   /** When Stripe deletes a subscription (period end after cancel), mark it CANCELED. */
   async handleSubscriptionDeleted(stripeSub: Stripe.Subscription): Promise<void> {
-    await this.prisma.subscription
-      .update({
-        where: { stripeSubscriptionId: stripeSub.id },
-        data: { status: SubscriptionStatus.CANCELED, cancelAtPeriodEnd: false },
-      })
-      .catch(() => {
-        this.logger.warn(`Tried to mark unknown subscription ${stripeSub.id} as canceled`);
-      });
+    const { count } = await this.prisma.subscription.updateMany({
+      where: { stripeSubscriptionId: stripeSub.id },
+      data: { status: SubscriptionStatus.CANCELED, cancelAtPeriodEnd: false },
+    });
+    if (count === 0) this.logger.warn(`Tried to mark unknown subscription ${stripeSub.id} as canceled`);
   }
 
   /**

@@ -327,6 +327,7 @@ export class PaymentsService {
 
     const newRefundedTotal = order.refundedInCents + amount;
     const fullyRefunded = newRefundedTotal >= order.totalInCents;
+    const showAsRefunded = fullyRefunded && order.status !== OrderStatus.CANCELLED;
 
     const updated = await this.prisma.order.update({
       where: { id: order.id },
@@ -336,15 +337,15 @@ export class PaymentsService {
         refundReason: opts.reason ?? order.refundReason,
         refundedBy: opts.operatorId ?? order.refundedBy,
         paymentStatus: fullyRefunded ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED,
-        ...(fullyRefunded ? { status: OrderStatus.REFUNDED } : {}),
+        ...(showAsRefunded ? { status: OrderStatus.REFUNDED } : {}),
       },
     });
 
     if (fullyRefunded) {
       await this.loyalty.reverseOrderEarn(order.id);
       await this.loyalty.reverseRedemption(order.id);
-      await this.realtime.emitOrderStatusById(order.id, OrderStatus.REFUNDED);
     }
+    if (showAsRefunded) await this.realtime.emitOrderStatusById(order.id, OrderStatus.REFUNDED);
 
     await this.events.record({
       orderId: order.id,
@@ -391,8 +392,7 @@ export class PaymentsService {
   /**
    * Reconcile a refund from Stripe's side. Fires for refunds we issue via
    * `refundOrder` AND for refunds issued directly from the Stripe dashboard, so
-   * the order's refund fields stay correct regardless of origin. Idempotent: if
-   * our DB already reflects `amount_refunded`, it's a no-op.
+   * the order's refund fields stay correct regardless of origin. Safe to repeat.
    */
   private async handleChargeRefunded(charge: Stripe.Charge): Promise<void> {
     const piId = typeof charge.payment_intent === 'string' ? charge.payment_intent : charge.payment_intent?.id;
@@ -403,28 +403,27 @@ export class PaymentsService {
       this.logger.warn(`charge.refunded for unknown PaymentIntent ${piId}`);
       return;
     }
-    if (charge.amount_refunded === order.refundedInCents) return; // already in sync
 
     const fullyRefunded = charge.amount_refunded >= order.totalInCents;
-    // Preserve CANCELLED — an operator cancel that issued a refund will trip
-    // this webhook moments later; we don't want to overwrite the operator's
-    // intent (CANCELLED) with the payment-side terminal (REFUNDED).
-    const shouldOverwriteStatus = fullyRefunded && order.status !== OrderStatus.CANCELLED;
-    await this.prisma.order.update({
-      where: { id: order.id },
+    // amount_refunded is the running total, so a smaller one is an older event.
+    await this.prisma.order.updateMany({
+      where: { id: order.id, refundedInCents: { lt: charge.amount_refunded } },
       data: {
         refundedInCents: charge.amount_refunded,
         refundedAt: new Date(),
         paymentStatus: fullyRefunded ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED,
-        ...(shouldOverwriteStatus ? { status: OrderStatus.REFUNDED } : {}),
       },
     });
     if (fullyRefunded) {
+      // A cancelled order stays CANCELLED. Checked in the update itself, because the
+      // cancel that issued this refund may be saving at the same moment.
+      const { count } = await this.prisma.order.updateMany({
+        where: { id: order.id, status: { notIn: [OrderStatus.CANCELLED, OrderStatus.REFUNDED] } },
+        data: { status: OrderStatus.REFUNDED },
+      });
       await this.loyalty.reverseOrderEarn(order.id);
       await this.loyalty.reverseRedemption(order.id);
-    }
-    if (shouldOverwriteStatus) {
-      await this.realtime.emitOrderStatusById(order.id, OrderStatus.REFUNDED);
+      if (count > 0) await this.realtime.emitOrderStatusById(order.id, OrderStatus.REFUNDED);
     }
     this.logger.log(
       `Reconciled refund on order ${order.id} from webhook (${charge.amount_refunded}/${order.totalInCents} total)`,
@@ -438,24 +437,48 @@ export class PaymentsService {
       return;
     }
 
-    // Atomic compare-and-swap. Only the delivery that flips PENDING→CAPTURED
-    // proceeds; concurrent re-deliveries see count 0 and bail, so dispatch and
-    // the confirmation email fire exactly once. (Replaces a non-atomic
-    // findUnique→check→update that could double-fire under concurrent delivery.)
-    const res = await this.prisma.order.updateMany({
-      where: { id: orderId, paymentStatus: PaymentStatus.PENDING },
+    // FAILED too: after a declined card, the customer can pay with another one.
+    const { count: justPaid } = await this.prisma.order.updateMany({
+      where: { id: orderId, paymentStatus: { in: [PaymentStatus.PENDING, PaymentStatus.FAILED] } },
       data: { paymentStatus: PaymentStatus.CAPTURED, stripePaymentIntentId: pi.id, paidAt: new Date() },
     });
-    if (res.count === 0) {
-      this.logger.debug(`Order ${orderId} not PENDING (already captured or missing); skipping`);
-      return;
-    }
 
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
-      select: { customerId: true, loyaltyRewardId: true, loyaltyPointsSpent: true },
+      select: {
+        status: true,
+        paymentStatus: true,
+        paidAt: true,
+        cancelledAt: true,
+        customerId: true,
+        loyaltyRewardId: true,
+        loyaltyPointsSpent: true,
+        restaurant: { select: { organizationId: true } },
+      },
     });
-    if (order?.loyaltyRewardId && order.customerId && order.loyaltyPointsSpent > 0) {
+    if (order?.paymentStatus !== PaymentStatus.CAPTURED) {
+      this.logger.debug(`Order ${orderId} is refunded or missing; skipping`);
+      return;
+    }
+
+    if (order.status === OrderStatus.CANCELLED) {
+      // Only if it was cancelled before the payment. Cancelling a paid order without
+      // a refund is the restaurant's choice. The times are for a retry of a failed refund.
+      const cancelledFirst = order.paidAt && order.cancelledAt && order.cancelledAt < order.paidAt;
+      if (justPaid || cancelledFirst) {
+        await this.refundOrder(orderId, order.restaurant.organizationId, {
+          reason: 'Paid after the order was cancelled',
+        });
+      }
+      return;
+    }
+
+    // Already past PENDING: the restaurant has the order. Still PENDING: new, or an earlier
+    // try stopped partway, so do the rest (again). Repeats take no extra points, and the
+    // email and courier jobs are keyed by order.
+    if (order.status !== OrderStatus.PENDING) return;
+
+    if (order.loyaltyRewardId && order.customerId && order.loyaltyPointsSpent > 0) {
       try {
         await this.loyalty.applyRedemption({
           customerId: order.customerId,
@@ -483,11 +506,12 @@ export class PaymentsService {
     const orderId = pi.metadata?.orderId;
     if (!orderId) return;
 
-    await this.prisma.order.update({
-      where: { id: orderId },
+    // Only from PENDING: this event can arrive after the one for a second card that worked.
+    await this.prisma.order.updateMany({
+      where: { id: orderId, paymentStatus: PaymentStatus.PENDING },
       data: { paymentStatus: PaymentStatus.FAILED },
     });
 
-    this.logger.log(`Order ${orderId} payment failed (PaymentIntent ${pi.id})`);
+    this.logger.log(`Payment attempt failed for order ${orderId} (PaymentIntent ${pi.id})`);
   }
 }
